@@ -33,7 +33,7 @@ Future<T?> showPicker<T>(
     builder: (dialogContext) => AlertDialog(
       title: Text(title),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      // No stretch on a list that fits: it moved for nothing.
+      // No stretch or glow: on a list that fits it moved for nothing.
       content: ScrollConfiguration(
         behavior: ScrollConfiguration.of(dialogContext)
             .copyWith(overscroll: false),
