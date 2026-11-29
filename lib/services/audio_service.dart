@@ -2726,7 +2726,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           wasPlaying: audioPlayer.playing,
         );
         await audioPlayer.pause();
-        if (_isStaleTransition(transition)) return false;
+        if (_isStaleTransition(transition)) return true;
       }
 
       // Update media item and queue for mini player visibility
@@ -2743,7 +2743,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         false, // Radio streams are always online
       );
 
-      if (_isStaleTransition(transition) || offlineMode.value) return false;
+      if (_isStaleTransition(transition)) return true;
+      if (offlineMode.value) return false;
       if (audioSource == null) {
         logger.log('Failed to build audio source for radio stream: $id');
         _lastError = 'Failed to load radio stream';
@@ -2754,7 +2755,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       await audioPlayer
           .setAudioSource(audioSource)
           .timeout(_songTransitionTimeout);
-      if (_isStaleTransition(transition)) return false;
+      if (_isStaleTransition(transition)) return true;
 
       listeningStatsService.finishListeningSession(
         countCurrentTick: true,
@@ -2777,7 +2778,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _updatePlaybackState();
       return true;
     } catch (e, stackTrace) {
-      if (_isStaleTransition(transition)) return false;
+      if (_isStaleTransition(transition)) return true;
       logger.log(
         'Error playing radio stream',
         error: e,

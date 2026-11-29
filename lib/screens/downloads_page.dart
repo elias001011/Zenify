@@ -152,14 +152,21 @@ class _DownloadsPageState extends State<DownloadsPage> {
                                 l10n.downloadsFailed,
                                 FluentIcons.error_circle_24_filled,
                                 failed,
-                                action: ValueListenableBuilder<bool>(
-                                  valueListenable: _retryingAll,
-                                  builder: (context, retrying, _) => TextButton(
-                                    onPressed: retrying
-                                        ? null
-                                        : () => _retryAll(context, failed),
-                                    child: Text(l10n.downloadsRetryAll),
-                                  ),
+                                action: ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    _retryingAll,
+                                    offlineMode,
+                                  ]),
+                                  // Offline nothing downloads, so no retry.
+                                  builder: (context, _) => offlineMode.value
+                                      ? const SizedBox.shrink()
+                                      : TextButton(
+                                          onPressed: _retryingAll.value
+                                              ? null
+                                              : () =>
+                                                    _retryAll(context, failed),
+                                          child: Text(l10n.downloadsRetryAll),
+                                        ),
                                 ),
                               ),
                               ..._section(
@@ -324,13 +331,17 @@ class _DownloadStatus extends StatelessWidget {
         padding: const EdgeInsets.all(10),
         child: DownloadProgressIcon(entry),
       ),
-      DownloadStatus.failed => IconButton(
-        icon: Icon(
-          FluentIcons.arrow_clockwise_24_regular,
-          color: colorScheme.error,
+      DownloadStatus.failed => ValueListenableBuilder<bool>(
+        valueListenable: offlineMode,
+        builder: (context, offline, _) => IconButton(
+          icon: Icon(
+            FluentIcons.arrow_clockwise_24_regular,
+            color: colorScheme.error,
+          ),
+          tooltip:
+              '${_failureText(l10n, entry.failure)}\n${l10n.downloadsRetry}',
+          onPressed: offline ? null : () => makeSongOffline(entry.song),
         ),
-        tooltip: '${_failureText(l10n, entry.failure)}\n${l10n.downloadsRetry}',
-        onPressed: () => makeSongOffline(entry.song),
       ),
       DownloadStatus.done => Tooltip(
         message: _finishedAt(context),

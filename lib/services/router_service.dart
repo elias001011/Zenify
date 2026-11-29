@@ -91,7 +91,10 @@ class NavigationManager {
   String? _offlineFallback(GoRouterState state) {
     if (!offlineMode.value) return null;
     final location = state.matchedLocation;
-    if (location.endsWith('/export-playlists')) return settingsPath;
+    if (location.endsWith('/export-playlists') ||
+        location.endsWith('/import-spotify-playlist')) {
+      return settingsPath;
+    }
     if (location.endsWith('/radioStations')) {
       return libraryPath;
     }

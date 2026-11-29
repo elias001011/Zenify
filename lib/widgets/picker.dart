@@ -33,7 +33,12 @@ Future<T?> showPicker<T>(
     builder: (dialogContext) => AlertDialog(
       title: Text(title),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      content: SizedBox(width: 420, height: height, child: content),
+      // No stretch on a list that fits: it moved for nothing.
+      content: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(dialogContext)
+            .copyWith(overscroll: false),
+        child: SizedBox(width: 420, height: height, child: content),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(),

@@ -221,6 +221,7 @@ void main() {
         ('/library/radioStations', '/library'),
         ('/home/playlist/zenify%3Adaily', '/home'),
         ('/settings/export-playlists', '/settings'),
+        ('/settings/import-spotify-playlist', '/settings'),
       ]) {
         router.go(path);
         await tester.pump();

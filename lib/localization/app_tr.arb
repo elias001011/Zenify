@@ -290,7 +290,7 @@
   "syncAutomatic": "Otomatik eşle",
   "syncAutomaticDescription": "With paired devices that are online: at startup, shortly after a change and every 30 minutes.",
   "syncCouldNotStart": "Yerel senkronizasyon başlatılamadı",
-  "syncIsOff": "Turn on local sync to make this device visible to your other Musify devices on the same network.",
+  "syncIsOff": "Turn on local sync to make this device visible to your other Zenify devices on the same network.",
   "syncVisible": "Bu cihaz, aynı bağlantıda olan diğer cihazlardan tarafından görülebilir.",
   "syncNotVisible": "Şu anda görülür değil. Yerel senkronizasyon başlatılamadı.",
   "syncScanAgain": "Tekrar tara",

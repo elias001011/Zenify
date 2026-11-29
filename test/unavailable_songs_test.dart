@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,19 +22,7 @@ Future<int> swap(Iterable<Map> songs, {String? playlistId}) async {
 Map song(String id) => {'ytid': id, 'title': 'Track $id', 'artist': 'Artist'};
 
 void main() {
-  late Directory directory;
-  setUpAll(() async {
-    directory = await Directory.systemTemp.createTemp('zenify_unavailable');
-    Hive.init(directory.path);
-    for (final name in ['settings', 'user', 'userNoBackup', 'cache']) {
-      await Hive.openBox(name);
-    }
-  });
-  // Writes started under the test clock may still be pending; the process
-  // ends right after, so the box is left open.
-  tearDownAll(
-    () => directory.delete(recursive: true).catchError((_) => directory),
-  );
+  useAppSettings(inMemory: true);
   var downloaded = <String>[];
   setUp(() {
     offlineMode.value = false;

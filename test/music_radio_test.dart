@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/services/music_radio.dart';
 import 'package:musify/services/settings_manager.dart';
+
+import 'support/app_harness.dart';
 
 Map<String, dynamic> song(String id) => {'ytid': id, 'title': id};
 
@@ -12,13 +12,7 @@ void main() {
   var radioCalls = <String>[];
   late Map<String, List<Map>> radios;
 
-  setUpAll(() async {
-    final directory = await Directory.systemTemp.createTemp('zenify_radio');
-    Hive.init(directory.path);
-    for (final name in ['settings', 'user', 'userNoBackup', 'cache']) {
-      await Hive.openBox(name);
-    }
-  });
+  useAppSettings(inMemory: true);
 
   setUp(() {
     offlineMode.value = false;

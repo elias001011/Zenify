@@ -1,26 +1,13 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart' show moodsEnabled;
 
+import 'support/app_harness.dart';
+
 void main() {
-  late Directory directory;
-  setUpAll(() async {
-    directory = await Directory.systemTemp.createTemp('zenify_pins');
-    Hive.init(directory.path);
-    for (final name in ['settings', 'user', 'userNoBackup', 'cache']) {
-      await Hive.openBox(name);
-    }
-  });
-  // Writes started under the test clock may still be pending; the process
-  // ends right after, so the boxes are left open.
-  tearDownAll(
-    () => directory.delete(recursive: true).catchError((_) => directory),
-  );
+  useAppSettings(inMemory: true);
 
   testWidgets('a pin whose playlist is gone does not take a place', (
     tester,

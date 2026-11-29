@@ -35,7 +35,13 @@ void main() {
   late String pairedSecret;
   var readTimeout = 2;
   var sequence = 0;
-  final dartAvailable = Process.runSync('dart', ['--version']).exitCode == 0;
+  final dartAvailable = () {
+    try {
+      return Process.runSync('dart', ['--version']).exitCode == 0;
+    } on ProcessException {
+      return false;
+    }
+  }();
 
   setUpAll(() async {
     if (remote) {

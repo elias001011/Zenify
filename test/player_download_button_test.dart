@@ -7,6 +7,7 @@ import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
+import 'package:musify/services/settings_manager.dart' show offlineMode;
 import 'package:musify/widgets/download_progress_icon.dart';
 import 'package:musify/widgets/now_playing/player_actions.dart';
 import 'package:rxdart/rxdart.dart';
@@ -100,6 +101,20 @@ void main() {
     userOfflineSongs.value = [];
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('offline, a song that is not downloaded has no button', (
+    tester,
+  ) async {
+    addTearDown(() => offlineMode.value = false);
+    await tester.pumpWidget(actions('a'));
+    await tester.pump();
+    expect(find.byTooltip('Make available offline'), findsOneWidget);
+
+    offlineMode.value = true;
+    await tester.pump();
+    expect(find.byTooltip('Make available offline'), findsNothing);
+    expect(find.byTooltip('Remove from offline'), findsNothing);
   });
 
   testWidgets('pressed while its song downloads, it cancels the download', (

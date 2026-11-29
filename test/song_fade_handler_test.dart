@@ -242,6 +242,28 @@ void main() {
     expect(handler.audioPlayer.playing, isTrue);
   });
 
+  test('a radio station replaced while it opens is not an error', () async {
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    platform.nextLoad = (entered: entered, release: release);
+    Future<void>? newer;
+    final old = handler.playRadioStream(
+      id: 'radio',
+      name: 'Radio',
+      streamUrl: 'http://127.0.0.1/radio.mp3',
+      image: '',
+    );
+    try {
+      await entered.future;
+      newer = handler.skipToSong(0);
+      await settle();
+    } finally {
+      release.complete();
+    }
+    expect(await old, isTrue);
+    await newer;
+  });
+
   group('the fade out', () {
     test('starts in the last seconds of a song another one follows', () async {
       await startSong(0);

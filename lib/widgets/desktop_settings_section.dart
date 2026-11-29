@@ -364,24 +364,24 @@ class _DownloadsFolderBarState extends State<_DownloadsFolderBar> {
     if (_downloadsBusy()) return;
     final l10n = context.l10n!;
     final navigator = Navigator.of(context, rootNavigator: true);
-    unawaited(
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            content: Row(
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(width: 20),
-                Expanded(child: Text(l10n.downloadsFolderMoving)),
-              ],
-            ),
+    // Removed by reference: another route may be on top when the move ends.
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(width: 20),
+              Expanded(child: Text(l10n.downloadsFolderMoving)),
+            ],
           ),
         ),
       ),
     );
+    unawaited(navigator.push(progressRoute));
 
     DownloadsMoveStatus status;
     try {
@@ -390,7 +390,7 @@ class _DownloadsFolderBarState extends State<_DownloadsFolderBar> {
       logger.log('Moving downloads failed', error: e, stackTrace: stackTrace);
       status = DownloadsMoveStatus.partiallyMoved;
     } finally {
-      navigator.pop();
+      navigator.removeRoute(progressRoute);
     }
     if (!mounted) return;
     setState(() {});

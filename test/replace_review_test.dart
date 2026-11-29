@@ -1,9 +1,6 @@
-import 'dart:io';
-
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/screens/replace_review_page.dart';
 import 'package:musify/services/song_replacement.dart';
@@ -17,13 +14,7 @@ Map song(String id, [String artist = 'Artist']) => {
 };
 
 void main() {
-  setUpAll(() async {
-    final directory = await Directory.systemTemp.createTemp('zenify_review');
-    Hive.init(directory.path);
-    for (final name in ['settings', 'user', 'userNoBackup', 'cache']) {
-      await Hive.openBox(name);
-    }
-  });
+  useAppSettings(inMemory: true);
 
   Map<String, Map>? result;
   var closed = false;

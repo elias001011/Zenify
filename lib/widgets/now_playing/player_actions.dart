@@ -172,9 +172,17 @@ class _PlayerActionsState extends State<PlayerActions> {
             listenable: Listenable.merge([
               _songOfflineStatus,
               DownloadManager.instance.entries,
+              offlineMode,
             ]),
             builder: (context, _) {
               final download = DownloadManager.instance.activeFor(audioId);
+              // Offline nothing can be downloaded: the button only offers
+              // removing what is already there.
+              if (offlineMode.value &&
+                  download == null &&
+                  !_songOfflineStatus.value) {
+                return const SizedBox.shrink();
+              }
               return PlayerActionButton(
                 icon: FluentIcons.cloud_arrow_down_24_regular,
                 activeIcon: FluentIcons.cloud_off_24_filled,

@@ -62,6 +62,17 @@ void main() {
 
             final dialog = find.byType(AlertDialog);
             expect(dialog, findsOneWidget);
+            // Nothing to scroll, so no stretch or glow when it is dragged.
+            for (final indicator in [
+              find.byType(StretchingOverscrollIndicator),
+              find.byType(GlowingOverscrollIndicator),
+            ]) {
+              expect(
+                find.descendant(of: dialog, matching: indicator),
+                findsNothing,
+                reason: entry.key,
+              );
+            }
             final scrollables = find.descendant(
               of: dialog,
               matching: find.byType(Scrollable),
