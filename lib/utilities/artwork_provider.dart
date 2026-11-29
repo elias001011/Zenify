@@ -40,10 +40,13 @@ class ArtworkProvider {
       if (artwork.startsWith('http')) {
         provider = CachedNetworkImageProvider(artwork);
       } else if (artwork.startsWith('data:')) {
-        provider = MemoryImage(UriData.parse(artwork).contentAsBytes());
+        provider = ResizeImage(
+          MemoryImage(UriData.parse(artwork).contentAsBytes()),
+          width: 600,
+        );
       } else if (artwork.startsWith('file://') || artwork.startsWith('/')) {
         final path = artwork.replaceFirst('file://', '');
-        provider = FileImage(File(path));
+        provider = ResizeImage(FileImage(File(path)), width: 600);
       } else {
         provider = AssetImage(artwork);
       }
@@ -54,6 +57,11 @@ class ArtworkProvider {
     _cache[artwork] = provider;
     return provider;
   }
+
+  /// Strips an outer [ResizeImage] so callers can resize once without tripping
+  /// Flutter's nested-ResizeImage assertion.
+  static ImageProvider unwrap(ImageProvider provider) =>
+      provider is ResizeImage ? provider.imageProvider : provider;
 
   /// [artwork] decoded at the size it is shown, [size] logical pixels wide,
   /// instead of at full resolution: a list row needs a few dozen pixels, not
@@ -72,6 +80,6 @@ class ArtworkProvider {
   ) => ResizeImage.resizeIfNeeded(
     (size * MediaQuery.devicePixelRatioOf(context)).round(),
     null,
-    provider,
+    unwrap(provider),
   );
 }

@@ -65,7 +65,7 @@ class ArtworkColors {
       final provider = source.startsWith('http')
           ? CachedNetworkImageProvider(source) as ImageProvider
           : source.startsWith('data:')
-          ? ArtworkProvider.get(source)
+          ? ArtworkProvider.unwrap(ArtworkProvider.get(source))
           : FileImage(File(source));
       final sample = ResizeImage(
         provider,

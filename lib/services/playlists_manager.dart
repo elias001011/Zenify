@@ -173,7 +173,7 @@ Future<List<dynamic>> getUserPlaylists() async {
       final playlist = {
         'ytid': plist.id.toString(),
         'title': plist.title,
-        'image': null,
+        'image': plist.thumbnails.mediumResUrl,
         'source': 'user-youtube',
         'list': [],
       };
