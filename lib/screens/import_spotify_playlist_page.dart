@@ -16,7 +16,7 @@ import 'package:musify/utilities/formatter.dart';
 import 'package:musify/utilities/playlist_csv_import.dart';
 import 'package:musify/utilities/url_launcher.dart';
 import 'package:musify/widgets/floating_island.dart';
-import 'package:musify/widgets/mini_player.dart';
+import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 class ImportSpotifyPlaylistPage extends StatefulWidget {
@@ -437,7 +437,7 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
-            const SizedBox(height: MiniPlayer.playerHeight + 24),
+            const MiniPlayerBottomSpace(),
           ],
         ),
       ),

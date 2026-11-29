@@ -263,10 +263,10 @@ class _ExportPlaylistsPageState extends State<ExportPlaylistsPage> {
                       ),
                     ),
                   ),
-                const SliverToBoxAdapter(child: MiniPlayerBottomSpace()),
               ],
             ),
           ),
+          const SliverMiniPlayerBottomSpace(),
         ],
       ),
     );

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musify/utilities/artwork_provider.dart';
 import 'package:musify/widgets/song_artwork.dart';
 
 void main() {
@@ -44,4 +45,34 @@ void main() {
       expect(resize.width, isNull);
     },
   );
+
+  testWidgets('ArtworkProvider.thumbnail does not nest ResizeImage', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(devicePixelRatio: 2),
+        child: Builder(
+          builder: (ctx) {
+            context = ctx;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final fileThumb = ArtworkProvider.thumbnail('/tmp/cover.jpg', 56, context);
+    expect(fileThumb, isA<ResizeImage>());
+    final innerFile = (fileThumb as ResizeImage).imageProvider;
+    expect(innerFile, isA<FileImage>());
+    expect(innerFile, isNot(isA<ResizeImage>()));
+
+    const dataUri =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    final memThumb = ArtworkProvider.thumbnail(dataUri, 56, context);
+    expect(memThumb, isA<ResizeImage>());
+    final innerMem = (memThumb as ResizeImage).imageProvider;
+    expect(innerMem, isA<MemoryImage>());
+    expect(innerMem, isNot(isA<ResizeImage>()));
+  });
 }
