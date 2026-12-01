@@ -24,6 +24,7 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
+import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
 import 'package:musify/services/local_files_service.dart';
@@ -32,6 +33,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/utilities/playlist_dialogs.dart';
+import 'package:musify/widgets/cast_dialog.dart';
 import 'package:musify/widgets/desktop_volume_control.dart';
 import 'package:musify/widgets/download_progress_icon.dart';
 
@@ -217,6 +219,22 @@ class _PlayerActionsState extends State<PlayerActions> {
               tooltip: l10n.likedSongs,
               active: liked,
               onPressed: _toggleLike,
+            ),
+          ),
+        // Only in the full player: the mini player has no room for it. A radio
+        // station has no end to follow, and a song with no network and no
+        // copy has nothing to send.
+        if (!widget.miniPlayer &&
+            supportsCasting &&
+            !isRadioStation &&
+            (online || local || _songOfflineStatus.value))
+          ValueListenableBuilder(
+            valueListenable: CastManager.instance.active,
+            builder: (context, device, _) => PlayerActionButton(
+              icon: FluentIcons.cast_24_regular,
+              tooltip: l10n.castToDevice,
+              active: device != null,
+              onPressed: () => showCastDialog(context),
             ),
           ),
         // The rightmost icon of the row.

@@ -1,0 +1,304 @@
+/*
+ *     Copyright (C) 2026 Valeri Gokadze
+ *
+ *     Musify is free software: you can redistribute it and/or modify
+ *     it under the terms of the GNU General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ *
+ *     Musify is distributed in the hope that it will be useful,
+ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *     GNU General Public License for more details.
+ *
+ *     You should have received a copy of the GNU General Public License
+ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ *
+ *     For more information about Musify, including how to contribute,
+ *     please visit: https://github.com/gokadzev/Musify
+ */
+
+import 'dart:async';
+
+import 'package:dart_cast/dart_cast.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:musify/extensions/l10n.dart';
+import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/services/cast_manager.dart';
+import 'package:musify/utilities/flutter_toast.dart';
+import 'package:musify/utilities/formatter.dart';
+
+/// Opens the dialog to cast the song that is playing to a TV or a speaker on
+/// the network: the devices it finds, and the controls of the one that has
+/// the song.
+Future<void> showCastDialog(BuildContext context) {
+  final cast = CastManager.instance;
+  if (audioHandler.mediaItem.value == null) {
+    showToast(context, context.l10n!.castNothingPlaying);
+    return Future.value();
+  }
+  // Looking costs a few seconds of network: only when none has the song.
+  if (!cast.isCasting) unawaited(cast.scan());
+  return showDialog<void>(
+    context: context,
+    builder: (_) => const _CastDialog(),
+  ).whenComplete(cast.stopScan);
+}
+
+class _CastDialog extends StatelessWidget {
+  const _CastDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n!;
+    final cast = CastManager.instance;
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(FluentIcons.cast_24_regular, color: scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              l10n.castToDevice,
+              style: TextStyle(
+                color: scheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      content: SizedBox(
+        width: 420,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            cast.devices,
+            cast.scanning,
+            cast.connecting,
+            cast.active,
+          ]),
+          builder: (context, _) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (cast.active.value != null) const _ActiveDevice(),
+                if (cast.scanning.value)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: [
+                        const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(l10n.castScanning),
+                      ],
+                    ),
+                  ),
+                for (final device in cast.devices.value)
+                  _DeviceTile(device: device),
+                if (cast.devices.value.isEmpty && !cast.scanning.value)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.castNoDevices,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.castNoDevicesHint,
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        ListenableBuilder(
+          listenable: cast.scanning,
+          builder: (context, _) => TextButton(
+            onPressed: cast.scanning.value ? null : cast.scan,
+            child: Text(l10n.castScanAgain),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeviceTile extends StatelessWidget {
+  const _DeviceTile({required this.device});
+
+  final CastDevice device;
+
+  @override
+  Widget build(BuildContext context) {
+    final cast = CastManager.instance;
+    final scheme = Theme.of(context).colorScheme;
+    final isActive = cast.active.value?.id == device.id;
+    final isConnecting = cast.connecting.value?.id == device.id;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      mouseCursor: WidgetStateMouseCursor.clickable,
+      leading: Icon(
+        device.protocol == CastProtocol.chromecast
+            ? FluentIcons.cast_24_regular
+            : FluentIcons.tv_24_regular,
+        color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+      ),
+      title: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        device.protocol == CastProtocol.chromecast ? 'Chromecast' : 'DLNA',
+      ),
+      trailing: isConnecting
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : isActive
+          ? Icon(FluentIcons.checkmark_circle_24_filled, color: scheme.primary)
+          : null,
+      onTap: isActive || cast.connecting.value != null
+          ? null
+          : () async {
+              final sent = await cast.connect(device);
+              if (!sent && context.mounted) {
+                showToast(context, context.l10n!.castFailed);
+              }
+            },
+    );
+  }
+}
+
+/// Where the device is in the song, in seconds. It seeks once, when the thumb
+/// is let go: a device is asked over the network, not on every pixel.
+class _SeekBar extends StatefulWidget {
+  const _SeekBar({required this.at, required this.total});
+
+  final int at;
+  final int total;
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  double? _dragging;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.total > 0;
+    return Slider(
+      value: (_dragging ?? widget.at.toDouble())
+          .clamp(0.0, enabled ? widget.total.toDouble() : 1.0)
+          .toDouble(),
+      max: enabled ? widget.total.toDouble() : 1,
+      onChanged: enabled ? (value) => setState(() => _dragging = value) : null,
+      onChangeEnd: (value) {
+        setState(() => _dragging = null);
+        unawaited(CastManager.instance.seek(Duration(seconds: value.round())));
+      },
+    );
+  }
+}
+
+/// The device that has the song: play or pause, where it is, and stop.
+class _ActiveDevice extends StatelessWidget {
+  const _ActiveDevice();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n!;
+    final cast = CastManager.instance;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              cast.state,
+              cast.position,
+              cast.duration,
+            ]),
+            builder: (context, _) {
+              final total = cast.duration.value.inSeconds;
+              final at = cast.position.value.inSeconds
+                  .clamp(0, total > 0 ? total : 1)
+                  .toInt();
+              final playing =
+                  cast.state.value == SessionState.playing ||
+                  cast.state.value == SessionState.buffering;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.castCastingTo(cast.active.value?.name ?? ''),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      IconButton(
+                        mouseCursor: WidgetStateMouseCursor.clickable,
+                        onPressed: cast.togglePlay,
+                        icon: Icon(
+                          playing
+                              ? FluentIcons.pause_24_filled
+                              : FluentIcons.play_24_filled,
+                          color: scheme.onSecondaryContainer,
+                        ),
+                      ),
+                      Expanded(child: _SeekBar(at: at, total: total)),
+                      Text(
+                        formatDuration(at),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton.icon(
+                      onPressed: cast.disconnect,
+                      icon: const Icon(FluentIcons.dismiss_circle_24_regular),
+                      label: Text(l10n.castStop),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}

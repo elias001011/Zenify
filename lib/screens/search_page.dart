@@ -33,6 +33,7 @@ import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/library_search.dart';
+import 'package:musify/services/moods/search_intent.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -45,6 +46,7 @@ import 'package:musify/widgets/artwork_glow.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
+import 'package:musify/widgets/intent_mix_card.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/playlist_bar.dart';
@@ -110,6 +112,9 @@ class _SearchPageState extends State<SearchPage> {
   List<dynamic> _playlistsSearchResult = [];
   List<RadioStation> _radioStationsSearchResult = [];
   LibraryMatches _libraryResult = _noLibraryMatches;
+
+  /// What the query asks for when it names a season, a moment or an activity.
+  SearchIntent? _intent;
   List<String> _suggestionsList = [];
   Timer? _debounce;
   int _latestSuggestionRequest = 0;
@@ -240,6 +245,7 @@ class _SearchPageState extends State<SearchPage> {
       _playlistsSearchResult = [];
       _radioStationsSearchResult = [];
       _libraryResult = _noLibraryMatches;
+      _intent = null;
       _suggestionsList = [];
       _fetchingSongs.value = false;
       if (mounted) setState(() {});
@@ -263,6 +269,9 @@ class _SearchPageState extends State<SearchPage> {
             artists: <Map>[],
             playlists: <Map>[],
           );
+    // Read on the device, before any request: a mix needs the network, so
+    // offline there is none to offer.
+    _intent = offline || videoId != null ? null : resolveSearchIntent(query);
     // What the library holds shows at once and stays first in each section.
     _songsSearchResult = libraryFirst(_libraryResult.songs, const []);
     _artistsSearchResult = [];
@@ -470,6 +479,12 @@ class _SearchPageState extends State<SearchPage> {
         ),
         child: Column(
           children: <Widget>[
+            // Only for a finished search: not while suggestions are shown.
+            if (_intent case final intent? when _suggestionsList.isEmpty)
+              IntentMixCard(
+                key: ValueKey('intent_${intent.label}'),
+                intent: intent,
+              ),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               child:
@@ -730,33 +745,36 @@ class _SearchPageState extends State<SearchPage> {
         stationsCount,
       );
 
+      final rows = <Widget>[];
       for (var index = 0; index < stationsCount; index++) {
         final station = shownStations[index];
-        final isLast = index == stationsCount - 1;
-
-        widgets.add(
-          Padding(
-            padding: isLast ? commonListViewBottomPadding : EdgeInsets.zero,
-            child: RadioStationCard(
-              key: listItemKey('search_radio_station', index, station),
-              station: station,
-              onPressed: () async {
-                final success = await audioHandler.playRadioStream(
-                  id: station.id,
-                  name: station.name,
-                  streamUrl: station.streamUrl,
-                  image: station.image,
-                  genre: station.genre,
-                  stations: shownStations,
-                );
-                if (!success && context.mounted) {
-                  showToast(context, context.l10n!.failedPlayingRadio);
-                }
-              },
-            ),
+        rows.add(
+          RadioStationCard(
+            key: listItemKey('search_radio_station', index, station),
+            station: station,
+            borderRadius: getItemBorderRadius(index, stationsCount),
+            onPressed: () async {
+              final success = await audioHandler.playRadioStream(
+                id: station.id,
+                name: station.name,
+                streamUrl: station.streamUrl,
+                image: station.image,
+                genre: station.genre,
+                stations: shownStations,
+              );
+              if (!success && context.mounted) {
+                showToast(context, context.l10n!.failedPlayingRadio);
+              }
+            },
           ),
         );
       }
+      widgets.add(
+        Padding(
+          padding: commonListViewBottomPadding,
+          child: MusicListSurface(groupRows: true, child: Column(children: rows)),
+        ),
+      );
     }
 
     return Column(key: const ValueKey('results'), children: widgets);

@@ -263,6 +263,61 @@ class MoodsService {
     return _fromPool(pool, length: length, random: random ?? Random());
   }
 
+  /// A queue for what a search asked for ("summer", "studying"): the pools of
+  /// [moods] together, ordered as a single mood's is. A song several of the
+  /// moods' playlists list is central to all of them, so it comes first.
+  Future<List<Map>> blend(
+    List<Mood> moods, {
+    int length = 40,
+    Random? random,
+  }) async {
+    if (!_enabled) return const [];
+    final generation = _generation;
+    final wanted = <Mood>{
+      for (final mood in moods)
+        if (mood != Mood.mix) mood,
+    }.toList();
+    if (wanted.isEmpty) return mix(length: length, random: random);
+    final pools = await Future.wait([
+      for (final mood in wanted) _moodPool(mood),
+    ]);
+    if (generation != _generation || !_enabled) return const [];
+    final merged = <String, Map>{};
+    for (final pool in pools) {
+      for (final song in pool) {
+        final id = song['ytid']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        final seen = merged[id];
+        final count = (song['n'] as num? ?? 1).toInt();
+        merged[id] = seen == null
+            ? song
+            : {...seen, 'n': (seen['n'] as num? ?? 1).toInt() + count};
+      }
+    }
+    if (merged.isEmpty) return const [];
+    return _fromPool(
+      merged.values.toList(),
+      length: length,
+      random: random ?? Random(),
+    );
+  }
+
+  /// Starts the [blend] of [moods] playing, titled [title].
+  Future<bool> playBlend(
+    List<Mood> moods, {
+    required String title,
+    int? playbackRequest,
+  }) async {
+    if (!_enabled) return false;
+    final request = playbackRequest ?? audioHandler.beginPlaybackRequest();
+    final songs = await blend(moods);
+    if (!_enabled || songs.isEmpty) return false;
+    return audioHandler.playRequestedPlaylist(request, {
+      'title': title,
+      'list': songs,
+    });
+  }
+
   /// Only songs of [pool] make it, so the vibe holds: a song listed by more
   /// of the mood's playlists is more central to it, an artist the user
   /// listens to ranks higher, and so does a song YouTube Music plays after

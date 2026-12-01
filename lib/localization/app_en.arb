@@ -778,6 +778,38 @@
   "moodCommute": "Commute",
   "moodSleep": "Sleep",
   "moodUnavailable": "Couldn't start this mood. Try again in a moment.",
+  "intentMix": "{label} mix",
+  "@intentMix": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "intentMixDescription": "Made for you from YouTube Music playlists for {moods}",
+  "@intentMixDescription": {
+    "placeholders": {
+      "moods": {
+        "type": "String"
+      }
+    }
+  },
+  "castToDevice": "Cast to a device",
+  "castScanning": "Looking for devices…",
+  "castNoDevices": "No devices found",
+  "castNoDevicesHint": "Connect to the same Wi-Fi network as your TV or speaker and make sure it is on.",
+  "castScanAgain": "Scan again",
+  "castCastingTo": "Casting to {device}",
+  "@castCastingTo": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "castStop": "Stop casting",
+  "castFailed": "Couldn't cast this song",
+  "castNothingPlaying": "Play a song first, then cast it",
   "madeForYou": "Made for you",
   "zenifyDaily": "Playlist of the day",
   "zenifyChangesDaily": "Changes every day",

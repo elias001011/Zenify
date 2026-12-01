@@ -601,6 +601,38 @@
   "moodCommute": "Em trânsito",
   "moodSleep": "Sono",
   "moodUnavailable": "Não deu para começar esse mood. Tente de novo daqui a pouco.",
+  "intentMix": "Mix {label}",
+  "@intentMix": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "intentMixDescription": "Feito para você com playlists do YouTube Music de {moods}",
+  "@intentMixDescription": {
+    "placeholders": {
+      "moods": {
+        "type": "String"
+      }
+    }
+  },
+  "castToDevice": "Transmitir para um dispositivo",
+  "castScanning": "Procurando dispositivos…",
+  "castNoDevices": "Nenhum dispositivo encontrado",
+  "castNoDevicesHint": "Conecte-se ao mesmo Wi-Fi da TV ou da caixa de som e confira se ela está ligada.",
+  "castScanAgain": "Procurar de novo",
+  "castCastingTo": "Transmitindo para {device}",
+  "@castCastingTo": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "castStop": "Parar de transmitir",
+  "castFailed": "Não deu para transmitir esta música",
+  "castNothingPlaying": "Toque uma música primeiro, depois transmita",
   "madeForYou": "Feito para você",
   "zenifyDaily": "Playlist do dia",
   "zenifyChangesDaily": "Muda todos os dias",

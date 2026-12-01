@@ -19,6 +19,7 @@ dependencies:
   cached_network_image: ^4.0.7
   crypto: ^3.0.8
   cryptography: ^2.9.0
+  dart_cast: ^0.8.1
   dbus: ^0.8.1
   dsrp: ^0.5.5
   dynamic_color: ^2.1.0

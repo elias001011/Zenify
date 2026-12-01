@@ -328,6 +328,11 @@ What is here besides the app itself, and what it is for.
 - More of the interface following the dynamic background
 - Transitions between songs: the next song starting while the last one fades out, with Spotify-style mixes
 - Translated lyrics
+- Zenify Connect: control another Zenify (or Android TV) on the network, and
+  keep the player's own bar in step with the device that is casting
+- A save-as-playlist action and more words for the search intents, and an
+  optional assistant that calls the same moods and taste tools
+- Music videos, as a layer apart from the audio player
 
 ---
 
