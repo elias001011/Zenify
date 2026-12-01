@@ -83,9 +83,9 @@ class CastManager {
   }
 
   CastSession? _session;
-  StreamSubscription<List<CastDevice>>? _scanSubscription;
-  // Cancelled in [_release], with the others.
+  // Cancelled in [stopScan], through a local that is cleared first.
   // ignore: cancel_subscriptions
+  StreamSubscription<List<CastDevice>>? _scanSubscription;
   StreamSubscription<SessionState>? _stateSubscription;
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<Duration>? _durationSubscription;
