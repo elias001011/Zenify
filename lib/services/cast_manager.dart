@@ -84,6 +84,8 @@ class CastManager {
 
   CastSession? _session;
   StreamSubscription<List<CastDevice>>? _scanSubscription;
+  // Cancelled in [_release], with the others.
+  // ignore: cancel_subscriptions
   StreamSubscription<SessionState>? _stateSubscription;
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<Duration>? _durationSubscription;
@@ -99,9 +101,7 @@ class CastManager {
     devices.value = const [];
     scanning.value = true;
     try {
-      _scanSubscription = _service
-          .startDiscovery(timeout: const Duration(seconds: 10))
-          .listen(
+      _scanSubscription = _service.startDiscovery().listen(
             (found) => devices.value = List.unmodifiable(found),
             onDone: () => scanning.value = false,
             onError: (Object error, StackTrace stackTrace) {

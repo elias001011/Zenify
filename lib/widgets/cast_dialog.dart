@@ -207,8 +207,7 @@ class _SeekBarState extends State<_SeekBar> {
     final enabled = widget.total > 0;
     return Slider(
       value: (_dragging ?? widget.at.toDouble())
-          .clamp(0.0, enabled ? widget.total.toDouble() : 1.0)
-          .toDouble(),
+          .clamp(0.0, enabled ? widget.total.toDouble() : 1.0),
       max: enabled ? widget.total.toDouble() : 1,
       onChanged: enabled ? (value) => setState(() => _dragging = value) : null,
       onChangeEnd: (value) {
@@ -245,9 +244,10 @@ class _ActiveDevice extends StatelessWidget {
             ]),
             builder: (context, _) {
               final total = cast.duration.value.inSeconds;
-              final at = cast.position.value.inSeconds
-                  .clamp(0, total > 0 ? total : 1)
-                  .toInt();
+              final at = cast.position.value.inSeconds.clamp(
+                0,
+                total > 0 ? total : 1,
+              );
               final playing =
                   cast.state.value == SessionState.playing ||
                   cast.state.value == SessionState.buffering;

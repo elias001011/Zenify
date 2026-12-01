@@ -28,8 +28,8 @@ import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/moods/search_intent.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart';
-import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/moods_row.dart' show moodIcon;
+import 'package:musify/widgets/music_list_surface.dart';
 
 /// What a search that names a season, a moment or an activity offers above
 /// its results: a queue for it, one tap away. It is made from the moods'
@@ -146,19 +146,20 @@ class _IntentMixCardState extends State<IntentMixCard> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _starting
-                        ? SizedBox.square(
-                            dimension: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: scheme.primary,
-                            ),
-                          )
-                        : Icon(
-                            FluentIcons.play_circle_24_filled,
-                            color: scheme.primary,
-                            size: 32,
-                          ),
+                    if (_starting)
+                      SizedBox.square(
+                        dimension: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: scheme.primary,
+                        ),
+                      )
+                    else
+                      Icon(
+                        FluentIcons.play_circle_24_filled,
+                        color: scheme.primary,
+                        size: 32,
+                      ),
                   ],
                 ),
               ),
