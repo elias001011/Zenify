@@ -25,18 +25,19 @@ import 'package:musify/constants/app_constants.dart';
 import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/utilities/artwork_provider.dart';
-import 'package:musify/widgets/click_detector.dart';
-import 'package:musify/widgets/shapes/eight_leaf_clover_shape.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 
 class RadioStationCard extends StatefulWidget {
   const RadioStationCard({
     super.key,
     required this.station,
     required this.onPressed,
+    this.borderRadius = commonCustomBarRadius,
   });
 
   final RadioStation station;
   final VoidCallback onPressed;
+  final BorderRadius borderRadius;
 
   @override
   State<RadioStationCard> createState() => _RadioStationCardState();
@@ -85,40 +86,41 @@ class _RadioStationCardState extends State<RadioStationCard> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
 
-    return Card(
-      elevation: 0,
-      color: colorScheme.surfaceContainer,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      margin: EdgeInsets.zero,
-      child: ClickDetector(
+    return MusicListSurface(
+      color: colorScheme.surfaceContainerLow,
+      borderRadius: widget.borderRadius,
+      child: InkWell(
+        mouseCursor: WidgetStateMouseCursor.clickable,
         onTap: widget.onPressed,
         child: Padding(
           padding: commonBarPadding,
           child: Row(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 child: Image(
-                  image: ArtworkProvider.get(widget.station.image),
+                  image: ArtworkProvider.thumbnail(
+                    widget.station.image,
+                    commonBarArtworkSize,
+                    context,
+                  ),
                   width: commonBarArtworkSize,
                   height: commonBarArtworkSize,
                   fit: BoxFit.cover,
                   errorBuilder: (context, error, stackTrace) => Container(
                     width: commonBarArtworkSize,
                     height: commonBarArtworkSize,
-                    color: colorScheme.primaryContainer,
+                    color: colorScheme.secondaryContainer,
                     child: Icon(
                       FluentIcons.sound_source_24_regular,
-                      color: colorScheme.onPrimaryContainer,
+                      color: colorScheme.onSecondaryContainer,
                       size: 26,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,18 +128,20 @@ class _RadioStationCardState extends State<RadioStationCard> {
                   children: [
                     Text(
                       widget.station.name,
-                      style: textTheme.titleSmall?.copyWith(
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
                         color: colorScheme.onSurface,
-                        fontWeight: FontWeight.w700,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
                       widget.station.genre ?? 'Radio Station',
-                      style: textTheme.labelSmall?.copyWith(
+                      style: TextStyle(
                         color: colorScheme.onSurfaceVariant,
+                        fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
                       maxLines: 1,
@@ -146,41 +150,23 @@ class _RadioStationCardState extends State<RadioStationCard> {
                   ],
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 4),
               ValueListenableBuilder<bool>(
                 valueListenable: _isFavorited,
                 builder: (context, isFavorited, _) {
-                  return IconButton.filledTonal(
+                  return IconButton(
                     onPressed: _handleFavoriteTap,
+                    mouseCursor: WidgetStateMouseCursor.clickable,
                     icon: Icon(
                       isFavorited
                           ? FluentIcons.heart_24_filled
                           : FluentIcons.heart_24_regular,
-                      size: 18,
-                    ),
-                    style: IconButton.styleFrom(
-                      backgroundColor: isFavorited
-                          ? colorScheme.primaryContainer
-                          : colorScheme.surfaceContainerHighest,
-                      foregroundColor: isFavorited
-                          ? colorScheme.onPrimaryContainer
+                      color: isFavorited
+                          ? colorScheme.primary
                           : colorScheme.onSurfaceVariant,
-                      minimumSize: const Size(36, 36),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   );
                 },
-              ),
-              const SizedBox(width: 5),
-              EightLeafClover(
-                size: 48,
-                color: colorScheme.secondaryContainer,
-                onTap: widget.onPressed,
-                child: Icon(
-                  FluentIcons.play_24_filled,
-                  size: 18,
-                  color: colorScheme.primary,
-                ),
               ),
             ],
           ),

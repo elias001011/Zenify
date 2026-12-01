@@ -25,6 +25,7 @@ import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
@@ -49,20 +50,21 @@ class RadioStationsPage extends StatelessWidget {
             return Center(child: Text(context.l10n!.noRadioStations));
           }
 
-          return SingleChildScrollView(
-            padding: withIslandInset(
-              context,
-              commonSingleChildScrollViewPadding,
-            ),
-            child: Column(
-              children: [
-                ...List.generate(stations.length, (index) {
-                  final station = stations[index];
-                  return Padding(
-                    key: ValueKey(station.id),
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: RadioStationCard(
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: withIslandInset(
+                  context,
+                  commonSingleChildScrollViewPadding,
+                ),
+                sliver: SliverList.builder(
+                  itemCount: stations.length,
+                  itemBuilder: (context, index) {
+                    final station = stations[index];
+                    return RadioStationCard(
+                      key: ValueKey(station.id),
                       station: station,
+                      borderRadius: getItemBorderRadius(index, stations.length),
                       onPressed: () async {
                         final success = await audioHandler.playRadioStream(
                           id: station.id,
@@ -74,15 +76,15 @@ class RadioStationsPage extends StatelessWidget {
                         );
 
                         if (!success && context.mounted) {
-                          showToast(context, context.l10n!.error);
+                          showToast(context, context.l10n!.failedPlayingRadio);
                         }
                       },
-                    ),
-                  );
-                }),
-                const MiniPlayerBottomSpace(),
-              ],
-            ),
+                    );
+                  },
+                ),
+              ),
+              const SliverMiniPlayerBottomSpace(),
+            ],
           );
         },
       ),
