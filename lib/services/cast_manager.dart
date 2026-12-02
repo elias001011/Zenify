@@ -390,10 +390,11 @@ class CastManager {
     if (isLocalSongId(id) || offlineMode.value) return null;
     final url = await fetchCastStreamUrl(id);
     if (url == null || url.isEmpty) return null;
+    final headers = headersForStreamUrl(url, id);
     return CastMedia(
       url: url,
       type: CastMediaType.mp4,
-      httpHeaders: headersForStreamUrl(url, id),
+      httpHeaders: headers ?? const {},
       title: title,
       imageUrl: image,
       startPosition: start,
