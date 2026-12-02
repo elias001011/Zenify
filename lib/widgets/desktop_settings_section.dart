@@ -390,7 +390,7 @@ class _DownloadsFolderBarState extends State<_DownloadsFolderBar> {
       logger.log('Moving downloads failed', error: e, stackTrace: stackTrace);
       status = DownloadsMoveStatus.partiallyMoved;
     } finally {
-      navigator.removeRoute(progressRoute);
+      if (progressRoute.isActive) navigator.removeRoute(progressRoute);
     }
     if (!mounted) return;
     setState(() {});

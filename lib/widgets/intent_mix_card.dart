@@ -27,17 +27,18 @@ import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/moods/search_intent.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/utilities/artwork_provider.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/moods_row.dart' show moodIcon;
 import 'package:musify/widgets/music_list_surface.dart';
 
-/// What a search that names a season, a moment or an activity offers above
-/// its results: a queue for it, one tap away. It is made from the moods'
-/// playlists and the user's taste, like the Moods on Home.
+/// Dynamic mix card offered above search results: one tap starts a queue
+/// built from curated moods, a matched artist, a matched song, or YouTube
+/// Music playlists and tracks for any free-form query.
 class IntentMixCard extends StatefulWidget {
-  const IntentMixCard({super.key, required this.intent});
+  const IntentMixCard({super.key, required this.mix});
 
-  final SearchIntent intent;
+  final SearchMix mix;
 
   @override
   State<IntentMixCard> createState() => _IntentMixCardState();
@@ -47,23 +48,56 @@ class _IntentMixCardState extends State<IntentMixCard> {
   bool _starting = false;
 
   String get _title {
-    final label = widget.intent.label;
-    return label.isEmpty
-        ? label
-        : '${label[0].toUpperCase()}${label.substring(1)}';
+    final label = widget.mix.title;
+    if (label.isEmpty ||
+        widget.mix.kind == SearchMixKind.artist ||
+        widget.mix.kind == SearchMixKind.song) {
+      return label;
+    }
+    return '${label[0].toUpperCase()}${label.substring(1)}';
   }
+
+  IconData get _fallbackIcon => switch (widget.mix.kind) {
+    SearchMixKind.mood =>
+      widget.mix.moods.isNotEmpty
+          ? moodIcon(widget.mix.moods.first)
+          : FluentIcons.sparkle_24_filled,
+    SearchMixKind.artist => FluentIcons.person_24_filled,
+    SearchMixKind.song => FluentIcons.music_note_2_24_filled,
+    SearchMixKind.query => FluentIcons.sparkle_24_filled,
+  };
 
   Future<void> _start() async {
     if (_starting || offlineMode.value || !moodsEnabled.value) return;
     setState(() => _starting = true);
     final request = audioHandler.beginPlaybackRequest();
-    final started = await moodsService
-        .playBlend(
-          widget.intent.moods,
-          title: _title,
-          playbackRequest: request,
-        )
-        .catchError((_) => false);
+    final mix = widget.mix;
+    final job = switch (mix.kind) {
+      SearchMixKind.mood => moodsService.playBlend(
+        mix.moods,
+        title: _title,
+        playbackRequest: request,
+      ),
+      SearchMixKind.artist => moodsService.playArtistMix(
+        mix.artist ?? const <String, dynamic>{},
+        fallbackSongs: mix.songs,
+        title: _title,
+        playbackRequest: request,
+      ),
+      SearchMixKind.song => moodsService.playRadio(
+        mix.songs,
+        title: _title,
+        playbackRequest: request,
+        perArtist: 2,
+      ),
+      SearchMixKind.query => moodsService.playQueryMix(
+        playlistIds: mix.playlistIds,
+        fallbackSongs: mix.songs,
+        title: _title,
+        playbackRequest: request,
+      ),
+    };
+    final started = await job.catchError((_) => false);
     if (!mounted) return;
     setState(() => _starting = false);
     if (!started &&
@@ -74,13 +108,56 @@ class _IntentMixCardState extends State<IntentMixCard> {
     }
   }
 
+  String _description(BuildContext context) {
+    final l10n = context.l10n!;
+    final mix = widget.mix;
+    return switch (mix.kind) {
+      SearchMixKind.mood => l10n.intentMixDescription(
+        mix.moods.map((mood) => moodLabel(l10n, mood)).join(' · '),
+      ),
+      SearchMixKind.artist => l10n.searchMixArtistDescription,
+      SearchMixKind.song =>
+        mix.subtitle != null
+            ? l10n.searchMixSongDescription(mix.subtitle!)
+            : l10n.searchMixQueryDescription,
+      SearchMixKind.query => l10n.searchMixQueryDescription,
+    };
+  }
+
+  Widget _leading(BuildContext context, ColorScheme scheme) {
+    Widget iconBox() => SizedBox.square(
+      dimension: commonBarArtworkSize,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.primary,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(_fallbackIcon, color: scheme.onPrimary, size: 26),
+      ),
+    );
+
+    final artwork = widget.mix.artwork;
+    if (artwork == null || artwork.isEmpty) return iconBox();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image(
+        image: ArtworkProvider.thumbnail(
+          artwork,
+          commonBarArtworkSize,
+          context,
+        ),
+        width: commonBarArtworkSize,
+        height: commonBarArtworkSize,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => iconBox(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n!;
     final scheme = Theme.of(context).colorScheme;
-    final moods = widget.intent.moods
-        .map((mood) => moodLabel(l10n, mood))
-        .join(' · ');
     return ListenableBuilder(
       listenable: Listenable.merge([offlineMode, moodsEnabled]),
       builder: (context, _) {
@@ -99,20 +176,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
                 padding: commonBarPadding,
                 child: Row(
                   children: [
-                    SizedBox.square(
-                      dimension: commonBarArtworkSize,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: scheme.primary,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          moodIcon(widget.intent.moods.first),
-                          color: scheme.onPrimary,
-                          size: 26,
-                        ),
-                      ),
-                    ),
+                    _leading(context, scheme),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
@@ -131,7 +195,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            l10n.intentMixDescription(moods),
+                            _description(context),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

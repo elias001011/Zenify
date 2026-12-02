@@ -34,11 +34,11 @@ import 'package:musify/utilities/formatter.dart';
 /// the network: the devices it finds, and the controls of the one that has
 /// the song.
 Future<void> showCastDialog(BuildContext context) {
-  final cast = CastManager.instance;
-  if (audioHandler.mediaItem.value == null) {
+  if (!CastManager.hasActiveSession && audioHandler.mediaItem.value == null) {
     showToast(context, context.l10n!.castNothingPlaying);
     return Future.value();
   }
+  final cast = CastManager.instance;
   // Looking costs a few seconds of network: only when none has the song.
   if (!cast.isCasting) unawaited(cast.scan());
   return showDialog<void>(
@@ -86,7 +86,8 @@ class _CastDialog extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (cast.active.value != null) const _ActiveDevice(),
+                if (cast.active.value case final device?)
+                  _ActiveDevice(device: device),
                 if (cast.scanning.value)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -103,7 +104,9 @@ class _CastDialog extends StatelessWidget {
                   ),
                 for (final device in cast.devices.value)
                   _DeviceTile(device: device),
-                if (cast.devices.value.isEmpty && !cast.scanning.value)
+                if (cast.devices.value.isEmpty &&
+                    !cast.scanning.value &&
+                    cast.active.value == null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
@@ -178,8 +181,8 @@ class _DeviceTile extends StatelessWidget {
       onTap: isActive || cast.connecting.value != null
           ? null
           : () async {
-              final sent = await cast.connect(device);
-              if (!sent && context.mounted) {
+              final result = await cast.connect(device);
+              if (result == CastConnectResult.failed && context.mounted) {
                 showToast(context, context.l10n!.castFailed);
               }
             },
@@ -220,7 +223,9 @@ class _SeekBarState extends State<_SeekBar> {
 
 /// The device that has the song: play or pause, where it is, and stop.
 class _ActiveDevice extends StatelessWidget {
-  const _ActiveDevice();
+  const _ActiveDevice({required this.device});
+
+  final CastDevice device;
 
   @override
   Widget build(BuildContext context) {
@@ -255,7 +260,7 @@ class _ActiveDevice extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    l10n.castCastingTo(cast.active.value?.name ?? ''),
+                    l10n.castCastingTo(device.name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

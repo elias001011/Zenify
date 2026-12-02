@@ -32,6 +32,7 @@ import 'package:musify/main.dart';
 import 'package:musify/models/position_data.dart';
 import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/audio_service_android_auto.dart';
+import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/listening_stats_service.dart';
@@ -147,6 +148,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final command = _sleepTimerCommand;
       sleepTimerExpired = true;
       sleepTimerEndOfSong = false;
+      if (CastManager.hasActiveSession) {
+        await CastManager.instance.disconnect();
+      }
       await stop();
       if (command == _sleepTimerCommand) sleepTimerNotifier.value = null;
     },
@@ -1156,7 +1160,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           transition == _songTransitionCounter &&
           mediaItem.valueOrNull?.id == base?.id &&
           !_playsRadio &&
-          audioPlayer.playing &&
+          (audioPlayer.playing || CastManager.hasActiveSession) &&
           _continuesQueue &&
           !offlineMode.value &&
           repeatNotifier.value == AudioServiceRepeatMode.none &&
@@ -1234,17 +1238,19 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         flagName: 'isAutoPicked',
       );
 
+      final castingEnded = CastManager.isActiveSessionIdle;
       final shouldPlayInsertedSong =
           _continuesQueue &&
           !sleepTimerExpired &&
           _currentLoadingIndex == -1 &&
-          audioPlayer.processingState == ProcessingState.completed &&
+          (audioPlayer.processingState == ProcessingState.completed ||
+              castingEnded) &&
           isCurrentSongAtEnd;
 
       if (shouldPlayInsertedSong) {
-        await _playFromQueue(insertIndex);
+        await _playFromQueue(insertIndex, playWhenReady: !castingEnded);
       } else if (isFirstSong) {
-        await _playFromQueue(0);
+        await _playFromQueue(0, playWhenReady: !CastManager.hasActiveSession);
       }
     } catch (e, stackTrace) {
       logger.log(

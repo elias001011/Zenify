@@ -29,6 +29,7 @@ import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/radio_station_card.dart';
 
 class RadioStationsPage extends StatelessWidget {
@@ -57,30 +58,38 @@ class RadioStationsPage extends StatelessWidget {
                   context,
                   commonSingleChildScrollViewPadding,
                 ),
-                sliver: SliverList.builder(
-                  itemCount: stations.length,
-                  itemBuilder: (context, index) {
-                    final station = stations[index];
-                    return RadioStationCard(
-                      key: ValueKey(station.id),
-                      station: station,
-                      borderRadius: getItemBorderRadius(index, stations.length),
-                      onPressed: () async {
-                        final success = await audioHandler.playRadioStream(
-                          id: station.id,
-                          name: station.name,
-                          streamUrl: station.streamUrl,
-                          image: station.image,
-                          genre: station.genre,
-                          stations: stations,
-                        );
+                sliver: MusicSliverSurface(
+                  sliver: SliverList.builder(
+                    itemCount: stations.length,
+                    itemBuilder: (context, index) {
+                      final station = stations[index];
+                      return RadioStationCard(
+                        key: ValueKey(station.id),
+                        station: station,
+                        borderRadius: getItemBorderRadius(
+                          index,
+                          stations.length,
+                        ),
+                        onPressed: () async {
+                          final success = await audioHandler.playRadioStream(
+                            id: station.id,
+                            name: station.name,
+                            streamUrl: station.streamUrl,
+                            image: station.image,
+                            genre: station.genre,
+                            stations: stations,
+                          );
 
-                        if (!success && context.mounted) {
-                          showToast(context, context.l10n!.failedPlayingRadio);
-                        }
-                      },
-                    );
-                  },
+                          if (!success && context.mounted) {
+                            showToast(
+                              context,
+                              context.l10n!.failedPlayingRadio,
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
                 ),
               ),
               const SliverMiniPlayerBottomSpace(),

@@ -25,6 +25,7 @@ import 'package:musify/constants/app_constants.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/artist_service.dart';
 import 'package:musify/utilities/artwork_provider.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 
 class ArtistBar extends StatelessWidget {
   const ArtistBar({
@@ -46,10 +47,9 @@ class ArtistBar extends StatelessWidget {
     );
     final image = normalizeArtistThumbnailUrl(artist['image']?.toString());
 
-    return Material(
+    return MusicListSurface(
       color: colorScheme.surfaceContainerLow,
       borderRadius: borderRadius,
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         mouseCursor: WidgetStateMouseCursor.clickable,
         onTap: onTap,

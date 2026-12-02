@@ -16,6 +16,12 @@ void main() {
 
     test('ignores the words that only ask for music', () {
       expect(moodsOf('música para treinar'), [Mood.workout, Mood.energize]);
+      expect(moodsOf('música para escutar treinando'), [
+        Mood.workout,
+        Mood.energize,
+      ]);
+      expect(moodsOf('boa noite'), [Mood.chill, Mood.romance]);
+      expect(moodsOf('dirigindo'), [Mood.commute, Mood.feelGood]);
       expect(moodsOf('summer vibes'), [Mood.feelGood, Mood.party]);
       expect(moodsOf('best songs for studying'), [Mood.focus]);
       expect(moodsOf('playlist de chuva'), [Mood.chill, Mood.sad]);
@@ -64,6 +70,161 @@ void main() {
         resolveSearchIntent('https://youtu.be/dQw4w9WgXcQ'),
         isNull,
       );
+    });
+  });
+
+  group('dynamic search mix resolution', () {
+    test('builds an artist mix when the query names a matched artist', () {
+      final mix = resolveSearchMix(
+        query: 'Muse',
+        artists: [
+          {'ytid': 'UC123', 'title': 'Muse', 'image': 'https://img/muse.jpg'},
+        ],
+        songs: [
+          {'ytid': 'song1', 'title': 'Starlight', 'artist': 'Muse'},
+          {'ytid': 'song2', 'title': 'Other', 'artist': 'Someone Else'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.artist);
+      expect(mix.title, 'Muse');
+      expect(mix.artwork, 'https://img/muse.jpg');
+      expect(mix.songs, hasLength(1));
+      expect(mix.songs.first['ytid'], 'song1');
+    });
+
+    test('matches an artist even with music filler words and articles', () {
+      final mix = resolveSearchMix(
+        query: 'mix muse',
+        artists: [
+          {'ytid': 'UC123', 'title': 'Muse'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.artist);
+      expect(mix.title, 'Muse');
+
+      final beatles = resolveSearchMix(
+        query: 'mix the beatles',
+        artists: [
+          {'ytid': 'UCbeatles', 'title': 'The Beatles'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(beatles, isNotNull);
+      expect(beatles!.kind, SearchMixKind.artist);
+      expect(beatles.title, 'The Beatles');
+    });
+
+    test('builds a song mix when the query names a song or link', () {
+      final fromTitle = resolveSearchMix(
+        query: 'Starlight Muse',
+        artists: [
+          {'ytid': 'UC123', 'title': 'Muse'},
+        ],
+        songs: [
+          {
+            'ytid': 'song1',
+            'title': 'Starlight',
+            'artist': 'Muse',
+            'image': 'https://img/starlight.jpg',
+          },
+        ],
+        allowQueryMix: false,
+      );
+      expect(fromTitle, isNotNull);
+      expect(fromTitle!.kind, SearchMixKind.song);
+      expect(fromTitle.title, 'Starlight');
+      expect(fromTitle.subtitle, 'Muse');
+      expect(fromTitle.songs.single['ytid'], 'song1');
+
+      final fromLink = resolveSearchMix(
+        query: 'https://youtu.be/dQw4w9WgXcQ',
+        videoId: 'dQw4w9WgXcQ',
+        songs: [
+          {
+            'ytid': 'dQw4w9WgXcQ',
+            'title': 'Never Gonna Give You Up',
+            'artist': 'Rick Astley',
+          },
+        ],
+        allowQueryMix: false,
+      );
+      expect(fromLink, isNotNull);
+      expect(fromLink!.kind, SearchMixKind.song);
+      expect(fromLink.title, 'Never Gonna Give You Up');
+    });
+
+    test('builds a dynamic query mix for free-form vibes like chuva noturna', () {
+      // Waits for playlists while allowQueryMix is false.
+      expect(
+        resolveSearchMix(
+          query: 'chuva noturna',
+          songs: [
+            {'ytid': 's1', 'title': 'Nocturne', 'artist': 'Artist'},
+          ],
+          allowQueryMix: false,
+        ),
+        isNull,
+      );
+
+      final mix = resolveSearchMix(
+        query: 'chuva noturna',
+        songs: [
+          {'ytid': 'local:abc', 'title': 'Local Rain', 'artist': 'Me'},
+          {'ytid': 's1', 'title': 'Nocturne', 'artist': 'Artist'},
+        ],
+        playlists: [
+          {'ytid': 'custom_1', 'title': 'Mine', 'source': 'user-created'},
+          {
+            'ytid': 'PLrain1',
+            'title': 'Chuva Noturna',
+            'source': 'youtube',
+            'image': 'https://img/rain.jpg',
+          },
+          {'ytid': 'PLrain2', 'title': 'Noite Chuvosa', 'source': 'youtube'},
+        ],
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.query);
+      expect(mix.title, 'chuva noturna');
+      expect(mix.artwork, 'https://img/rain.jpg');
+      expect(mix.playlistIds, ['PLrain1', 'PLrain2']);
+      expect(mix.songs.map((s) => s['ytid']), ['s1']);
+    });
+
+    test('returns null when nothing online matched a free-form query', () {
+      expect(resolveSearchMix(query: 'zzzzzznonexistent'), isNull);
+    });
+
+    test('does not hijack 1-word genre searches into a song radio', () {
+      final mix = resolveSearchMix(
+        query: 'rock',
+        songs: [
+          {'ytid': 's1', 'title': 'We Will Rock You', 'artist': 'Queen'},
+        ],
+        playlists: [
+          {'ytid': 'PLrock1', 'title': 'Classic Rock', 'source': 'youtube'},
+        ],
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.query);
+      expect(mix.playlistIds, ['PLrock1']);
+    });
+
+    test('supports non-Latin queries for artists, songs and free-form mixes', () {
+      final jp = resolveSearchMix(
+        query: '米津玄師',
+        artists: [
+          {'ytid': 'UCjp1', 'title': '米津玄師'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(jp, isNotNull);
+      expect(jp!.kind, SearchMixKind.artist);
+      expect(jp.title, '米津玄師');
     });
   });
 }

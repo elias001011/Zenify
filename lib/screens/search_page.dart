@@ -113,8 +113,9 @@ class _SearchPageState extends State<SearchPage> {
   List<RadioStation> _radioStationsSearchResult = [];
   LibraryMatches _libraryResult = _noLibraryMatches;
 
-  /// What the query asks for when it names a season, a moment or an activity.
-  SearchIntent? _intent;
+  /// Dynamic mix offered for the current search (moods, artist, song or query).
+  SearchMix? _mix;
+  bool _hasSubmittedSearch = false;
   List<String> _suggestionsList = [];
   Timer? _debounce;
   int _latestSuggestionRequest = 0;
@@ -245,12 +246,14 @@ class _SearchPageState extends State<SearchPage> {
       _playlistsSearchResult = [];
       _radioStationsSearchResult = [];
       _libraryResult = _noLibraryMatches;
-      _intent = null;
+      _mix = null;
+      _hasSubmittedSearch = false;
       _suggestionsList = [];
       _fetchingSongs.value = false;
       if (mounted) setState(() {});
       return;
     }
+    _hasSubmittedSearch = true;
     _fetchingSongs.value = true;
 
     final offline = offlineMode.value;
@@ -269,9 +272,11 @@ class _SearchPageState extends State<SearchPage> {
             artists: <Map>[],
             playlists: <Map>[],
           );
-    // Read on the device, before any request: a mix needs the network, so
-    // offline there is none to offer.
-    _intent = offline || videoId != null ? null : resolveSearchIntent(query);
+    // Curated moods resolve locally at once; artist, song and free-form query
+    // mixes fill in as soon as the search results arrive.
+    _mix = offline || videoId != null
+        ? null
+        : resolveSearchMix(query: query, allowQueryMix: false);
     // What the library holds shows at once and stays first in each section.
     _songsSearchResult = libraryFirst(_libraryResult.songs, const []);
     _artistsSearchResult = [];
@@ -329,11 +334,12 @@ class _SearchPageState extends State<SearchPage> {
           videoId,
         ).timeout(const Duration(seconds: 15));
         if (!mounted || requestId != _latestSearchRequest) return;
-        setState(
-          () => _songsSearchResult = libraryFirst(_libraryResult.songs, [
+        setState(() {
+          _songsSearchResult = libraryFirst(_libraryResult.songs, [
             song,
-          ], known: librarySongsById()),
-        );
+          ], known: librarySongsById());
+          _updateSearchMix(query, videoId: videoId, allowQueryMix: false);
+        });
         return;
       }
       final artistsFuture = searchArtists(query);
@@ -380,6 +386,7 @@ class _SearchPageState extends State<SearchPage> {
         _artistsSearchResult = _newArtists(artists)
             .map(Map<String, dynamic>.from)
             .toList();
+        _updateSearchMix(query, allowQueryMix: false);
       });
 
       final [albums, playlists] = await rest;
@@ -388,6 +395,7 @@ class _SearchPageState extends State<SearchPage> {
       setState(() {
         _albumsSearchResult = libraryFirst(_libraryAlbums(true), albums);
         _playlistsSearchResult = libraryFirst(_libraryAlbums(false), playlists);
+        _updateSearchMix(query, allowQueryMix: true);
       });
     } catch (e, stackTrace) {
       logger.log(
@@ -402,6 +410,25 @@ class _SearchPageState extends State<SearchPage> {
         if (mounted) setState(() {});
       }
     }
+  }
+
+  void _updateSearchMix(
+    String query, {
+    String? videoId,
+    required bool allowQueryMix,
+  }) {
+    if (offlineMode.value) {
+      _mix = null;
+      return;
+    }
+    _mix = resolveSearchMix(
+      query: query,
+      videoId: videoId,
+      artists: [..._libraryResult.artists, ..._artistsSearchResult],
+      songs: _songsSearchResult.whereType<Map>().toList(),
+      playlists: _playlistsSearchResult.whereType<Map>().toList(),
+      allowQueryMix: allowQueryMix,
+    );
   }
 
   /// The library's matching albums, or its other playlists.
@@ -480,21 +507,14 @@ class _SearchPageState extends State<SearchPage> {
         child: Column(
           children: <Widget>[
             // Only for a finished search: not while suggestions are shown.
-            if (_intent case final intent? when _suggestionsList.isEmpty)
+            if (_mix case final mix? when _suggestionsList.isEmpty)
               IntentMixCard(
-                key: ValueKey('intent_${intent.label}'),
-                intent: intent,
+                key: ValueKey('mix_${mix.cacheKey}'),
+                mix: mix,
               ),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
-              child:
-                  (_suggestionsList.isNotEmpty ||
-                      (_songsSearchResult.isEmpty &&
-                          _libraryResult.artists.isEmpty &&
-                          _artistsSearchResult.isEmpty &&
-                          _albumsSearchResult.isEmpty &&
-                          _playlistsSearchResult.isEmpty &&
-                          _radioStationsSearchResult.isEmpty))
+              child: (_suggestionsList.isNotEmpty || !_hasSubmittedSearch)
                   ? ValueListenableBuilder<List>(
                       valueListenable: searchHistoryNotifier,
                       builder: (context, searchHistory, _) {
@@ -572,16 +592,9 @@ class _SearchPageState extends State<SearchPage> {
       ..._artistsSearchResult.take(3),
     ];
     if (allArtists.isNotEmpty) {
-      widgets.add(
-        SectionTitle(
-          context.l10n!.artists,
-          primaryColor,
-          icon: FluentIcons.person_24_filled,
-        ),
-      );
-
       final artists = allArtists;
       final libraryCount = _libraryResult.artists.length;
+      final rows = <Widget>[];
       for (var index = 0; index < artists.length; index++) {
         final artist = Map<String, dynamic>.from(artists[index]);
         final artistId =
@@ -591,7 +604,7 @@ class _SearchPageState extends State<SearchPage> {
         final borderRadius = getItemBorderRadius(index, artists.length);
         // Library artists open as in the library, which also works offline.
         if (index < libraryCount) {
-          widgets.add(
+          rows.add(
             PlaylistBar(
               key: listItemKey('search_library_artist', index, artist),
               artist['title'],
@@ -604,7 +617,7 @@ class _SearchPageState extends State<SearchPage> {
           );
           continue;
         }
-        widgets.add(
+        rows.add(
           ArtistBar(
             key: listItemKey('search_artist', index, artist),
             artist: artist,
@@ -617,6 +630,17 @@ class _SearchPageState extends State<SearchPage> {
             },
           ),
         );
+      }
+      if (rows.isNotEmpty) {
+        widgets
+          ..add(
+            SectionTitle(
+              context.l10n!.artists,
+              primaryColor,
+              icon: FluentIcons.person_24_filled,
+            ),
+          )
+          ..add(MusicListSurface(groupRows: true, child: Column(children: rows)));
       }
     }
 

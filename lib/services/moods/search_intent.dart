@@ -20,6 +20,7 @@
  */
 
 import 'package:musify/services/moods/moods_service.dart' show Mood;
+import 'package:musify/services/moods/taste.dart' show artistKey;
 
 /// What a search says it wants to listen to, when it is no song, artist or
 /// album: "verão", "música para treinar", "rainy day". It names the moods
@@ -39,6 +40,253 @@ class SearchIntent {
   @override
   String toString() => 'SearchIntent($label, ${moods.map((m) => m.name)})';
 }
+
+/// What a dynamic search mix is built from.
+enum SearchMixKind { mood, artist, song, query }
+
+/// A personalized mix offered at the top of search results: from curated
+/// moods, a matched artist, a matched song, or YouTube Music playlists and
+/// tracks returned for any free-form query ("chuva noturna", "rock anos 80").
+class SearchMix {
+  const SearchMix({
+    required this.kind,
+    required this.title,
+    this.subtitle,
+    this.artwork,
+    this.moods = const [],
+    this.artist,
+    this.songs = const [],
+    this.playlistIds = const [],
+  });
+
+  final SearchMixKind kind;
+
+  /// Display title of the mix (the query, artist name or song title).
+  final String title;
+
+  /// Extra context for the card, e.g. the song's artist.
+  final String? subtitle;
+
+  /// Cover or avatar URL when the mix comes from an artist, song or playlist.
+  final String? artwork;
+
+  /// Curated moods when [kind] is [SearchMixKind.mood].
+  final List<Mood> moods;
+
+  /// Matched artist map when [kind] is [SearchMixKind.artist].
+  final Map? artist;
+
+  /// Seed songs when [kind] is [SearchMixKind.song], or fallbacks for
+  /// [SearchMixKind.artist] and [SearchMixKind.query].
+  final List<Map> songs;
+
+  /// Online YouTube playlist ids when [kind] is [SearchMixKind.query].
+  final List<String> playlistIds;
+
+  /// Stable widget key for this mix.
+  String get cacheKey => switch (kind) {
+    SearchMixKind.mood => 'mood:$title',
+    SearchMixKind.artist =>
+      'artist:${artist?['ytid'] ?? artist?['title'] ?? title}',
+    SearchMixKind.song => 'song:${songs.firstOrNull?['ytid'] ?? title}',
+    SearchMixKind.query => 'query:$title:${playlistIds.join(',')}',
+  };
+}
+
+/// Resolves the best mix to offer for [query] given the results already found
+/// by the search page. Set [allowQueryMix] to true once online playlists have
+/// arrived so a free-form query ("chuva noturna") waits for its playlists
+/// instead of flashing prematurely.
+SearchMix? resolveSearchMix({
+  required String query,
+  String? videoId,
+  List<Map> artists = const [],
+  List<Map> songs = const [],
+  List<Map> playlists = const [],
+  bool allowQueryMix = true,
+}) {
+  final label = query.trim();
+  if (label.isEmpty) return null;
+
+  final onlineSongs = [
+    for (final song in songs)
+      if (_isOnlineSong(song)) song,
+  ];
+
+  if (videoId != null) {
+    final track = onlineSongs.firstOrNull;
+    if (track == null) return null;
+    final title = _cleanText(track['title']) ?? label;
+    final artist = _cleanText(track['artist']);
+    return SearchMix(
+      kind: SearchMixKind.song,
+      title: title,
+      subtitle: artist,
+      artwork: _artworkOf(track),
+      songs: [track],
+    );
+  }
+
+  final intent = resolveSearchIntent(label);
+  if (intent != null) {
+    return SearchMix(
+      kind: SearchMixKind.mood,
+      title: intent.label,
+      moods: intent.moods,
+    );
+  }
+
+  final queryTokens = _tokens(label);
+  if (queryTokens.isEmpty) return null;
+
+  // Artist match: "Muse", "Daft Punk", "mix the beatles", "músicas radiohead".
+  final strippedQuery = _stripFillers(queryTokens);
+  for (final artist in artists.take(3)) {
+    final name = _cleanText(artist['title']);
+    if (name == null) continue;
+    final artistTokens = _tokens(name);
+    if (artistTokens.isEmpty) continue;
+    final strippedArtist = _stripFillers(artistTokens);
+    final matchesName =
+        _sameTokenBag(queryTokens, artistTokens) ||
+        _sameTokenBag(strippedQuery, artistTokens) ||
+        _sameTokenBag(strippedQuery, strippedArtist);
+    if (!matchesName) continue;
+    final key = artistKey(name);
+    final byArtist = [
+      for (final song in onlineSongs)
+        if (artistKey(song['artist']) == key) song,
+    ];
+    return SearchMix(
+      kind: SearchMixKind.artist,
+      title: name,
+      artwork: _artworkOf(artist) ?? _artworkOf(byArtist.firstOrNull),
+      artist: artist,
+      songs: (byArtist.isNotEmpty ? byArtist : onlineSongs).take(4).toList(),
+    );
+  }
+
+  // Song match: "Bohemian Rhapsody", "Starlight Muse". Requires strong title
+  // coverage so 1-word genre searches ("rock", "jazz", "piano") are not
+  // hijacked by a song title containing that word.
+  final asksForCollection = queryTokens.any(_collectionWords.contains);
+  if (!asksForCollection && onlineSongs.isNotEmpty) {
+    final top = onlineSongs.first;
+    final songTitle = _cleanText(top['title']);
+    final songArtist = _cleanText(top['artist']);
+    if (songTitle != null) {
+      final titleTokens = _tokens(songTitle).toSet();
+      final combinedTokens = {
+        ...titleTokens,
+        if (songArtist != null) ..._tokens(songArtist),
+      };
+      final matchedTitleCount = queryTokens
+          .where(titleTokens.contains)
+          .toSet()
+          .length;
+      final allAccountedFor = queryTokens.every(combinedTokens.contains);
+      final coversTitle =
+          titleTokens.isNotEmpty &&
+          (matchedTitleCount == titleTokens.length ||
+              (queryTokens.length >= 2 &&
+                  matchedTitleCount * 2 >= titleTokens.length));
+      if (matchedTitleCount > 0 && allAccountedFor && coversTitle) {
+        return SearchMix(
+          kind: SearchMixKind.song,
+          title: songTitle,
+          subtitle: songArtist,
+          artwork: _artworkOf(top),
+          songs: [top],
+        );
+      }
+    }
+  }
+
+  // Dynamic query mix: any free-form theme, mood, era or genre ("chuva
+  // noturna", "rock anos 80", "lofi japonês") built from YouTube Music
+  // playlists and matching songs.
+  if (!allowQueryMix) return null;
+  final playlistIds = <String>[];
+  String? playlistArt;
+  for (final playlist in playlists) {
+    final id = _onlinePlaylistId(playlist);
+    if (id == null || playlistIds.contains(id)) continue;
+    playlistIds.add(id);
+    playlistArt ??= _artworkOf(playlist);
+    if (playlistIds.length >= 5) break;
+  }
+  if (playlistIds.isEmpty && onlineSongs.isEmpty) return null;
+  return SearchMix(
+    kind: SearchMixKind.query,
+    title: label,
+    artwork: playlistArt ?? _artworkOf(onlineSongs.firstOrNull),
+    playlistIds: playlistIds,
+    songs: onlineSongs.take(4).toList(),
+  );
+}
+
+bool _isOnlineSong(Map song) {
+  final id = song['ytid']?.toString() ?? '';
+  return id.isNotEmpty && !id.startsWith('local:') && song['isLive'] != true;
+}
+
+String? _onlinePlaylistId(Map playlist) {
+  final id = playlist['ytid']?.toString().trim() ?? '';
+  if (id.isEmpty) return null;
+  final source = playlist['source']?.toString();
+  if (source == 'user-created' || source == 'zenify') return null;
+  if (source == 'youtube' ||
+      source == 'user-youtube' ||
+      id.startsWith('PL') ||
+      id.startsWith('RD') ||
+      id.startsWith('OLAK') ||
+      id.startsWith('VL')) {
+    return id;
+  }
+  return null;
+}
+
+String? _cleanText(Object? value) {
+  final text = value?.toString().trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+String? _artworkOf(Map? item) {
+  if (item == null) return null;
+  for (final key in const ['image', 'lowResImage', 'highResImage']) {
+    final url = item[key]?.toString().trim();
+    if (url != null && url.isNotEmpty) return url;
+  }
+  return null;
+}
+
+List<String> _stripFillers(List<String> tokens) {
+  final kept = [
+    for (final token in tokens)
+      if (!_fillers.contains(token)) token,
+  ];
+  return kept.isNotEmpty ? kept : tokens;
+}
+
+bool _sameTokenBag(List<String> a, List<String> b) {
+  if (a.length != b.length || a.isEmpty) return false;
+  final counts = <String, int>{};
+  for (final token in a) {
+    counts[token] = (counts[token] ?? 0) + 1;
+  }
+  for (final token in b) {
+    final remaining = counts[token];
+    if (remaining == null || remaining == 0) return false;
+    counts[token] = remaining - 1;
+  }
+  return true;
+}
+
+const _collectionWords = {
+  'music', 'song', 'songs', 'playlist', 'playlists', 'mix', 'vibe', 'vibes',
+  'hits', 'best', 'top', 'for', 'musica', 'musicas', 'melhores', 'para', 'pra',
+  'pro', 'cancion', 'canciones', 'mejores',
+};
 
 /// The intent of [query], or null when any word of it is not one the lexicon
 /// knows: then it is an artist, a song or anything else, and the search is
@@ -93,7 +341,7 @@ const _accents = {
   'ç': 'c', 'ñ': 'n',
 };
 
-/// Lowercase words without accents: "Verão!" is `verao`.
+/// Lowercase words without Latin accents, preserving all Unicode scripts.
 List<String> _tokens(String text) {
   final folded = StringBuffer();
   for (final rune in text.toLowerCase().runes) {
@@ -102,7 +350,7 @@ List<String> _tokens(String text) {
   }
   return folded
       .toString()
-      .split(RegExp('[^a-z0-9]+'))
+      .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
       .where((token) => token.isNotEmpty)
       .toList();
 }
@@ -112,11 +360,12 @@ const _fillers = {
   // English
   'music', 'song', 'songs', 'playlist', 'playlists', 'mix', 'for', 'the', 'a',
   'an', 'to', 'of', 'some', 'my', 'vibe', 'vibes', 'hits', 'best', 'top',
-  'play', 'listen', 'day', 'time', 'and', 'in', 'on',
+  'play', 'listen', 'day', 'time', 'and', 'in', 'on', 'with', 'before',
   // Portuguese
   'musica', 'musicas', 'de', 'da', 'do', 'das', 'dos', 'para', 'pra', 'pro',
   'o', 'as', 'os', 'um', 'uma', 'minha', 'meu', 'melhores', 'tocar', 'ouvir',
-  'quero', 'dia', 'dias', 'e', 'no', 'na', 'em',
+  'escutar', 'quero', 'dia', 'dias', 'e', 'no', 'na', 'em', 'com', 'antes',
+  'boa', 'bom',
   // Spanish
   'canciones', 'cancion', 'el', 'la', 'los', 'las', 'del', 'un', 'mejores',
   'escuchar', 'y', 'con',
@@ -188,60 +437,64 @@ const List<(List<String>, List<Mood>)> _entries = [
   // Doing something.
   (
     [
-      'study', 'studying', 'estudar', 'estudo', 'estudiar', 'homework',
-      'prova', 'exam',
+      'study', 'studying', 'estudar', 'estudando', 'estudo', 'estudiar',
+      'homework', 'prova', 'exam',
     ],
     [Mood.focus],
   ),
   (
     [
-      'work', 'working', 'trabalho', 'trabalhar', 'trabajo', 'trabajar',
-      'office', 'escritorio',
+      'work', 'working', 'trabalho', 'trabalhar', 'trabalhando', 'trabajo',
+      'trabajar', 'office', 'escritorio',
     ],
     [Mood.focus, Mood.chill],
   ),
   (
     [
       'focus', 'foco', 'concentration', 'concentracao', 'concentracion',
-      'reading', 'read', 'leitura', 'ler', 'lectura',
+      'reading', 'read', 'leitura', 'ler', 'lendo', 'lectura',
     ],
     [Mood.focus, Mood.chill],
   ),
   (
     [
-      'workout', 'treino', 'treinar', 'academia', 'gym', 'exercise',
-      'exercicio', 'ejercicio', 'entrenamiento', 'entrenar', 'musculacao',
+      'workout', 'treino', 'treinar', 'treinando', 'academia', 'gym',
+      'malhar', 'malhando', 'exercise', 'exercicio', 'ejercicio',
+      'entrenamiento', 'entrenar', 'musculacao',
     ],
     [Mood.workout, Mood.energize],
   ),
   (
-    ['run', 'running', 'corrida', 'correr', 'caminhada', 'walk', 'walking'],
+    [
+      'run', 'running', 'corrida', 'correr', 'correndo', 'caminhada', 'walk',
+      'walking', 'caminhando',
+    ],
     [Mood.workout, Mood.energize],
   ),
   (
     [
-      'road trip', 'roadtrip', 'trip', 'viagem', 'viaje', 'estrada', 'carretera',
-      'driving', 'drive', 'dirigir', 'conducir', 'carro', 'coche', 'commute',
-      'transito', 'trajeto',
+      'road trip', 'roadtrip', 'trip', 'viagem', 'viajar', 'viajando', 'viaje',
+      'estrada', 'carretera', 'driving', 'drive', 'dirigir', 'dirigindo',
+      'conducir', 'carro', 'coche', 'commute', 'transito', 'trajeto',
     ],
     [Mood.commute, Mood.feelGood],
   ),
   (
     [
-      'cooking', 'cozinhar', 'cozinha', 'cocinar', 'cocina', 'cleaning',
-      'faxina', 'limpeza', 'limpiar', 'limpieza', 'arrumar',
+      'cooking', 'cozinhar', 'cozinhando', 'cozinha', 'cocinar', 'cocina',
+      'cleaning', 'faxina', 'limpeza', 'limpiar', 'limpieza', 'arrumar',
     ],
     [Mood.feelGood, Mood.energize],
   ),
   (
-    ['gaming', 'gamer', 'games', 'jogar', 'jogos', 'jugar', 'juegos'],
+    ['gaming', 'gamer', 'games', 'jogar', 'jogando', 'jogos', 'jugar', 'juegos'],
     [Mood.focus, Mood.energize],
   ),
   // Feelings.
   (
     [
       'party', 'festa', 'fiesta', 'balada', 'churrasco', 'club', 'clube',
-      'dance', 'danca', 'baile', 'bailar', 'dancar',
+      'dance', 'danca', 'baile', 'bailar', 'dancar', 'dancando',
     ],
     [Mood.party, Mood.energize],
   ),
@@ -269,16 +522,17 @@ const List<(List<String>, List<Mood>)> _entries = [
   ),
   (
     [
-      'chill', 'relax', 'relaxing', 'relaxar', 'relaxante', 'relajar',
-      'relajante', 'calm', 'calma', 'calmo', 'tranquilo', 'tranquila', 'zen',
-      'descansar', 'descansar', 'peaceful', 'paz', 'lofi', 'lo fi',
+      'chill', 'relax', 'relaxing', 'relaxar', 'relaxando', 'relaxante',
+      'relajar', 'relajante', 'calm', 'calma', 'calmo', 'tranquilo',
+      'tranquila', 'zen', 'descansar', 'descansando', 'peaceful', 'paz',
+      'lofi', 'lo fi',
     ],
     [Mood.chill],
   ),
   (
     [
-      'sleep', 'sleeping', 'dormir', 'sono', 'sueno', 'soneca', 'nap',
-      'bedtime', 'insonia', 'insomnia',
+      'sleep', 'sleeping', 'dormir', 'dormindo', 'sono', 'sueno', 'soneca',
+      'nap', 'bedtime', 'insonia', 'insomnia',
     ],
     [Mood.sleep],
   ),

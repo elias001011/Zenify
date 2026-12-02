@@ -71,6 +71,40 @@ class _TimeMachineSection {
   final String? monthKey;
 }
 
+List<_TimeMachineSection> _timeMachineSections({
+  required DateTime now,
+  required List<String> monthKeys,
+  required bool showAnnualRecap,
+}) {
+  final sections = <_TimeMachineSection>[];
+  final currentMonthKey = listeningStatsMonthKey(now);
+  final showAnnualBeforeMonths =
+      showAnnualRecap && now.month != DateTime.january;
+
+  if (showAnnualBeforeMonths) {
+    sections.add(const _TimeMachineSection.annual());
+  }
+
+  for (final monthKey in monthKeys) {
+    if (monthKey == currentMonthKey) {
+      sections.add(_TimeMachineSection.month(monthKey));
+    }
+  }
+
+  if (showAnnualRecap && !showAnnualBeforeMonths) {
+    sections.add(const _TimeMachineSection.annual());
+  }
+
+  for (final monthKey in monthKeys) {
+    if (monthKey != currentMonthKey) {
+      sections.add(_TimeMachineSection.month(monthKey));
+    }
+  }
+
+  sections.add(const _TimeMachineSection.bottomSpace());
+  return sections;
+}
+
 class _TimeMachinePageState extends State<TimeMachinePage> {
   @override
   Widget build(BuildContext context) {
@@ -156,40 +190,6 @@ class _TimeMachinePageState extends State<TimeMachinePage> {
         },
       ),
     );
-  }
-
-  List<_TimeMachineSection> _timeMachineSections({
-    required DateTime now,
-    required List<String> monthKeys,
-    required bool showAnnualRecap,
-  }) {
-    final sections = <_TimeMachineSection>[];
-    final currentMonthKey = listeningStatsMonthKey(now);
-    final showAnnualBeforeMonths =
-        showAnnualRecap && now.month != DateTime.january;
-
-    if (showAnnualBeforeMonths) {
-      sections.add(const _TimeMachineSection.annual());
-    }
-
-    for (final monthKey in monthKeys) {
-      if (monthKey == currentMonthKey) {
-        sections.add(_TimeMachineSection.month(monthKey));
-      }
-    }
-
-    if (showAnnualRecap && !showAnnualBeforeMonths) {
-      sections.add(const _TimeMachineSection.annual());
-    }
-
-    for (final monthKey in monthKeys) {
-      if (monthKey != currentMonthKey) {
-        sections.add(_TimeMachineSection.month(monthKey));
-      }
-    }
-
-    sections.add(const _TimeMachineSection.bottomSpace());
-    return sections;
   }
 
   Widget _buildMonthSection(BuildContext context, String monthKey) {
@@ -474,16 +474,33 @@ class _PeriodSectionState extends State<_PeriodSection> {
   }
 }
 
-/// The top artists of every month with listening stats.
+/// The top artists of the year (during the annual recap window) and of every
+/// month with listening stats.
 class TopArtistsPage extends StatelessWidget {
-  const TopArtistsPage({super.key});
+  const TopArtistsPage({super.key, this.stats, this.now});
+
+  final ListeningStatsService? stats;
+  final DateTime? now;
 
   @override
   Widget build(BuildContext context) {
-    final months = [
-      for (final monthKey in listeningStatsService.availableMonthKeys)
-        (monthKey, listeningStatsService.monthTopArtists(monthKey)),
-    ].where((month) => month.$2.isNotEmpty).toList();
+    final service = stats ?? listeningStatsService;
+    final currentTime = now ?? DateTime.now();
+    final monthArtists = <String, List<ListeningArtist>>{
+      for (final monthKey in service.availableMonthKeys)
+        if (service.monthTopArtists(monthKey) case final artists
+            when artists.isNotEmpty)
+          monthKey: artists,
+    };
+    final annualArtists = service.isAnnualRecapAvailable
+        ? service.yearTopArtists()
+        : const <ListeningArtist>[];
+    final sections = _timeMachineSections(
+      now: currentTime,
+      monthKeys: monthArtists.keys.toList(),
+      showAnnualRecap: annualArtists.isNotEmpty,
+    );
+    final year = service.year.toString();
 
     return IslandScaffold(
       background: const PageGlow(source: null, cacheKey: 'time_machine_page'),
@@ -493,22 +510,52 @@ class TopArtistsPage extends StatelessWidget {
           context,
           const EdgeInsets.fromLTRB(10, 0, 10, 24),
         ),
-        itemCount: months.length + 1,
+        itemCount: sections.length,
         itemBuilder: (context, index) {
-          if (index == months.length) return const MiniPlayerBottomSpace();
-          final (monthKey, artists) = months[index];
-          final period = formatMonthPeriodLabel(
-            Localizations.localeOf(context),
-            monthKey,
-          );
-          return _PeriodSection(
-            title: period,
-            shareText: context.l10n!.shareRecapText(period),
-            fileName: 'zenify-$monthKey-top-artists.png',
-            cards: TopArtistsCard(artists: artists, periodLabel: period),
-          );
+          final section = sections[index];
+          return switch (section.kind) {
+            _TimeMachineSectionKind.annual => KeyedSubtree(
+              key: const ValueKey('annual-top-artists'),
+              child: _PeriodSection(
+                title: '${context.l10n!.annualRecap} $year',
+                shareText: context.l10n!.shareRecapText(year),
+                fileName: 'zenify-$year-top-artists.png',
+                cards: TopArtistsCard(
+                  artists: annualArtists,
+                  periodLabel: year,
+                ),
+              ),
+            ),
+            _TimeMachineSectionKind.month => KeyedSubtree(
+              key: ValueKey('month-top-artists-${section.monthKey}'),
+              child: _buildMonthArtistsSection(
+                context,
+                section.monthKey!,
+                monthArtists[section.monthKey!]!,
+              ),
+            ),
+            _TimeMachineSectionKind.bottomSpace =>
+              const MiniPlayerBottomSpace(),
+          };
         },
       ),
+    );
+  }
+
+  Widget _buildMonthArtistsSection(
+    BuildContext context,
+    String monthKey,
+    List<ListeningArtist> artists,
+  ) {
+    final period = formatMonthPeriodLabel(
+      Localizations.localeOf(context),
+      monthKey,
+    );
+    return _PeriodSection(
+      title: period,
+      shareText: context.l10n!.shareRecapText(period),
+      fileName: 'zenify-$monthKey-top-artists.png',
+      cards: TopArtistsCard(artists: artists, periodLabel: period),
     );
   }
 }

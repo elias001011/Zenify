@@ -617,6 +617,16 @@
       }
     }
   },
+  "searchMixArtistDescription": "Feito para você a partir deste artista e do seu gosto",
+  "searchMixSongDescription": "Rádio a partir de {artist}, no seu gosto",
+  "@searchMixSongDescription": {
+    "placeholders": {
+      "artist": {
+        "type": "String"
+      }
+    }
+  },
+  "searchMixQueryDescription": "Feito para você com playlists e músicas do YouTube Music",
   "castToDevice": "Transmitir para um dispositivo",
   "castScanning": "Procurando dispositivos…",
   "castNoDevices": "Nenhum dispositivo encontrado",

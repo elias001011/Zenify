@@ -28,6 +28,7 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:intl/intl.dart';
 import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart' show audioHandler, logger;
+import 'package:musify/services/artist_service.dart' show getArtistProfile;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/moods/mix_engine.dart';
@@ -264,8 +265,8 @@ class MoodsService {
   }
 
   /// A queue for what a search asked for ("summer", "studying"): the pools of
-  /// [moods] together, ordered as a single mood's is. A song several of the
-  /// moods' playlists list is central to all of them, so it comes first.
+  /// [moods] together, ordered as a single mood's is. Earlier moods carry more
+  /// weight, and a song listed across several of the moods ranks higher.
   Future<List<Map>> blend(
     List<Mood> moods, {
     int length = 40,
@@ -282,16 +283,26 @@ class MoodsService {
       for (final mood in wanted) _moodPool(mood),
     ]);
     if (generation != _generation || !_enabled) return const [];
+    const moodWeights = <double>[1, 0.75, 0.55];
     final merged = <String, Map>{};
-    for (final pool in pools) {
-      for (final song in pool) {
+    for (var i = 0; i < pools.length; i++) {
+      final weight = i < moodWeights.length ? moodWeights[i] : 0.5;
+      final seenInMood = <String>{};
+      for (final song in pools[i]) {
         final id = song['ytid']?.toString() ?? '';
         if (id.isEmpty) continue;
         final seen = merged[id];
-        final count = (song['n'] as num? ?? 1).toInt();
+        final weightedCount = (song['n'] as num? ?? 1).toDouble() * weight;
+        final isNewMood = seenInMood.add(id);
         merged[id] = seen == null
-            ? song
-            : {...seen, 'n': (seen['n'] as num? ?? 1).toInt() + count};
+            ? {...song, 'n': weightedCount, 'moodHits': 1}
+            : {
+                ...seen,
+                'n': (seen['n'] as num? ?? 0).toDouble() + weightedCount,
+                'moodHits':
+                    (seen['moodHits'] as num? ?? 1).toInt() +
+                    (isNewMood ? 1 : 0),
+              };
       }
     }
     if (merged.isEmpty) return const [];
@@ -316,6 +327,97 @@ class MoodsService {
       'title': title,
       'list': songs,
     });
+  }
+
+  /// Starts a mix around [artist] using its YouTube Music top songs (falling
+  /// back to [fallbackSongs]), shaped by the user's taste.
+  Future<bool> playArtistMix(
+    Map artist, {
+    List<Map> fallbackSongs = const [],
+    required String title,
+    int? playbackRequest,
+  }) async {
+    if (!_enabled) return false;
+    final request = playbackRequest ?? audioHandler.beginPlaybackRequest();
+    final generation = _generation;
+    final seeds = <Map>[];
+    final seen = <String>{};
+
+    void addSeed(Map song) {
+      final id = song['ytid']?.toString() ?? '';
+      if (id.isNotEmpty && seen.add(id)) seeds.add(song);
+    }
+
+    final artistId = artist['ytid']?.toString().trim() ?? '';
+    if (artistId.startsWith('UC')) {
+      try {
+        final profile = await getArtistProfile(artistId);
+        if (!_enabled || generation != _generation) return false;
+        final topSongs = profile?['topSongs'];
+        if (topSongs is List) {
+          for (final entry in topSongs.whereType<Map>()) {
+            if (entry['song'] case final Map song) addSeed(song);
+          }
+        }
+      } catch (e, stackTrace) {
+        logger.log(
+          'Artist mix profile lookup failed for $artistId',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+    for (final song in fallbackSongs) {
+      addSeed(song);
+    }
+    if (seeds.isEmpty || !_enabled || generation != _generation) return false;
+    return playRadio(seeds, title: title, playbackRequest: request);
+  }
+
+  /// Starts a dynamic mix for any free-form search query: pools tracks from
+  /// matching YouTube Music [playlistIds] ranked by the user's taste, falling
+  /// back to a radio seeded from [fallbackSongs] when playlists yield too few
+  /// official music tracks.
+  Future<bool> playQueryMix({
+    required List<String> playlistIds,
+    List<Map> fallbackSongs = const [],
+    required String title,
+    int? playbackRequest,
+  }) async {
+    if (!_enabled) return false;
+    final request = playbackRequest ?? audioHandler.beginPlaybackRequest();
+    final generation = _generation;
+    final ids = playlistIds.where((id) => id.isNotEmpty).take(5).toList();
+    if (ids.isNotEmpty) {
+      final pool = await _run(_playlistsPoolTask(ids, country)).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        if (error is! MoodsCancelled) {
+          logger.log(
+            'Query mix playlists failed for $title',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+        return <Map>[];
+      });
+      if (!_enabled || generation != _generation) return false;
+      if (pool.length >= 8 || (pool.isNotEmpty && fallbackSongs.isEmpty)) {
+        final songs = await _fromPool(pool, length: 40, random: Random());
+        if (!_enabled || generation != _generation) return false;
+        if (songs.isNotEmpty) {
+          return audioHandler.playRequestedPlaylist(request, {
+            'title': title,
+            'list': songs,
+          });
+        }
+      }
+    }
+    if (fallbackSongs.isEmpty || !_enabled || generation != _generation) {
+      return false;
+    }
+    return playRadio(fallbackSongs, title: title, playbackRequest: request);
   }
 
   /// Only songs of [pool] make it, so the vibe holds: a song listed by more
@@ -359,6 +461,7 @@ class MoodsService {
           song: song,
           score:
               0.25 * min((song['n'] as num? ?? 1).toDouble(), 4) +
+              0.2 * max(0, (song['moodHits'] as num? ?? 1).toInt() - 1) +
               taste.affinity(song) +
               0.5 * (similar[song['ytid'].toString()]?.score ?? 0),
         ),
@@ -1042,6 +1145,9 @@ _Task<List<MusicMood>> _moodsTask(String? country) =>
 _Task<List<Map>> _poolTask(String params, String? country, int count) =>
     (music) => _fetchPool(music, params, country, count);
 
+_Task<List<Map>> _playlistsPoolTask(List<String> ids, String? country) =>
+    (music) => _fetchPlaylistsPool(music, ids, country);
+
 _Task<List<Map>> _genresTask(String? country, String language) =>
     (music) => _fetchGenres(music, country, language);
 
@@ -1080,6 +1186,27 @@ Future<List<Map>> _fetchPool(
         .then(_songsOf)
         .catchError((Object _) => <Map>[]),
   );
+  return _aggregatePlaylistLists(lists);
+}
+
+/// Pools official music tracks from explicit YouTube playlist [ids], each
+/// annotated with how many of those playlists list it (`n`).
+Future<List<Map>> _fetchPlaylistsPool(
+  MusicClient music,
+  List<String> ids,
+  String? country,
+) async {
+  final lists = await MoodsService._inBatches(
+    ids,
+    (id) => music
+        .getPlaylistTracks(id, country: country)
+        .then(_songsOf)
+        .catchError((Object _) => <Map>[]),
+  );
+  return _aggregatePlaylistLists(lists);
+}
+
+List<Map> _aggregatePlaylistLists(List<List<Map>> lists) {
   final songs = <String, Map>{};
   for (final list in lists) {
     for (final song in list) {

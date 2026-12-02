@@ -794,6 +794,16 @@
       }
     }
   },
+  "searchMixArtistDescription": "Made for you from this artist and your taste",
+  "searchMixSongDescription": "Radio from {artist}, tuned to your taste",
+  "@searchMixSongDescription": {
+    "placeholders": {
+      "artist": {
+        "type": "String"
+      }
+    }
+  },
+  "searchMixQueryDescription": "Made for you from YouTube Music playlists and songs",
   "castToDevice": "Cast to a device",
   "castScanning": "Looking for devices…",
   "castNoDevices": "No devices found",

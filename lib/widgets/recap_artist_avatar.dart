@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/artist_service.dart';
+import 'package:musify/services/playlists_manager.dart' show getLikedArtistItems;
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
 import 'package:musify/utilities/mediaitem.dart';
@@ -83,16 +86,32 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
 
   void _check() {
     final artist = widget.artist;
-    final id = artist.id;
-    if (id == null || _requested || !_isVisible() || offlineMode.value) {
+    if (_requested || !_isVisible() || offlineMode.value) {
       return;
     }
     _requested = true;
+    final id = artist.id;
+    final name = artist.name;
+    final sourceSongId = artist.topSong['ytid']?.toString();
     Future<void> load() async {
       try {
+        final cached = await getCachedArtistImage(
+          name: name,
+          artistId: id,
+          sourceSongId: sourceSongId,
+          likedArtists: getLikedArtistItems(),
+        );
+        if (!mounted || widget.artist.id != id || widget.artist.name != name) {
+          return;
+        }
+        if (cached != null) {
+          setState(() => _image = cached);
+          return;
+        }
+        if (id == null) return;
         final profile = await getArtistProfile(
           id,
-          preferredName: artist.name,
+          preferredName: name,
           preferredVerified: true,
         );
         if (!mounted || widget.artist.id != id) return;
@@ -109,7 +128,7 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
       }
     }
 
-    load();
+    unawaited(load());
   }
 
   @override

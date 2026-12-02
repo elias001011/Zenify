@@ -888,6 +888,40 @@ Future<String?> fetchSongStreamUrl(String songId, bool isLive) async {
   }
 }
 
+/// Resolves a stream URL suitable for Chromecast and DLNA devices: prefers an
+/// MP4/M4A audio stream (universally supported by receivers and matching
+/// `CastMediaType.mp4`), falling back to [fetchSongStreamUrl].
+Future<String?> fetchCastStreamUrl(String songId) async {
+  if (offlineMode.value || songId.isEmpty || isLocalSongId(songId)) return null;
+  final cached = _getSelectedAudioStream(songId);
+  if (cached != null && _isMp4AudioStream(cached)) {
+    return cached.url.toString();
+  }
+  try {
+    final manifest = await _fetchStreamManifest(songId);
+    if (manifest != null) {
+      final mp4Streams = [
+        for (final stream in manifest.audioOnly)
+          if (_isMp4AudioStream(stream)) stream,
+      ];
+      final chosen = selectAudioOnlyStreamForQuality(mp4Streams);
+      if (chosen != null) return chosen.url.toString();
+    }
+  } catch (e, stackTrace) {
+    logger.log(
+      'MP4 stream lookup for casting $songId failed; falling back',
+      error: e,
+      stackTrace: stackTrace,
+    );
+  }
+  return fetchSongStreamUrl(songId, false);
+}
+
+bool _isMp4AudioStream(AudioOnlyStreamInfo stream) {
+  final container = stream.container.name.toLowerCase();
+  return container == 'mp4' || container == 'm4a';
+}
+
 Future<Map<String, dynamic>> getSongDetails(
   int songIndex,
   String songId,

@@ -21,6 +21,7 @@
 
 import 'dart:async';
 
+import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/constants/artist_constants.dart';
 import 'package:musify/main.dart' show logger;
 import 'package:musify/services/data_manager.dart';
@@ -181,6 +182,83 @@ Future<Map<String, dynamic>?> getCachedArtistProfileForSong(
   if (id is! String || id.isEmpty) return null;
   final cached = await getData('cache', _artistProfileCacheKey(id));
   return cached is Map ? Map<String, dynamic>.from(cached) : null;
+}
+
+/// Looks up an artist's cached avatar URL without touching the network:
+/// checks a verified [artistId] in the profile cache and [likedArtists] first;
+/// when no [artistId] is known, checks the song-specific credit cache,
+/// [likedArtists], and visited artist profiles in Hive whose title uniquely
+/// matches [name].
+Future<String?> getCachedArtistImage({
+  required String name,
+  String? artistId,
+  String? sourceSongId,
+  Iterable<Map> likedArtists = const [],
+}) async {
+  String? validImage(Object? raw) {
+    final normalized = normalizeArtistThumbnailUrl(raw?.toString());
+    return normalized != null && normalized.isNotEmpty ? normalized : null;
+  }
+
+  final id = artistId?.trim() ?? '';
+  if (id.isNotEmpty) {
+    final cached = await getData('cache', _artistProfileCacheKey(id));
+    if (cached is Map) {
+      final image = validImage(cached['image']);
+      if (image != null) return image;
+    }
+    for (final artist in likedArtists) {
+      if (artist['ytid']?.toString().trim() != id) continue;
+      final image = validImage(artist['image']);
+      if (image != null) return image;
+    }
+    // Never fall back to name-only matching when a verified artistId is known,
+    // so homonyms cannot borrow another channel's avatar.
+    return null;
+  }
+
+  if (sourceSongId != null && sourceSongId.trim().isNotEmpty) {
+    final cached = await getCachedArtistProfileForSong(name, sourceSongId);
+    final image = validImage(cached?['image']);
+    if (image != null) return image;
+  }
+
+  final normalizedName = normalizeArtistDisplayTitle(name).trim().toLowerCase();
+  if (normalizedName.isEmpty) return null;
+
+  for (final artist in likedArtists) {
+    final title = normalizeArtistDisplayTitle(
+      artist['title']?.toString() ?? '',
+    ).trim().toLowerCase();
+    if (title != normalizedName) continue;
+    final image = validImage(artist['image']);
+    if (image != null) return image;
+  }
+
+  // Visited artist profiles kept in Hive: only use a name match when it is
+  // unambiguous across cached channels, so homonyms never borrow each other's
+  // artwork.
+  if (!Hive.isBoxOpen('cache')) return null;
+  const prefix = 'artist_profile_v${artistProfileCacheVersion}_';
+  final box = Hive.box('cache');
+  String? matchedId;
+  String? matchedImage;
+  for (final key in box.keys) {
+    if (key is! String || !key.startsWith(prefix) || key.endsWith('_date')) {
+      continue;
+    }
+    final raw = box.get(key);
+    if (raw is! Map) continue;
+    final title = normalizeArtistDisplayTitle(
+      raw['title']?.toString() ?? '',
+    ).trim().toLowerCase();
+    if (title != normalizedName) continue;
+    final profileId = raw['ytid']?.toString() ?? key;
+    if (matchedId != null && matchedId != profileId) return null;
+    matchedId = profileId;
+    matchedImage ??= validImage(raw['image']);
+  }
+  return matchedImage;
 }
 
 /// Entry point for artist profile: page info, top songs, releases and suggestions.
