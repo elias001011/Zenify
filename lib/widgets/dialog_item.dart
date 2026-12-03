@@ -33,6 +33,7 @@ class DialogItem extends StatelessWidget {
     required this.onTap,
     this.padding = const EdgeInsets.symmetric(vertical: 6),
     this.backgroundColor,
+    this.leading,
     this.trailing,
   });
 
@@ -45,6 +46,9 @@ class DialogItem extends StatelessWidget {
 
   /// Sets the row apart from the others; the surface by default.
   final Color? backgroundColor;
+
+  /// Replaces the default icon box (e.g. with playlist artwork).
+  final Widget? leading;
 
   /// Takes the chevron's place.
   final Widget? trailing;
@@ -65,15 +69,16 @@ class DialogItem extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             child: Row(
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: iconBgColor,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, color: iconColor, size: 22),
-                ),
+                leading ??
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: iconBgColor,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(icon, color: iconColor, size: 22),
+                    ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(

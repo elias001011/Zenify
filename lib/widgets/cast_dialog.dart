@@ -74,7 +74,7 @@ class _CastDialog extends StatelessWidget {
           ),
         ],
       ),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
       content: SizedBox(
         width: 420,
         child: ListenableBuilder(
@@ -96,9 +96,14 @@ class _CastDialog extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Row(
                       children: [
-                        const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                        const SizedBox(
+                          width: 24,
+                          child: Center(
+                            child: SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Text(l10n.castScanning),
@@ -162,6 +167,9 @@ class _DeviceTile extends StatelessWidget {
     final isConnecting = cast.connecting.value?.id == device.id;
     return ListTile(
       contentPadding: EdgeInsets.zero,
+      horizontalTitleGap: 12,
+      minLeadingWidth: 24,
+      visualDensity: VisualDensity.compact,
       mouseCursor: WidgetStateMouseCursor.clickable,
       leading: Icon(
         device.protocol == CastProtocol.chromecast
@@ -243,7 +251,7 @@ class _ActiveDevice extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: ListenableBuilder(
             listenable: Listenable.merge([
               cast.state,
@@ -271,10 +279,17 @@ class _ActiveDevice extends StatelessWidget {
                       color: scheme.onSecondaryContainer,
                     ),
                   ),
+                  const SizedBox(height: 4),
                   Row(
                     children: [
                       IconButton(
                         mouseCursor: WidgetStateMouseCursor.clickable,
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 36,
+                        ),
                         onPressed: cast.togglePlay,
                         icon: Icon(
                           playing

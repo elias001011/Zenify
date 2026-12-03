@@ -30,6 +30,7 @@ import 'package:musify/main.dart' show logger;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/utilities/artwork_provider.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/map_utils.dart';
 import 'package:musify/utilities/playlist_image_picker.dart';
@@ -602,10 +603,42 @@ class _PlaylistItem extends StatelessWidget {
     final held = ytid != null && playlist['list'] is List
         ? findSongByYtid(playlist['list'] as List, ytid)
         : null;
+    final image = playlist['image']?.toString().trim();
+    Widget? leading;
+    if (image != null && image.isNotEmpty) {
+      Widget fallback() => Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: colorScheme.tertiaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(
+          FluentIcons.text_bullet_list_24_filled,
+          color: colorScheme.tertiary,
+          size: 22,
+        ),
+      );
+      try {
+        leading = ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image(
+            image: ArtworkProvider.thumbnail(image, 44, context),
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback(),
+          ),
+        );
+      } catch (_) {
+        leading = null;
+      }
+    }
     return DialogItem(
       icon: FluentIcons.text_bullet_list_24_filled,
       iconColor: colorScheme.tertiary,
       iconBgColor: colorScheme.tertiaryContainer,
+      leading: leading,
       label: playlist['title'] ?? '',
       trailing: ytid == null ? null : _InListMark(inList: held != null),
       onTap: () {
