@@ -111,7 +111,11 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
           setState(() => _image = cached);
           return;
         }
-        if (id == null || offlineMode.value) return;
+        if (id == null) return;
+        if (offlineMode.value) {
+          _requested = false;
+          return;
+        }
         final profile = await getArtistProfile(
           id,
           preferredName: name,
