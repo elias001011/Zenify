@@ -57,9 +57,20 @@ Future<T> _serialized<T>(Future<T> Function() action) {
 Directory _storageDirectory() =>
     Directory('$applicationDirPath/$localFilesDirName');
 
+String _normalizePath(String path) => path.replaceAll('\\', '/');
+
 /// Whether [path] is one of our copies, which are ours to delete.
-bool _isKeptCopy(String path) =>
-    path.startsWith('$applicationDirPath/$localFilesDirName/');
+bool _isKeptCopy(String path) => _normalizePath(
+  path,
+).startsWith('${_normalizePath(applicationDirPath)}/$localFilesDirName/');
+
+String? _audioExtensionOf(String path) {
+  final name = _baseName(path);
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot >= name.length - 1) return null;
+  final extension = name.substring(dot + 1).toLowerCase();
+  return _audioExtensions.contains(extension) ? extension : null;
+}
 
 /// What makes two entries the same song: the content digest they were stored
 /// with. Entries from earlier builds have none, so their id stands in.
@@ -79,7 +90,7 @@ Future<Digest?> _digestOrNull(String source) async {
 /// against the digest, so a source that changed meanwhile is never kept. The
 /// original is never changed.
 Future<String> _copyTo(String source, Digest digest) async {
-  final extension = source.split('.').last.toLowerCase();
+  final extension = _audioExtensionOf(source) ?? source.split('.').last.toLowerCase();
   final directory = _storageDirectory();
   await directory.create(recursive: true);
   final target = File('${directory.path}/$digest.$extension');
@@ -114,8 +125,8 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
       final added = <Map>[];
       var failed = 0;
       for (final path in paths) {
-        final extension = path.split('.').last.toLowerCase();
-        if (!_audioExtensions.contains(extension)) {
+        final extension = _audioExtensionOf(path);
+        if (extension == null) {
           failed++;
           continue;
         }

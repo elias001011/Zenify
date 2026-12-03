@@ -23,24 +23,40 @@ class LocalFilesPage extends StatefulWidget {
 class _LocalFilesPageState extends State<LocalFilesPage> {
   /// What the island's search shortcut filters the songs by, lowercase.
   String _query = '';
+  bool _adding = false;
 
   bool _matches(Map file) =>
       _query.isEmpty ||
       '${file['title']} ${file['artist']}'.toLowerCase().contains(_query);
 
   Future<void> _addFiles(BuildContext context) async {
-    final picked = await FilePicker.pickFiles(type: FileType.audio);
-    final paths = [
-      for (final file in picked)
-        if (file.path != null) file.path!,
-    ];
-    if (paths.isEmpty) return;
-    final result = await addLocalFiles(paths);
-    if (!context.mounted) return;
-    showToast(
-      context,
-      context.l10n!.localFilesImportResult(result.added, result.failed),
-    );
+    if (_adding) return;
+    setState(() => _adding = true);
+    try {
+      final picked = await FilePicker.pickFiles(type: FileType.audio);
+      final paths = [
+        for (final file in picked)
+          if (file.path != null) file.path!,
+      ];
+      if (paths.isEmpty) return;
+      final result = await addLocalFiles(paths);
+      if (!context.mounted) return;
+      showToast(
+        context,
+        context.l10n!.localFilesImportResult(result.added, result.failed),
+      );
+    } catch (e, stackTrace) {
+      logger.log(
+        'Error importing local files',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      if (context.mounted) {
+        showToast(context, context.l10n!.error);
+      }
+    } finally {
+      if (mounted) setState(() => _adding = false);
+    }
   }
 
   @override
@@ -52,9 +68,14 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
       onFilter: (value) => setState(() => _query = value.trim().toLowerCase()),
       actions: [
         IconButton(
-          icon: const Icon(FluentIcons.add_24_regular),
+          icon: _adding
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(FluentIcons.add_24_regular),
           tooltip: l10n.addLocalFiles,
-          onPressed: () => _addFiles(context),
+          onPressed: _adding ? null : () => _addFiles(context),
         ),
       ],
       body: ValueListenableBuilder<List<Map>>(
