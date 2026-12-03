@@ -246,8 +246,12 @@ Future<void> keepLocalFileCopies() => _serialized(() async {
         else
           replacement,
   ];
-  localFiles.value = updated;
-  await Hive.box('userNoBackup').put(_storageKey, updated);
+  try {
+    await Hive.box('userNoBackup').put(_storageKey, updated);
+    localFiles.value = updated;
+  } catch (_) {
+    return;
+  }
 });
 
 /// Deletes the copies in the app's storage that no entry points to: what a
@@ -255,7 +259,8 @@ Future<void> keepLocalFileCopies() => _serialized(() async {
 /// interrupted copy left behind. A list that could not be read deletes
 /// nothing.
 Future<void> removeUnlistedLocalCopies() => _serialized(() async {
-  if (Hive.box('userNoBackup').get(_storageKey) is! List) return;
+  final raw = Hive.box('userNoBackup').get(_storageKey);
+  if (raw != null && raw is! List) return;
   final directory = _storageDirectory();
   if (!await directory.exists()) return;
   final listed = {
@@ -283,8 +288,12 @@ Future<void> removeLocalFile(String id) => _serialized(() async {
     for (final file in localFiles.value)
       if (file['ytid'] != id) file,
   ];
-  localFiles.value = updated;
-  await Hive.box('userNoBackup').put(_storageKey, updated);
+  try {
+    await Hive.box('userNoBackup').put(_storageKey, updated);
+    localFiles.value = updated;
+  } catch (_) {
+    return;
+  }
   for (final file in removed) {
     final path = file['audioPath']?.toString() ?? '';
     if (_isKeptCopy(path)) await _deleteQuietly(File(path));

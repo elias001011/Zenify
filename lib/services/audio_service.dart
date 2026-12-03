@@ -2809,7 +2809,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       if (isOffline) {
         final fileSource = AudioSource.file(songUrl, tag: tag);
 
-        if (sponsorBlockSupport.value) {
+        if (sponsorBlockSupport.value && !isLocalSongId(song['ytid'])) {
           return _applyOfflineSponsorBlock(fileSource, song['ytid']) ??
               fileSource;
         }
