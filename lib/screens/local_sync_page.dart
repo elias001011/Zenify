@@ -40,6 +40,7 @@ import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/section_header.dart';
 import 'package:musify/widgets/spinner.dart';
 
@@ -816,8 +817,7 @@ class _StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+    final card = MusicListSurface(
       borderRadius: commonCustomBarRadius,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),

@@ -103,14 +103,17 @@ ThemeData getAppTheme(ColorScheme colorScheme) {
     // behind it (the default tint is close to a dark page).
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: clickableStyle.copyWith(
-        backgroundColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? effectiveColorScheme.primary
-              : Colors.transparent,
-        ),
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (!states.contains(WidgetState.selected)) return Colors.transparent;
+          return states.contains(WidgetState.disabled)
+              ? effectiveColorScheme.surfaceContainerHighest
+              : effectiveColorScheme.primary;
+        }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return effectiveColorScheme.onSurface.withValues(alpha: 0.38);
+            return states.contains(WidgetState.selected)
+                ? effectiveColorScheme.onSurfaceVariant
+                : effectiveColorScheme.onSurface.withValues(alpha: 0.38);
           }
           return states.contains(WidgetState.selected)
               ? effectiveColorScheme.onPrimary

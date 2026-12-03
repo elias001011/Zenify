@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_media_kit/mediakit_player.dart';
@@ -132,4 +133,68 @@ void main() {
         : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  for (final release in [false, true]) {
+    test(
+      'a native load aborts when ${release ? 'the player closes' : 'a new track loads'}',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final previousMode = NativePlayer.test;
+        NativePlayer.test = true;
+        addTearDown(() => NativePlayer.test = previousMode);
+        MediaKit.ensureInitialized(libmpv: library);
+        final dir = await Directory.systemTemp.createTemp(
+          'zenify_replace_load',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final requested = Completer<void>();
+        final listener = server.listen((_) {
+          // Keep the response open so mpv cannot finish loading this track.
+          if (!requested.isCompleted) requested.complete();
+        });
+        addTearDown(() async {
+          await server.close(force: true);
+          await listener.cancel();
+        });
+        final player = MediaKitPlayer('native-load-interruption');
+        var released = false;
+        addTearDown(() async {
+          if (!released) await player.release();
+        });
+        await player.ready();
+
+        Future<LoadResponse> load(String id, String uri) => player.load(
+          LoadRequest(
+            audioSourceMessage: ProgressiveAudioSourceMessage(id: id, uri: uri),
+          ),
+        );
+        final interrupted = expectLater(
+          load('stalled', 'http://127.0.0.1:${server.port}/stalled.wav'),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'abort',
+            ),
+          ),
+        );
+        await requested.future.timeout(const Duration(seconds: 5));
+        if (release) {
+          await player.release();
+          released = true;
+        } else {
+          final track = await File('${dir.path}/track.wav')
+              .writeAsBytes(silentWav());
+          final result = await load('ready', track.uri.toString());
+          expect(result.duration, greaterThan(Duration.zero));
+        }
+        await interrupted.timeout(const Duration(seconds: 3));
+      },
+      skip: library == null
+          ? 'Set MUSIFY_TEST_LIBMPV to test the native backend'
+          : false,
+      timeout: const Timeout(Duration(seconds: 25)),
+    );
+  }
 }

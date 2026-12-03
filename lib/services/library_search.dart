@@ -34,70 +34,106 @@ typedef LibraryMatches = ({
 });
 
 const _accents = {
-  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
-  'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
-  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
-  'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
-  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
-  'ç': 'c', 'ñ': 'n',
+  'á': 'a',
+  'à': 'a',
+  'â': 'a',
+  'ã': 'a',
+  'ä': 'a',
+  'é': 'e',
+  'è': 'e',
+  'ê': 'e',
+  'ë': 'e',
+  'í': 'i',
+  'ì': 'i',
+  'î': 'i',
+  'ï': 'i',
+  'ó': 'o',
+  'ò': 'o',
+  'ô': 'o',
+  'õ': 'o',
+  'ö': 'o',
+  'ú': 'u',
+  'ù': 'u',
+  'û': 'u',
+  'ü': 'u',
+  'ç': 'c',
+  'ñ': 'n',
 };
 
-String _foldSearchText(String text) {
-  final buffer = StringBuffer();
-  for (final rune in text.toLowerCase().runes) {
-    final char = String.fromCharCode(rune);
-    buffer.write(_accents[char] ?? char);
-  }
-  return buffer.toString();
-}
+final _searchAccents = RegExp('[${_accents.keys.join()}]');
+
+String foldLibrarySearchText(String text) => text
+    .toLowerCase()
+    .replaceAllMapped(_searchAccents, (match) => _accents[match[0]]!);
+
+bool _matchesSearch(Object? value, String needle) =>
+    value != null && foldLibrarySearchText(value.toString()).contains(needle);
 
 /// Searches the library by title (and artist, for songs). [offlineOnly]
 /// keeps to what plays without a connection.
 LibraryMatches searchLibrary(String query, {bool offlineOnly = false}) {
-  final needle = _foldSearchText(query.trim());
-  bool matches(Object? value) =>
-      needle.isNotEmpty &&
-      (value != null && _foldSearchText(value.toString()).contains(needle));
+  final needle = foldLibrarySearchText(query.trim());
+  if (needle.isEmpty) return (artists: [], playlists: [], songs: []);
 
   final offlinePlaylists = offlinePlaylistService.availableOfflinePlaylists
       .whereType<Map>()
       .where((playlist) => !isArtistPlaylist(playlist));
   final addedIds = userPlaylists.value.toSet();
+  final wantsMoods =
+      needle == 'zenify' || needle == 'mood' || needle == 'moods';
+  final automatic = offlineOnly
+      ? const <Map>[]
+      : moodsService.cachedPlaylists(
+          matchesTitle: wantsMoods
+              ? null
+              : (title) => _matchesSearch(title, needle),
+        );
+  final automaticIds = {for (final playlist in automatic) playlist['ytid']};
 
-  final playlists = _uniqueByYtid([
-    if (!offlineOnly) ...[
-      ...getUserCustomPlaylists(),
-      for (final folder in userPlaylistFolders.value)
-        ...(folder['playlists'] as List? ?? const []).whereType<Map>(),
-    ],
-    ...offlinePlaylists,
-    if (!offlineOnly) ...[
-      ...getLikedPlaylistItems(),
-      if (moodsEnabled.value) ...moodsService.cachedPlaylists(),
-      // Added YouTube playlists, as far as their details are known.
-      ...onlinePlaylists.value.where((p) => addedIds.contains(p['ytid'])),
-    ],
-  ]).where((playlist) => matches(playlist['title'])).toList();
+  final playlists =
+      _uniqueByYtid([
+            if (!offlineOnly) ...[
+              ...getUserCustomPlaylists(),
+              for (final folder in userPlaylistFolders.value)
+                ...(folder['playlists'] as List? ?? const []).whereType<Map>(),
+            ],
+            ...offlinePlaylists,
+            if (!offlineOnly) ...[
+              ...automatic,
+              ...getLikedPlaylistItems(),
+              // Added YouTube playlists, as far as their details are known.
+              ...onlinePlaylists.value.where(
+                (p) => addedIds.contains(p['ytid']),
+              ),
+            ],
+          ])
+          .where(
+            (playlist) =>
+                _matchesSearch(playlist['title'], needle) ||
+                automaticIds.contains(playlist['ytid']),
+          )
+          .toList();
 
-  final songs = searchLibrarySongs(query, offlineOnly: offlineOnly);
+  final songs = _matchingSongs(needle, offlineOnly);
 
   final artists = getLikedArtistItems(offlineOnly: offlineOnly)
-      .where((artist) => matches(artist['title']));
+      .where((artist) => _matchesSearch(artist['title'], needle));
 
   return (artists: artists.toList(), playlists: playlists, songs: songs);
 }
 
 /// The library's songs whose title or artist matches [query].
 List<Map> searchLibrarySongs(String query, {bool offlineOnly = false}) {
-  final needle = _foldSearchText(query.trim());
-  if (needle.isEmpty) return const [];
-  bool matches(Object? value) =>
-      value != null && _foldSearchText(value.toString()).contains(needle);
-  return [
-    for (final song in _librarySongs(offlineOnly))
-      if (matches(song['title']) || matches(song['artist'])) song,
-  ];
+  final needle = foldLibrarySearchText(query.trim());
+  return needle.isEmpty ? const [] : _matchingSongs(needle, offlineOnly);
 }
+
+List<Map> _matchingSongs(String needle, bool offlineOnly) => [
+  for (final song in _librarySongs(offlineOnly))
+    if (_matchesSearch(song['title'], needle) ||
+        _matchesSearch(song['artist'], needle))
+      song,
+];
 
 /// Every song of the library once: downloaded first, so a song plays from
 /// its file wherever it shows.

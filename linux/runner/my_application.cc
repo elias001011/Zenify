@@ -88,7 +88,25 @@ static void window_method_call_cb(FlMethodChannel* channel,
   FlValue* args = fl_method_call_get_args(method_call);
   g_autoptr(FlMethodResponse) response = nullptr;
 
-  if (strcmp(method, "maximize") == 0) {
+  if (strcmp(method, "setMinimumSize") == 0) {
+    // GTK recalculates GDK-only hints during layout and when mapping the window.
+    const bool has_size = args != nullptr &&
+        fl_value_get_type(args) == FL_VALUE_TYPE_MAP;
+    FlValue* width = has_size ? fl_value_lookup_string(args, "width") : nullptr;
+    FlValue* height = has_size ? fl_value_lookup_string(args, "height") : nullptr;
+    if (width == nullptr || height == nullptr ||
+        fl_value_get_type(width) != FL_VALUE_TYPE_INT ||
+        fl_value_get_type(height) != FL_VALUE_TYPE_INT) {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "bad_args", "Expected integer width and height", nullptr));
+    } else {
+      gtk_widget_set_size_request(
+          gtk_bin_get_child(GTK_BIN(self->window)),
+          static_cast<gint>(fl_value_get_int(width)),
+          static_cast<gint>(fl_value_get_int(height)));
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    }
+  } else if (strcmp(method, "maximize") == 0) {
     gtk_window_maximize(self->window);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (strcmp(method, "raise") == 0) {

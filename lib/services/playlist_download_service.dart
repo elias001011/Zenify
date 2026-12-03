@@ -22,7 +22,6 @@
  */
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:hive_ce/hive_ce.dart';
@@ -46,7 +45,7 @@ class OfflinePlaylistService {
   final Map<String, ValueNotifier<DownloadProgress>> downloadProgressNotifiers =
       {};
   final List<String> activeDownloads = [];
-  final _playlistRuns = <String, Completer<void>>{};
+  final _playlistRuns = <String, ({Completer<void> done, Set<String> songs})>{};
 
   // List of playlists that are fully available offline
   final offlinePlaylists = ValueNotifier<List<dynamic>>(
@@ -107,7 +106,7 @@ class OfflinePlaylistService {
       }
       kept.add(playlist);
       for (final songId in ids.whereType<String>().toSet()) {
-        final exists = files[songId] ??= await _registeredAudioExists(
+        final exists = files[songId] ??= await hasStoredOfflineAudio(
           songId,
           registered[songId]!,
         );
@@ -130,79 +129,93 @@ class OfflinePlaylistService {
     }
   }
 
-  Future<bool> _registeredAudioExists(String id, Map song) async {
-    final path = song['audioPath'];
-    final file = File(
-      path is String && path.isNotEmpty ? path : FilePaths.getAudioPath(id),
-    );
-    try {
-      return await file.length() > 0;
-    } on FileSystemException {
-      return false;
-    }
-  }
-
   bool isPlaylistDownloading(String playlistId) {
     return activeDownloads.contains(playlistId);
   }
 
   /// Marks any user playlist containing [songId] as offline once all of its
-  /// songs are stored locally.
+  /// songs are stored locally, batching persistence and disk validation into a
+  /// single pass.
   void checkPlaylistsContainingSong(String songId) {
     if (songId.isEmpty) return;
-    final seenIds = <String>{};
-    final sources = <Map>[
-      ...userCustomPlaylists.value.whereType<Map>(),
-      ...userLikedPlaylists.value.whereType<Map>(),
-      for (final folder in userPlaylistFolders.value.whereType<Map>())
-        ...(folder['playlists'] as List? ?? const []).whereType<Map>(),
-      ...playlists.whereType<Map>(),
-    ];
+    _autoMarkPlaylists(_userPlaylistSources, changedIds: {songId});
+  }
+
+  Iterable<Map> get _userPlaylistSources sync* {
+    yield* userCustomPlaylists.value.whereType<Map>();
+    yield* userLikedPlaylists.value.whereType<Map>();
+    for (final folder in userPlaylistFolders.value.whereType<Map>()) {
+      if (folder['playlists'] case final List items) {
+        yield* items.whereType<Map>();
+      }
+    }
+    yield* playlists.whereType<Map>();
+  }
+
+  /// Marks [playlist] offline when all of its songs are available locally.
+  void checkAndAutoMarkOffline(Map playlist) => _autoMarkPlaylists([playlist]);
+
+  void _autoMarkPlaylists(Iterable<Map> sources, {Set<String>? changedIds}) {
+    final current = offlinePlaylists.value;
+    final added = _offlineSnapshots(sources, current, changedIds: changedIds);
+    if (added.isEmpty) return;
+    unawaited(_saveAutoMarkedPlaylists([...current, ...added]));
+  }
+
+  Future<void> _saveAutoMarkedPlaylists(List<dynamic> playlists) async {
+    try {
+      await _storeOfflinePlaylists(playlists);
+      await validateStoredPlaylists();
+    } catch (error, stackTrace) {
+      logger.log(
+        'Could not save offline playlists',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _storeOfflinePlaylists(List<dynamic> playlists) async {
+    final writing = Hive.box('userNoBackup').put('offlinePlaylists', playlists);
+    offlinePlaylists.value = playlists;
+    await writing;
+  }
+
+  List<Map> _offlineSnapshots(
+    Iterable<Map> sources,
+    Iterable current, {
+    Set<String>? changedIds,
+  }) {
+    final offlineSongIds = userOfflineSongs.value
+        .whereType<Map>()
+        .map((s) => s['ytid'])
+        .toSet();
+    final alreadyOfflineIds = {
+      ...activeDownloads,
+      for (final p in current.whereType<Map>())
+        if (p['ytid']?.toString() case final id? when id.isNotEmpty) id,
+    };
+    final added = <Map>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (final playlist in sources) {
       final id = playlist['ytid']?.toString();
-      if (id == null || activeDownloads.contains(id) || !seenIds.add(id)) {
+      if (id == null || id.isEmpty || alreadyOfflineIds.contains(id)) {
         continue;
       }
       final list = playlist['list'];
       if (list is! List || list.isEmpty) continue;
-      if (list.any((s) => s is Map && s['ytid']?.toString() == songId)) {
-        checkAndAutoMarkOffline(playlist);
+      if (changedIds != null &&
+          !list.any((s) => s is Map && changedIds.contains(s['ytid']))) {
+        continue;
       }
+      if (!list.every((s) => s is Map && offlineSongIds.contains(s['ytid']))) {
+        continue;
+      }
+      alreadyOfflineIds.add(id);
+      _unavailablePlaylists.remove(id);
+      added.add({...playlist, 'downloadedAt': now});
     }
-  }
-
-  /// Marks [playlist] offline when all of its songs are available locally.
-  void checkAndAutoMarkOffline(Map playlist) {
-    final id = playlist['ytid']?.toString();
-    final pList = playlist['list'] as List?;
-    if (id == null || pList == null || pList.isEmpty) return;
-    if (offlinePlaylists.value.whereType<Map>().any(
-      (p) => p['ytid']?.toString() == id,
-    )) {
-      return;
-    }
-
-    final offlineSongIds = userOfflineSongs.value.map((s) => s['ytid']).toSet();
-    if (!pList.every((s) => s is Map && offlineSongIds.contains(s['ytid']))) {
-      return;
-    }
-
-    _unavailablePlaylists.remove(id);
-    offlinePlaylists.value = [
-      ...offlinePlaylists.value,
-      {
-        ...playlist,
-        'list': pList,
-        'downloadedAt': DateTime.now().millisecondsSinceEpoch,
-      },
-    ];
-    unawaited(
-      addOrUpdateData<List>(
-        'userNoBackup',
-        'offlinePlaylists',
-        offlinePlaylists.value,
-      ),
-    );
+    return added;
   }
 
   Future<void> downloadPlaylist(BuildContext context, Map playlist) async {
@@ -234,7 +247,10 @@ class OfflinePlaylistService {
     final progressNotifier = getProgressNotifier(playlistId)
       ..value = DownloadProgress(total: songsList.length);
     activeDownloads.add(playlistId);
-    final run = _playlistRuns[playlistId] = Completer<void>();
+    final run = _playlistRuns[playlistId] = (
+      done: Completer<void>(),
+      songs: _songIds(songsList),
+    );
 
     try {
       // The manager queues them with every other download.
@@ -248,6 +264,7 @@ class OfflinePlaylistService {
         playlistId,
         playlist,
         progressNotifier,
+        run.songs,
       );
     } catch (e, stackTrace) {
       logger.log(
@@ -262,7 +279,7 @@ class OfflinePlaylistService {
       activeDownloads.remove(playlistId);
       cleanupProgressNotifier(playlistId);
       _playlistRuns.remove(playlistId);
-      run.complete();
+      run.done.complete();
     }
   }
 
@@ -271,95 +288,40 @@ class OfflinePlaylistService {
     String playlistId,
     Map playlist,
     ValueNotifier<DownloadProgress> progressNotifier,
+    Set<String> requestedSongs,
   ) async {
-    try {
-      final songsList = playlist['list'] as List<dynamic>;
-
-      // Only call the playlist downloaded once every song is available.
-      if (progressNotifier.value.isComplete) {
-        // Create an offline version of the playlist
-        final offlinePlaylist = {
-          ...playlist,
-          'ytid': playlistId,
-          'title': playlist['title'],
-          'image': playlist['image'],
-          'source': playlist['source'],
-          'list': songsList,
-          'downloadedAt': DateTime.now().millisecondsSinceEpoch,
-        };
-
-        // Add to offline playlists
-        final updatedPlaylists = List<dynamic>.from(offlinePlaylists.value);
-
-        final existingIndex = updatedPlaylists.indexWhere(
-          (p) => p['ytid'] == playlistId,
-        );
-
-        if (existingIndex != -1) {
-          updatedPlaylists[existingIndex] = offlinePlaylist;
-        } else {
-          updatedPlaylists.add(offlinePlaylist);
-        }
-
-        // Also mark albums/playlists whose songs are now fully offline
-        final offlineSongIds = userOfflineSongs.value
-            .map((s) => s['ytid'])
-            .toSet();
-
-        final seenIds = <String>{};
-        final userPlaylistSources =
-            <Map>[
-              ...userCustomPlaylists.value,
-              ...userLikedPlaylists.value,
-              for (final folder in userPlaylistFolders.value)
-                ...List<Map>.from(folder['playlists'] ?? []),
-              ...playlists,
-            ].where((p) {
-              final id = p['ytid']?.toString();
-              return id != null && seenIds.add(id);
-            }).toList();
-        for (final p in userPlaylistSources) {
-          final pList = p['list'] as List?;
-          if (pList == null ||
-              pList.isEmpty ||
-              p['ytid'] == playlistId ||
-              updatedPlaylists.any(
-                (saved) => saved is Map && saved['ytid'] == p['ytid'],
-              )) {
-            continue;
-          }
-          if (pList.every((s) => offlineSongIds.contains(s['ytid']))) {
-            _unavailablePlaylists.remove(p['ytid']?.toString());
-            updatedPlaylists.add({
-              ...p,
-              'list': pList,
-              'downloadedAt': DateTime.now().millisecondsSinceEpoch,
-            });
-          }
-        }
-
-        _unavailablePlaylists.remove(playlistId);
-        offlinePlaylists.value = updatedPlaylists;
-        unawaited(
-          addOrUpdateData<List>(
-            'userNoBackup',
-            'offlinePlaylists',
-            offlinePlaylists.value,
-          ),
-        );
-
-        if (context.mounted) {
-          showToast(
-            context,
-            '${context.l10n!.playlistDownloaded}: ${progressNotifier.value.completed}/${songsList.length}',
-          );
-        }
-      }
-    } catch (e, stackTrace) {
-      logger.log(
-        'Error handling download completion',
-        error: e,
-        stackTrace: stackTrace,
+    final progress = progressNotifier.value;
+    final current = offlinePlaylists.value;
+    final updated = List<dynamic>.of(current);
+    if (progress.isComplete) {
+      final snapshot = {
+        ...playlist,
+        'ytid': playlistId,
+        'downloadedAt': DateTime.now().millisecondsSinceEpoch,
+      };
+      final index = updated.indexWhere(
+        (p) => p is Map && p['ytid'] == playlistId,
+      );
+      index < 0 ? updated.add(snapshot) : updated[index] = snapshot;
+      _unavailablePlaylists.remove(playlistId);
+    }
+    if (progress.completed > 0) {
+      updated.addAll(
+        _offlineSnapshots(
+          _userPlaylistSources,
+          updated,
+          changedIds: requestedSongs,
+        ),
+      );
+    }
+    if (progress.isComplete || updated.length != current.length) {
+      await _storeOfflinePlaylists(updated);
+    }
+    if (progress.completed > 0) await validateStoredPlaylists();
+    if (context.mounted && progress.isComplete) {
+      showToast(
+        context,
+        '${context.l10n!.playlistDownloaded}: ${progress.completed}/${progress.total}',
       );
     }
   }
@@ -372,7 +334,7 @@ class OfflinePlaylistService {
     progressNotifier.value.isCancelled = true;
     progressNotifier.notifyListeners();
     showToast(context, context.l10n!.cancellingDownload);
-    await run.future;
+    await run.done.future;
     if (context.mounted) showToast(context, context.l10n!.downloadCancelled);
   }
 
@@ -384,62 +346,38 @@ class OfflinePlaylistService {
         return;
       }
 
-      // Find the playlist
       final currentPlaylists = offlinePlaylists.value;
-      final playlistIndex = currentPlaylists.indexWhere(
-        (playlist) =>
-            playlist is Map &&
-            playlist['ytid']?.toString() == normalizedPlaylistId,
-      );
-
-      if (playlistIndex == -1) {
+      bool matches(Object? playlist) =>
+          playlist is Map &&
+          playlist['ytid']?.toString() == normalizedPlaylistId;
+      final playlist = currentPlaylists
+          .whereType<Map>()
+          .where(matches)
+          .firstOrNull;
+      if (playlist == null) {
         logger.log('Playlist not found for removal: $normalizedPlaylistId');
         return;
       }
-
-      final playlist = currentPlaylists[playlistIndex] as Map;
-
-      // Get songs that are only in this playlist
-      final songsInPlaylist = playlist['list'] as List<dynamic>? ?? [];
-      final songIdsUsedElsewhere = _getSongIdsUsedElsewhere(
-        normalizedPlaylistId,
-      );
-
-      for (final song in songsInPlaylist) {
-        try {
-          final songId = song['ytid'] as String?;
-
-          if (songId == null || songId.isEmpty) {
-            continue;
-          }
-
-          // Only remove if not used elsewhere.
-          if (!songIdsUsedElsewhere.contains(songId)) {
-            await removeSongFromOffline(songId);
-          }
-        } catch (e, stackTrace) {
-          logger.log(
-            'Error removing song from offline',
-            error: e,
-            stackTrace: stackTrace,
-          );
-        }
-      }
-
-      // Remove playlist from offline playlists
-      final latestPlaylists = offlinePlaylists.value;
-      final updatedPlaylists = List<dynamic>.from(latestPlaylists)
-        ..removeWhere(
-          (p) => p is Map && p['ytid']?.toString() == normalizedPlaylistId,
-        );
       _unavailablePlaylists.remove(normalizedPlaylistId);
-      offlinePlaylists.value = updatedPlaylists;
-      unawaited(
-        addOrUpdateData<List>(
-          'userNoBackup',
-          'offlinePlaylists',
-          offlinePlaylists.value,
-        ),
+      final updated = currentPlaylists.where((p) => !matches(p)).toList();
+      await _storeOfflinePlaylists(updated);
+
+      List<dynamic>? lastSnapshots;
+      var retained = <String>{};
+      await removeUnneededPlaylistDownloads(
+        _songIds(playlist['list']),
+        retainedSongIds: () {
+          final snapshots = offlinePlaylists.value;
+          if (!identical(lastSnapshots, snapshots)) {
+            lastSnapshots = snapshots;
+            retained = {
+              for (final snapshot in snapshots.whereType<Map>())
+                ..._songIds(snapshot['list']),
+              for (final run in _playlistRuns.values) ...run.songs,
+            };
+          }
+          return retained;
+        },
       );
     } catch (e, stackTrace) {
       logger.log(
@@ -453,58 +391,15 @@ class OfflinePlaylistService {
   /// Removes [songId] from offline storage and updates offline playlist flags.
   Future<bool> removeSongFromOfflineAndResync(String songId) async {
     final success = await removeSongFromOffline(songId);
-    if (success) {
-      unawaited(_resyncOfflinePlaylistFlags());
-    }
+    if (success) await validateStoredPlaylists();
     return success;
   }
 
-  /// Removes stale entries from [offlinePlaylists].
-  Future<void> _resyncOfflinePlaylistFlags() async {
-    final current = offlinePlaylists.value;
-    final stillFullyOffline = <dynamic>[];
-    var changed = false;
-
-    for (final playlist in current) {
-      if (playlist is! Map) {
-        stillFullyOffline.add(playlist);
-        continue;
-      }
-
-      final songs = playlist['list'] as List<dynamic>? ?? [];
-      if (isPlaylistFullyOffline(songs)) {
-        stillFullyOffline.add(playlist);
-      } else {
-        changed = true;
-        logger.log(
-          'Dropping stale offline flag for playlist '
-          '${playlist['ytid']}: no longer fully offline',
-        );
-      }
-    }
-
-    if (!changed) return;
-
-    offlinePlaylists.value = stillFullyOffline;
-    unawaited(
-      addOrUpdateData<List>(
-        'userNoBackup',
-        'offlinePlaylists',
-        offlinePlaylists.value,
-      ),
-    );
-  }
-
-  // Returns song IDs that are still required by other offline playlists.
-  Set<String> _getSongIdsUsedElsewhere(String excludedPlaylistId) {
-    return {
-      for (final playlist in offlinePlaylists.value)
-        if (playlist is Map &&
-            playlist['ytid']?.toString() != excludedPlaylistId)
-          for (final song in playlist['list'] as List<dynamic>? ?? [])
-            if (song is Map && song['ytid'] is String) song['ytid'] as String,
-    };
-  }
+  Set<String> _songIds(Object? songs) => {
+    if (songs is List)
+      for (final song in songs.whereType<Map>())
+        if (song['ytid'] case final String id when id.isNotEmpty) id,
+  };
 
   Future<void> deleteAllDownloads() =>
       DownloadManager.instance.withExclusiveStorage(_deleteAllDownloads);
@@ -523,7 +418,9 @@ class OfflinePlaylistService {
     // Wait for transfers to release their files before clearing the library.
     await DownloadManager.instance.stopAll();
 
-    await Future.wait([for (final run in _playlistRuns.values) run.future]);
+    await Future.wait([
+      for (final run in _playlistRuns.values) run.done.future,
+    ]);
 
     try {
       await FilePaths.deleteDownloadedFiles(userOfflineSongs.value);
@@ -571,43 +468,32 @@ class OfflinePlaylistService {
     }
   }
 
-  /// A registered song whose file is gone is not downloaded.
-  Future<bool> _hasAudioFile(dynamic ytid) {
-    final path = getOfflineSongByYtid(ytid)['audioPath'];
-    return File(
-      path is String && path.isNotEmpty
-          ? path
-          : FilePaths.getAudioPath(ytid.toString()),
-    ).exists();
-  }
-
   Future<void> _downloadSong(
     dynamic song,
     ValueNotifier<DownloadProgress> progressNotifier,
   ) async {
     final progress = progressNotifier.value;
     try {
-      if (song == null ||
-          song['ytid'] == null ||
-          song['ytid'].toString().isEmpty) {
+      final id = song is Map ? song['ytid']?.toString() : null;
+      if (id == null || id.isEmpty) {
         logger.log('Invalid song data in playlist download');
         progress.failed++;
-      } else if (isSongAlreadyOffline(song['ytid']) &&
-          await _hasAudioFile(song['ytid'])) {
-        // Update the song in the playlist with the correct offline properties
-        final offlineSong = getOfflineSongByYtid(song['ytid']);
-        if (offlineSong.isNotEmpty) {
+      } else {
+        final offlineSong = getOfflineSongByYtid(id);
+        if (offlineSong.isNotEmpty &&
+            await hasStoredOfflineAudio(id, offlineSong)) {
           song['audioPath'] = offlineSong['audioPath'];
           song['artworkPath'] = offlineSong['artworkPath'];
+          progress.completed++;
+        } else if (await makeSongOffline(
+          song,
+          fromPlaylist: true,
+          cancelled: () => progress.isCancelled,
+        )) {
+          progress.completed++;
+        } else {
+          progress.failed++;
         }
-        progress.completed++;
-      } else if (await makeSongOffline(
-        song,
-        cancelled: () => progress.isCancelled,
-      )) {
-        progress.completed++;
-      } else {
-        progress.failed++;
       }
     } catch (e, stackTrace) {
       logger.log(

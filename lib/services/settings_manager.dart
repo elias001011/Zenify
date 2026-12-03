@@ -48,6 +48,11 @@ final dynamicBackground = ValueNotifier<bool>(
   Hive.box('settings').get('dynamicBackground', defaultValue: true),
 );
 
+/// Richer, slowly drifting multi-blob ambient glow (v2).
+final dynamicBackgroundV2 = ValueNotifier<bool>(
+  Hive.box('settings').get('dynamicBackgroundV2', defaultValue: false),
+);
+
 /// Whether the player's cover shows the waves; included in settings backups.
 final showPlayerVisualizer = ValueNotifier<bool>(
   Hive.box('settings').get('showPlayerVisualizer', defaultValue: false),
@@ -295,6 +300,10 @@ void reloadSettingsFromStorage() {
   dynamicBackground.value = settings.get(
     'dynamicBackground',
     defaultValue: true,
+  );
+  dynamicBackgroundV2.value = settings.get(
+    'dynamicBackgroundV2',
+    defaultValue: false,
   );
   usePureBlackColor.value = _readPureBlack(settings);
   offlineMode.value = settings.get('offlineMode', defaultValue: false);

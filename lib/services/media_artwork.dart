@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -35,11 +36,22 @@ class MediaArtworkState {
       Future<Uri?>.sync(() => resolve!(source))
           .then((result) {
             if (generation != _generation) return;
+            if (result == null) {
+              // Allow a later metadata update for the same track to retry
+              // after a transient failure, and skip a redundant callback
+              // when the resolved URI is already null.
+              _source = null;
+              return;
+            }
+            if (uri == result) return;
             uri = result;
             onChanged();
           })
           .catchError((Object error, StackTrace stack) {
-            if (generation == _generation) onError(error, stack);
+            if (generation == _generation) {
+              _source = null;
+              onError(error, stack);
+            }
           }),
     );
   }
@@ -49,35 +61,56 @@ class MediaArtworkState {
   }
 }
 
-/// Supplies square, cropped covers to MPRIS and SMTC without stretching them.
-class DesktopMediaArtwork {
-  DesktopMediaArtwork({
+/// Caches covers for system media controls.
+class MediaArtworkCache {
+  MediaArtworkCache({
     Future<Directory> Function()? cacheDirectory,
     Future<List<int>> Function(Uri)? read,
+    this.allowNetwork,
+    this.cropToSquare = true,
+    this.onError,
   }) : _directory = cacheDirectory ?? getTemporaryDirectory,
        _read = read ?? _readSource;
 
+  static const _maxSide = 512;
+  final bool cropToSquare;
+  final bool Function()? allowNetwork;
   final Future<Directory> Function() _directory;
   final Future<List<int>> Function(Uri) _read;
+  final void Function(Object error, StackTrace stackTrace)? onError;
   static const maxCacheEntries = 64;
   static const maxCacheBytes = 32 * 1024 * 1024;
-  final _pending = <Uri, Future<Uri?>>{};
+  final _pending = <String, Future<Uri?>>{};
   final _recent = <String>[];
   Future<void> _maintenance = Future.value();
+  bool _checkedLimits = false;
 
-  Future<Uri?> resolve(Uri source) {
-    final key = sha256.convert(utf8.encode(source.toString())).toString();
+  Future<Uri?> resolve(Uri source) async {
+    var fingerprint = source.toString();
+    if (source.scheme == 'file') {
+      try {
+        final stat = await File.fromUri(source).stat();
+        if (stat.type != FileSystemEntityType.file) return null;
+        // A song can be downloaded again to the same artwork path.
+        fingerprint =
+            '$fingerprint|${stat.modified.microsecondsSinceEpoch}|'
+            '${stat.size}';
+      } catch (_) {
+        return null;
+      }
+    }
+    final key = sha256.convert(utf8.encode(fingerprint)).toString();
     _recent
       ..remove(key)
       ..add(key);
     if (_recent.length > 2) _recent.removeAt(0);
-    final existing = _pending[source];
+    final existing = _pending[key];
     if (existing != null) return existing;
     final future = _resolve(source, key);
-    _pending[source] = future;
+    _pending[key] = future;
     unawaited(
       future.whenComplete(() {
-        _pending.remove(source);
+        _pending.remove(key);
       }),
     );
     return future;
@@ -86,12 +119,20 @@ class DesktopMediaArtwork {
   Future<Uri?> _resolve(Uri source, String key) async {
     try {
       final root = await _directory();
-      final directory = await Directory('${root.path}/musify-media-artwork')
+      final subdirectory = cropToSquare
+          ? 'musify-media-artwork'
+          : 'musify-notification-artwork';
+      final directory = await Directory('${root.path}/$subdirectory')
           .create(recursive: true);
       final file = File('${directory.path}/$key.png');
-      if (!await file.exists()) {
+      final needsThumbnail = !await file.exists();
+      if (needsThumbnail) {
+        if ((source.scheme == 'http' || source.scheme == 'https') &&
+            allowNetwork?.call() == false) {
+          return null;
+        }
         final bytes = await _read(source).timeout(const Duration(seconds: 8));
-        final png = await _square(bytes);
+        final png = await _thumbnail(bytes);
         final staging = await directory.createTemp('.pending-');
         final temporary = File('${staging.path}/$key.png');
         try {
@@ -106,12 +147,17 @@ class DesktopMediaArtwork {
         }
       }
       await file.setLastModified(DateTime.now());
-      _maintenance = _maintenance
-          .then((_) => _prune(directory))
-          .catchError((_) {});
-      await _maintenance;
+      // Cache hits update recency without scanning and statting every entry.
+      if (needsThumbnail || !_checkedLimits) {
+        _checkedLimits = true;
+        _maintenance = _maintenance
+            .then((_) => _prune(directory))
+            .catchError((_) {});
+        await _maintenance;
+      }
       return file.uri;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      onError?.call(error, stackTrace);
       return null;
     }
   }
@@ -176,18 +222,30 @@ class DesktopMediaArtwork {
     }
   }
 
-  static Future<List<int>> _square(List<int> bytes) async {
+  Future<Uint8List> _thumbnail(List<int> bytes) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(
-      Uint8List.fromList(bytes),
+      bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
     );
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final width = descriptor.width > 1024 ? 1024 : descriptor.width;
-    final codec = await descriptor.instantiateCodec(targetWidth: width);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
     ui.Image? image;
-    ui.Image? square;
+    ui.Image? cropped;
     ui.Picture? picture;
     try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final landscape = descriptor.width >= descriptor.height;
+      final decodeSide = cropToSquare ? _maxSide * 2 : _maxSide;
+      codec = await descriptor.instantiateCodec(
+        targetWidth: landscape ? math.min(descriptor.width, decodeSide) : null,
+        targetHeight: landscape
+            ? null
+            : math.min(descriptor.height, decodeSide),
+      );
       image = (await codec.getNextFrame()).image;
+      if (!cropToSquare) {
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        return png!.buffer.asUint8List();
+      }
       final side = (image.width < image.height ? image.width : image.height)
           .toDouble();
       final source = ui.Rect.fromLTWH(
@@ -200,19 +258,19 @@ class DesktopMediaArtwork {
       ui.Canvas(recorder).drawImageRect(
         image,
         source,
-        const ui.Rect.fromLTWH(0, 0, 512, 512),
+        const ui.Rect.fromLTWH(0, 0, _maxSide * 1.0, _maxSide * 1.0),
         ui.Paint()..filterQuality = ui.FilterQuality.high,
       );
       picture = recorder.endRecording();
-      square = await picture.toImage(512, 512);
-      final png = await square.toByteData(format: ui.ImageByteFormat.png);
+      cropped = await picture.toImage(_maxSide, _maxSide);
+      final png = await cropped.toByteData(format: ui.ImageByteFormat.png);
       return png!.buffer.asUint8List();
     } finally {
-      square?.dispose();
+      cropped?.dispose();
       picture?.dispose();
       image?.dispose();
-      codec.dispose();
-      descriptor.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
       buffer.dispose();
     }
   }

@@ -225,6 +225,35 @@ class MoodsService {
         });
   }
 
+  static const _mixDiscoveryKey = 'moodsMixDiscovery';
+  static const _mixStyleKey = 'moodsMixStyle';
+
+  Discovery get mixDiscovery {
+    if (!Hive.isBoxOpen('settings')) return Discovery.balanced;
+    final stored = Hive.box('settings').get(_mixDiscoveryKey)?.toString();
+    return switch (stored) {
+      'familiar' => Discovery.familiar,
+      'fresh' => Discovery.fresh,
+      _ => Discovery.balanced,
+    };
+  }
+
+  String? get mixStyle {
+    if (!Hive.isBoxOpen('settings')) return null;
+    final stored = Hive.box('settings').get(_mixStyleKey)?.toString().trim();
+    return stored == null || stored.isEmpty ? null : stored;
+  }
+
+  Future<void> setMixConfig({
+    required Discovery discovery,
+    String? style,
+  }) async {
+    if (!Hive.isBoxOpen('settings')) return;
+    await Hive.box(
+      'settings',
+    ).putAll({_mixDiscoveryKey: discovery.name, _mixStyleKey: style?.trim()});
+  }
+
   /// The Mix: the user's recent taste, with discovery.
   Future<List<Map>> mix({
     Discovery? discovery,
@@ -235,7 +264,19 @@ class MoodsService {
     final generation = _generation;
     final shuffle = random ?? Random();
     final taste = this.taste();
-    var seeds = _pickSeeds(taste, shuffle);
+    final effectiveStyle = mixStyle;
+    Set<String>? styleArtists;
+    if (effectiveStyle != null && effectiveStyle.isNotEmpty) {
+      final genres = await detectedGenres();
+      if (generation != _generation || !_enabled) return const [];
+      for (final genre in genres) {
+        if (genre.title == effectiveStyle || genre.label == effectiveStyle) {
+          styleArtists = genre.artists.toSet();
+          break;
+        }
+      }
+    }
+    var seeds = _pickSeeds(taste, shuffle, preferredArtists: styleArtists);
     if (seeds.isEmpty) {
       // A new install: start from what is popular here, and learn.
       final top = await _chartSongs();
@@ -247,7 +288,7 @@ class MoodsService {
     return assembleQueue(
       taste: taste,
       scored: scoreRadios(taste: taste, radios: radios, seedWeights: seeds),
-      discovery: discovery ?? Discovery.balanced,
+      discovery: discovery ?? mixDiscovery,
       length: length,
       random: shuffle,
     );
@@ -393,19 +434,17 @@ class MoodsService {
     if (ids.isNotEmpty || extraPlaylistSongs.isNotEmpty) {
       final onlineLists = ids.isEmpty
           ? const <List<Map>>[]
-          : await _run(_playlistsListsTask(ids, country)).catchError((
-              Object error,
-              StackTrace stackTrace,
-            ) {
-              if (error is! MoodsCancelled) {
-                logger.log(
-                  'Query mix playlists failed for $title',
-                  error: error,
-                  stackTrace: stackTrace,
-                );
-              }
-              return const <List<Map>>[];
-            });
+          : await _run(_playlistsListsTask(ids, country))
+                .catchError((Object error, StackTrace stackTrace) {
+                  if (error is! MoodsCancelled) {
+                    logger.log(
+                      'Query mix playlists failed for $title',
+                      error: error,
+                      stackTrace: stackTrace,
+                    );
+                  }
+                  return const <List<Map>>[];
+                });
       if (!_enabled || generation != _generation) return false;
       final pool = _aggregatePlaylistLists([
         ...onlineLists,
@@ -477,7 +516,7 @@ class MoodsService {
     return assembleQueue(
       taste: taste,
       scored: scored,
-      discovery: discovery ?? Discovery.balanced,
+      discovery: discovery ?? mixDiscovery,
       length: length,
       perArtist: 2,
       random: random,
@@ -536,11 +575,25 @@ class MoodsService {
 
   /// Up to 8 of the strongest seeds, at most 2 per artist, plus 3 from
   /// further down for variety.
-  Map<String, double> _pickSeeds(Taste taste, Random random) {
+  Map<String, double> _pickSeeds(
+    Taste taste,
+    Random random, {
+    Set<String>? preferredArtists,
+  }) {
+    final candidates = preferredArtists == null || preferredArtists.isEmpty
+        ? taste.seeds
+        : [
+            ...taste.seeds.where(
+              (s) => preferredArtists.contains(artistKey(s.song['artist'])),
+            ),
+            ...taste.seeds.where(
+              (s) => !preferredArtists.contains(artistKey(s.song['artist'])),
+            ),
+          ];
     final picked = <String, double>{};
     final perArtist = <String, int>{};
     final rest = <({Map song, double weight})>[];
-    for (final seed in taste.seeds.take(40)) {
+    for (final seed in candidates.take(40)) {
       final key = artistKey(seed.song['artist']);
       if (picked.length < 8 && (perArtist[key] ?? 0) < 2) {
         perArtist[key] = (perArtist[key] ?? 0) + 1;
@@ -802,23 +855,13 @@ class MoodsService {
   Future<List<DetectedGenre>> _detectedGenresIfReady() async =>
       _genresFresh ? detectedGenres() : const [];
 
-  /// All Zenify automatic playlists currently cached on this device (with
-  /// songs), ordered by the home order first. Empty when offline or disabled.
-  List<Map> cachedPlaylists() {
-    if (!_enabled || !Hive.isBoxOpen('cache')) return const [];
-    const prefix = 'moods:playlist:$_playlistPrefix';
-    final byId = <String, Map>{};
-    for (final key in _cache.keys) {
-      if (key is! String || !key.startsWith(prefix)) continue;
-      final id = key.substring('moods:playlist:'.length);
-      final cached = _cachedAutomaticPlaylist(id);
-      if (cached == null) continue;
-      final map = _playlistMap(cached);
-      if ((map['list'] as List).isEmpty) continue;
-      byId[id] = map;
-    }
-    if (byId.isEmpty) return const [];
-    final preferredOrder = [
+  /// Zenify automatic playlists searchable by title in the user's current
+  /// language: always includes the core automatic playlists (reusing cached
+  /// songs/covers when present, or generating on open) plus any cached genre
+  /// and addiction playlists.
+  List<Map> cachedPlaylists({bool Function(String)? matchesTitle}) {
+    if (!_enabled) return const [];
+    final coreIds = {
       '${_playlistPrefix}daily',
       '${_playlistPrefix}moment',
       '${_playlistPrefix}new',
@@ -828,16 +871,41 @@ class MoodsService {
         '${_playlistPrefix}addictions:$month',
       '${_playlistPrefix}top:ZZ',
       if (country case final c? when c != 'ZZ') '${_playlistPrefix}top:$c',
-    ];
+    };
+    final hasCache = Hive.isBoxOpen('cache');
     final result = <Map>[];
-    final added = <String>{};
-    for (final id in preferredOrder) {
-      if (byId[id] case final playlist? when added.add(id)) {
-        result.add(playlist);
+
+    void add(String id, {required bool core}) {
+      final title = _titleOf(id);
+      if (matchesTitle?.call(title) == false) return;
+      final cached = hasCache ? _cachedAutomaticPlaylist(id) : null;
+      if (cached != null) {
+        final playlist = _playlistMap(cached);
+        if ((playlist['list'] as List).isNotEmpty) {
+          result.add({...playlist, 'title': title});
+          return;
+        }
+      }
+      if (core) {
+        result.add({
+          'ytid': id,
+          'title': title,
+          'source': 'zenify',
+          'list': [],
+        });
       }
     }
-    for (final entry in byId.entries) {
-      if (added.add(entry.key)) result.add(entry.value);
+
+    for (final id in coreIds) {
+      add(id, core: true);
+    }
+    if (hasCache) {
+      const prefix = 'moods:playlist:$_playlistPrefix';
+      for (final key in _cache.keys.whereType<String>()) {
+        if (!key.startsWith(prefix)) continue;
+        final id = key.substring('moods:playlist:'.length);
+        if (!coreIds.contains(id)) add(id, core: false);
+      }
     }
     return result;
   }

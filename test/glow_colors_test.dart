@@ -115,6 +115,26 @@ void main() {
     expect(colors.colorAt(0), red);
   });
 
+  testWidgets('reduced motion settles an in-progress transition', (
+    tester,
+  ) async {
+    final colors = GlowColors(const TestVSync())..update([null], red);
+    addTearDown(colors.dispose);
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(colors.reveal, inExclusiveRange(0, 1));
+
+    colors.reduceMotion = true;
+    expect(colors.reveal, 1);
+    expect(colors.colorAt(0), red);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    colors.update([null], blue);
+    expect(colors.colorAt(0), blue);
+  });
+
   testWidgets('the glow expands once, not again for new colours', (
     tester,
   ) async {

@@ -10,6 +10,7 @@ import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 
 /// Audio files from this device, played here and nowhere else: they are not
 /// downloaded, liked, put in playlists, counted in the recap or synced.
@@ -106,24 +107,26 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
                           ),
                         ),
                       )
-                    : SliverList.builder(
-                        itemCount: shown.length,
-                        itemBuilder: (context, i) => CustomBar(
-                          key: ValueKey(shown[i]['ytid']),
-                          shown[i]['title']?.toString() ?? '',
-                          FluentIcons.music_note_2_24_regular,
-                          borderRadius: getItemBorderRadius(i, shown.length),
-                          // The whole list keeps playing, from the song
-                          // picked, whatever the filter hides.
-                          onTap: () => audioHandler.playPlaylistSong(
-                            playlist: {'list': List<Map>.of(files)},
-                            songIndex: files.indexOf(shown[i]),
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(FluentIcons.delete_24_regular),
-                            tooltip: l10n.removeLocalFile,
-                            onPressed: () =>
-                                removeLocalFile(shown[i]['ytid'].toString()),
+                    : MusicSliverSurface(
+                        sliver: SliverList.builder(
+                          itemCount: shown.length,
+                          itemBuilder: (context, i) => CustomBar(
+                            key: ValueKey(shown[i]['ytid']),
+                            shown[i]['title']?.toString() ?? '',
+                            FluentIcons.music_note_2_24_regular,
+                            borderRadius: getItemBorderRadius(i, shown.length),
+                            // The whole list keeps playing, from the song
+                            // picked, whatever the filter hides.
+                            onTap: () => audioHandler.playPlaylistSong(
+                              playlist: {'list': List<Map>.of(files)},
+                              songIndex: files.indexOf(shown[i]),
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(FluentIcons.delete_24_regular),
+                              tooltip: l10n.removeLocalFile,
+                              onPressed: () =>
+                                  removeLocalFile(shown[i]['ytid'].toString()),
+                            ),
                           ),
                         ),
                       ),

@@ -80,8 +80,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
 
   /// Shared by this screen's blurred surfaces, kept across rebuilds.
   final _backdropKey = BackdropKey();
+  final _backgroundVisible = ValueNotifier(false);
   Animation<double>? _routeAnimation;
-  bool _backgroundVisible = false;
 
   @override
   void didChangeDependencies() {
@@ -94,10 +94,12 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     // While the route is being built its animation still reads "completed"
     // (a proxy without its controller), which would let the glow expand as
     // the player rises. Trust it only after the first frame.
-    _backgroundVisible = animation == null;
+    _backgroundVisible.value = animation == null;
     if (animation != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && animation.status == AnimationStatus.completed) {
+        if (mounted &&
+            identical(animation, _routeAnimation) &&
+            animation.status == AnimationStatus.completed) {
           _onRouteStatus(AnimationStatus.completed);
         }
       });
@@ -105,15 +107,13 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 
   void _onRouteStatus(AnimationStatus status) {
-    final visible = status == AnimationStatus.completed;
-    if (mounted && visible != _backgroundVisible) {
-      setState(() => _backgroundVisible = visible);
-    }
+    _backgroundVisible.value = status == AnimationStatus.completed;
   }
 
   @override
   void dispose() {
     _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _backgroundVisible.dispose();
     super.dispose();
   }
 
@@ -171,10 +171,14 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                     children: [
                       // Expands once the player has slid up.
                       Positioned.fill(
-                        child: PageGlow(
-                          source: mediaItemArtworkSource(metadata),
-                          waiting: !_backgroundVisible,
-                          cacheKey: 'now-playing',
+                        child: ValueListenableBuilder(
+                          valueListenable: _backgroundVisible,
+                          builder: (context, visible, _) => PageGlow(
+                            source: mediaItemArtworkSource(metadata),
+                            waiting: !visible,
+                            cacheKey: 'now-playing',
+                            allowEnhanced: true,
+                          ),
                         ),
                       ),
                       SafeArea(
@@ -661,7 +665,10 @@ class _WideLayoutState extends State<_WideLayout>
         Expanded(
           child: LayoutBuilder(
             builder: (context, c) {
-              final width = min<double>(380, c.maxWidth * 0.48 - 32);
+              // Scale the artwork + controls stage proportionally on large
+              // desktop monitors while keeping shorter windows compact.
+              final maxStageWidth = (c.maxHeight * 0.62).clamp(380.0, 480.0);
+              final width = min<double>(maxStageWidth, c.maxWidth * 0.44 - 32);
               final playback = Center(
                 child: SizedBox(
                   width: width,
@@ -685,14 +692,14 @@ class _WideLayoutState extends State<_WideLayout>
                   ),
                 ),
               );
-              final panelWidth = c.maxWidth * 0.52;
-              final panel = _builtPanel == null
-                  ? const SizedBox.shrink()
+              final panelWidth = c.maxWidth * 0.56;
+              final panelContent = _builtPanel == null
+                  ? null
                   : Padding(
                       padding: const EdgeInsetsDirectional.fromSTEB(
-                        40,
+                        24,
                         0,
-                        64,
+                        56,
                         20,
                       ),
                       child: AnimatedSwitcher(
@@ -720,6 +727,25 @@ class _WideLayoutState extends State<_WideLayout>
                               ),
                       ),
                     );
+              final panel = panelContent == null
+                  ? null
+                  : ClipRect(
+                      child: OverflowBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        minWidth: panelWidth,
+                        maxWidth: panelWidth,
+                        child: FadeTransition(
+                          opacity: _progress,
+                          child: SlideTransition(
+                            position: _slide,
+                            child: IgnorePointer(
+                              ignoring: widget.panel == null,
+                              child: panelContent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
               return AnimatedBuilder(
                 animation: _progress,
                 child: playback,
@@ -728,27 +754,8 @@ class _WideLayoutState extends State<_WideLayout>
                   return Row(
                     children: [
                       SizedBox(width: c.maxWidth - shownWidth, child: playback),
-                      if (_builtPanel != null)
-                        SizedBox(
-                          width: shownWidth,
-                          child: ClipRect(
-                            child: OverflowBox(
-                              alignment: AlignmentDirectional.centerStart,
-                              minWidth: panelWidth,
-                              maxWidth: panelWidth,
-                              child: FadeTransition(
-                                opacity: _progress,
-                                child: SlideTransition(
-                                  position: _slide,
-                                  child: IgnorePointer(
-                                    ignoring: widget.panel == null,
-                                    child: panel,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                      if (panel != null)
+                        SizedBox(width: shownWidth, child: panel),
                     ],
                   );
                 },

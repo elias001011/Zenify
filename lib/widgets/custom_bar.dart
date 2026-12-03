@@ -20,6 +20,7 @@
  */
 
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/shapes/four_sided_cookie_shape.dart';
 
 class CustomBar extends StatelessWidget {
@@ -53,10 +54,9 @@ class CustomBar extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final effectiveIconColor = iconColor ?? colorScheme.onSecondaryContainer;
 
-    return Material(
-      color: backgroundColor ?? colorScheme.surfaceContainerLow,
+    return MusicListSurface(
+      color: backgroundColor,
       borderRadius: borderRadius,
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         mouseCursor: WidgetStateMouseCursor.clickable,
         onTap: onTap,

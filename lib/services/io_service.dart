@@ -60,7 +60,8 @@ class FilePaths {
 
   static final _youtubeIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
-  static String _normalizedPath(String path) {
+  /// Canonical spelling for comparisons on this platform.
+  static String pathKey(String path) {
     final normalized = File(path).absolute.uri.normalizePath().toFilePath();
     return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
@@ -72,38 +73,41 @@ class FilePaths {
     return path.startsWith(prefix);
   }
 
+  /// Whether [path] is lexically inside the app's local-files copies directory.
+  static bool isLocalFileCopy(String path) {
+    if (path.isEmpty) return false;
+    return _inside(
+      pathKey(path),
+      pathKey('$applicationDirPath/$localFilesDirName'),
+    );
+  }
+
   /// Whether [path] is lexically inside our storage, excluding local files.
   static bool isOwnDownload(String path) {
-    final file = _normalizedPath(path);
-    if (_inside(
-      file,
-      _normalizedPath('$applicationDirPath/$localFilesDirName'),
-    )) {
+    final file = pathKey(path);
+    if (isLocalFileCopy(path)) {
       return false;
     }
     return {
       downloadsDirPath,
       applicationDirPath,
-    }.any((root) => _inside(file, _normalizedPath(root)));
+    }.any((root) => _inside(file, pathKey(root)));
   }
 
   /// Checks the real file too: a link inside our folder may lead outside it.
   static Future<bool> canDeleteDownload(String path) async {
     if (!isOwnDownload(path)) return false;
     try {
-      final file = _normalizedPath(await File(path).resolveSymbolicLinks());
+      final file = pathKey(await File(path).resolveSymbolicLinks());
       final local = Directory('$applicationDirPath/$localFilesDirName');
       if (await local.exists() &&
-          _inside(file, _normalizedPath(await local.resolveSymbolicLinks()))) {
+          _inside(file, pathKey(await local.resolveSymbolicLinks()))) {
         return false;
       }
       for (final root in {downloadsDirPath, applicationDirPath}) {
         final directory = Directory(root);
         if (await directory.exists() &&
-            _inside(
-              file,
-              _normalizedPath(await directory.resolveSymbolicLinks()),
-            )) {
+            _inside(file, pathKey(await directory.resolveSymbolicLinks()))) {
           return true;
         }
       }

@@ -26,6 +26,7 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/router_service.dart';
+import 'package:musify/services/settings_manager.dart' show offlineMode;
 
 const _seenKey = 'spotifyImportIntroSeen';
 
@@ -37,6 +38,7 @@ bool get spotifyImportIntroSeen =>
 /// Tells, once, that a Spotify playlist can be imported from a CSV file, and
 /// offers to go to the import. Either answer ends it for good.
 Future<void> showSpotifyImportIntro(BuildContext context) async {
+  if (offlineMode.value || spotifyImportIntroSeen) return;
   // Written in the background: the box already answers `seen`.
   unawaited(Hive.box('userNoBackup').put(_seenKey, true).catchError((_) {}));
   final colors = Theme.of(context).colorScheme;

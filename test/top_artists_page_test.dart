@@ -12,8 +12,11 @@ void main() {
 
   setUp(() async {
     wrappedEnabled.value = true;
+    offlineMode.value = true;
     await Hive.box('user').clear();
   });
+
+  tearDown(() => offlineMode.value = false);
 
   ListeningStatsService buildStats(DateTime now) =>
       ListeningStatsService(now: () => now)

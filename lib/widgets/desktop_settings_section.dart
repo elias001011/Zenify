@@ -38,6 +38,7 @@ import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/choice_bar.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/section_header.dart';
 import 'package:musify/widgets/shapes/four_sided_cookie_shape.dart';
 
@@ -136,10 +137,8 @@ class _InterfaceScaleBarState extends State<_InterfaceScaleBar> {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n!;
 
-    return Material(
-      color: colorScheme.surfaceContainerLow,
+    return MusicListSurface(
       borderRadius: commonCustomBarRadiusFirst,
-      clipBehavior: Clip.antiAlias,
       child: ValueListenableBuilder<double>(
         valueListenable: interfaceScale,
         builder: (context, applied, _) {

@@ -23,9 +23,8 @@ void main() {
       final root = Directory.systemTemp.createTempSync('zenify_remove_wait');
       addTearDown(() => root.deleteSync(recursive: true));
       applicationDirPath = downloadsDirPath = root.path;
-      Directory('${root.path}/${FilePaths.tracksDir}').createSync(
-        recursive: true,
-      );
+      Directory('${root.path}/${FilePaths.tracksDir}')
+          .createSync(recursive: true);
 
       const id = 'aaaaaaaaaaa';
       final audio = File(FilePaths.getAudioPath(id))..writeAsStringSync('data');
@@ -54,6 +53,66 @@ void main() {
     },
   );
 
+  test(
+    'an individual download rechecks the file after storage removal',
+    () async {
+      offlineMode.value = true;
+      addTearDown(() => offlineMode.value = false);
+      final root = await Directory.systemTemp.createTemp(
+        'zenify_download_race',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      applicationDirPath = downloadsDirPath = root.path;
+      await Directory('${root.path}/${FilePaths.tracksDir}').create();
+      const id = 'abcdefghijk';
+      final audio = await File(FilePaths.getAudioPath(id))
+          .writeAsString('audio');
+      final song = {
+        'ytid': id,
+        'audioPath': audio.path,
+        'playlistOnlyDownload': true,
+      };
+      userOfflineSongs.value = [song];
+      addTearDown(() => userOfflineSongs.value = []);
+
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final deletion = DownloadManager.instance.withExclusiveStorage(() async {
+        entered.complete();
+        await release.future;
+        await audio.delete();
+        userOfflineSongs.value = [];
+      });
+      await entered.future;
+      var settled = false;
+      final individual = makeSongOffline(song)
+          .whenComplete(() => settled = true);
+      try {
+        await Future<void>.delayed(Duration.zero);
+        expect(settled, isFalse);
+      } finally {
+        release.complete();
+        await deletion;
+      }
+      expect(await individual, isFalse);
+    },
+  );
+
+  test('a cancelled playlist can finish while storage is locked', () async {
+    const song = {'ytid': 'abcdefghijk'};
+    userOfflineSongs.value = [song];
+    addTearDown(() => userOfflineSongs.value = []);
+
+    final completed = await DownloadManager.instance.withExclusiveStorage(
+      () => makeSongOffline(
+        song,
+        fromPlaylist: true,
+        cancelled: () => true,
+      ).timeout(const Duration(seconds: 2)),
+    );
+    expect(completed, isFalse);
+  });
+
   testWidgets(
     'PlaylistDownloadButton offers download when a stored playlist has missing audio',
     (tester) async {
@@ -62,14 +121,17 @@ void main() {
       offlineMode.value = false;
       addTearDown(() => offlineMode.value = false);
       applicationDirPath = downloadsDirPath = root.path;
-      Directory('${root.path}/${FilePaths.tracksDir}').createSync(
-        recursive: true,
-      );
+      Directory('${root.path}/${FilePaths.tracksDir}')
+          .createSync(recursive: true);
 
       const songId = 'bbbbbbbbbbb';
       const playlistId = 'PL_missing_audio';
-      final audio = File(FilePaths.getAudioPath(songId));
+      final audio = File(FilePaths.getAudioPath(songId))..writeAsStringSync('');
       final song = {'ytid': songId, 'title': 'Song', 'audioPath': audio.path};
+      expect(
+        await tester.runAsync(() => hasStoredOfflineAudio(songId, song)),
+        isFalse,
+      );
       final playlist = {
         'ytid': playlistId,
         'title': 'Offline list',
@@ -100,10 +162,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(
-        find.byIcon(FluentIcons.arrow_download_24_filled),
-        findsOneWidget,
-      );
+      expect(find.byIcon(FluentIcons.arrow_download_24_filled), findsOneWidget);
       expect(
         find.byIcon(FluentIcons.arrow_download_off_24_filled),
         findsNothing,
@@ -122,78 +181,129 @@ void main() {
     },
   );
 
+  test('removeOfflinePlaylist deletes songs in liked or non-offline playlists but keeps songs in other offline playlists', () async {
+    final root = Directory.systemTemp.createTempSync('zenify_remove_pl');
+    addTearDown(() => root.deleteSync(recursive: true));
+    applicationDirPath = downloadsDirPath = root.path;
+    Directory('${root.path}/${FilePaths.tracksDir}')
+        .createSync(recursive: true);
+
+    final audioLiked = File(FilePaths.getAudioPath('song_liked'))
+      ..writeAsStringSync('a');
+    final audioCustom = File(FilePaths.getAudioPath('song_custom'))
+      ..writeAsStringSync('b');
+    final audioShared = File(FilePaths.getAudioPath('song_shared'))
+      ..writeAsStringSync('c');
+
+    final likedSong = {
+      'ytid': 'song_liked',
+      'title': 'Liked',
+      'audioPath': audioLiked.path,
+      'playlistOnlyDownload': true,
+    };
+    final customSong = {
+      'ytid': 'song_custom',
+      'title': 'Custom',
+      'audioPath': audioCustom.path,
+      'playlistOnlyDownload': true,
+    };
+    final sharedSong = {
+      'ytid': 'song_shared',
+      'title': 'Shared',
+      'audioPath': audioShared.path,
+      'playlistOnlyDownload': true,
+    };
+
+    userOfflineSongs.value = [likedSong, customSong, sharedSong];
+    userLikedSongsList.value = [likedSong];
+    userCustomPlaylists.value = [
+      {
+        'ytid': 'custom_not_offline',
+        'title': 'Online Custom',
+        'list': [customSong],
+      },
+    ];
+    offlinePlaylistService.offlinePlaylists.value = [
+      {
+        'ytid': 'pl_a',
+        'title': 'Playlist A',
+        'list': [likedSong, customSong, sharedSong],
+      },
+      {
+        'ytid': 'pl_b',
+        'title': 'Playlist B',
+        'list': [sharedSong],
+      },
+    ];
+    addTearDown(() {
+      userOfflineSongs.value = [];
+      userLikedSongsList.value = [];
+      userCustomPlaylists.value = [];
+      offlinePlaylistService.offlinePlaylists.value = [];
+    });
+
+    await offlinePlaylistService.removeOfflinePlaylist('pl_a');
+
+    expect(offlinePlaylistService.isPlaylistDownloaded('pl_a'), isFalse);
+    expect(offlinePlaylistService.isPlaylistDownloaded('pl_b'), isTrue);
+    expect(audioLiked.existsSync(), isFalse);
+    expect(audioCustom.existsSync(), isFalse);
+    expect(audioShared.existsSync(), isTrue);
+    expect(userOfflineSongs.value.map((s) => s['ytid']).toList(), [
+      'song_shared',
+    ]);
+  });
+
   test(
-    'removeOfflinePlaylist deletes songs in liked or non-offline playlists but keeps songs in other offline playlists',
+    'removing a playlist preserves independent and legacy downloads',
     () async {
-      final root = Directory.systemTemp.createTempSync('zenify_remove_pl');
-      addTearDown(() => root.deleteSync(recursive: true));
-      applicationDirPath = downloadsDirPath = root.path;
-      Directory('${root.path}/${FilePaths.tracksDir}').createSync(
-        recursive: true,
+      final root = await Directory.systemTemp.createTemp(
+        'zenify_keep_download',
       );
+      addTearDown(() => root.delete(recursive: true));
+      applicationDirPath = downloadsDirPath = root.path;
+      await Directory('${root.path}/${FilePaths.tracksDir}').create();
 
-      final audioLiked = File(FilePaths.getAudioPath('song_liked'))
-        ..writeAsStringSync('a');
-      final audioCustom = File(FilePaths.getAudioPath('song_custom'))
-        ..writeAsStringSync('b');
-      final audioShared = File(FilePaths.getAudioPath('song_shared'))
-        ..writeAsStringSync('c');
-
-      final likedSong = {
-        'ytid': 'song_liked',
-        'title': 'Liked',
-        'audioPath': audioLiked.path,
+      final promoted = await File(FilePaths.getAudioPath('abcdefghijk'))
+          .writeAsString('new download');
+      final legacy = await File(FilePaths.getAudioPath('bcdefghijkl'))
+          .writeAsString('old download');
+      final individualSong = {
+        'ytid': 'abcdefghijk',
+        'audioPath': promoted.path,
+        'playlistOnlyDownload': true,
+        'sponsorSegments': <Map>[],
       };
-      final customSong = {
-        'ytid': 'song_custom',
-        'title': 'Custom',
-        'audioPath': audioCustom.path,
+      final legacySong = {'ytid': 'bcdefghijkl', 'audioPath': legacy.path};
+      final playlist = {
+        'ytid': 'pl_a',
+        'list': [individualSong, legacySong],
       };
-      final sharedSong = {
-        'ytid': 'song_shared',
-        'title': 'Shared',
-        'audioPath': audioShared.path,
-      };
-
-      userOfflineSongs.value = [likedSong, customSong, sharedSong];
-      userLikedSongsList.value = [likedSong];
-      userCustomPlaylists.value = [
-        {
-          'ytid': 'custom_not_offline',
-          'title': 'Online Custom',
-          'list': [customSong],
-        },
-      ];
-      offlinePlaylistService.offlinePlaylists.value = [
-        {
-          'ytid': 'pl_a',
-          'title': 'Playlist A',
-          'list': [likedSong, customSong, sharedSong],
-        },
-        {
-          'ytid': 'pl_b',
-          'title': 'Playlist B',
-          'list': [sharedSong],
-        },
-      ];
+      userOfflineSongs.value = [individualSong, legacySong];
+      userCustomPlaylists.value = [playlist];
+      offlinePlaylistService.offlinePlaylists.value = [];
       addTearDown(() {
         userOfflineSongs.value = [];
-        userLikedSongsList.value = [];
         userCustomPlaylists.value = [];
         offlinePlaylistService.offlinePlaylists.value = [];
       });
 
+      expect(await makeSongOffline(individualSong), isTrue);
+      expect(
+        isPlaylistOnlyDownload(getOfflineSongByYtid('abcdefghijk')),
+        isFalse,
+      );
+      offlinePlaylistService.checkPlaylistsContainingSong('abcdefghijk');
+      expect(offlinePlaylistService.isPlaylistDownloaded('pl_a'), isTrue);
+      await offlinePlaylistService.removeOfflinePlaylist('pl_a');
+
+      offlinePlaylistService.offlinePlaylists.value = [playlist];
       await offlinePlaylistService.removeOfflinePlaylist('pl_a');
 
       expect(offlinePlaylistService.isPlaylistDownloaded('pl_a'), isFalse);
-      expect(offlinePlaylistService.isPlaylistDownloaded('pl_b'), isTrue);
-      expect(audioLiked.existsSync(), isFalse);
-      expect(audioCustom.existsSync(), isFalse);
-      expect(audioShared.existsSync(), isTrue);
-      expect(
-        userOfflineSongs.value.map((s) => s['ytid']).toList(),
-        ['song_shared'],
-      );
+      expect(promoted.existsSync(), isTrue);
+      expect(legacy.existsSync(), isTrue);
+      expect(userOfflineSongs.value, hasLength(2));
     },
   );
 
@@ -205,13 +315,16 @@ void main() {
       offlineMode.value = false;
       addTearDown(() => offlineMode.value = false);
       applicationDirPath = downloadsDirPath = root.path;
-      Directory('${root.path}/${FilePaths.tracksDir}').createSync(
-        recursive: true,
-      );
+      Directory('${root.path}/${FilePaths.tracksDir}')
+          .createSync(recursive: true);
 
       final audio = File(FilePaths.getAudioPath('song_c'))
         ..writeAsStringSync('audio');
-      final song = {'ytid': 'song_c', 'title': 'Song C', 'audioPath': audio.path};
+      final song = {
+        'ytid': 'song_c',
+        'title': 'Song C',
+        'audioPath': audio.path,
+      };
       final playlistA = {
         'ytid': 'pl_a',
         'title': 'Playlist A',
@@ -246,14 +359,109 @@ void main() {
 
       // Playlist A is not in offlinePlaylists, so the button offers download
       // instead of a broken "remove offline" action.
-      expect(
-        find.byIcon(FluentIcons.arrow_download_24_filled),
-        findsOneWidget,
-      );
+      expect(find.byIcon(FluentIcons.arrow_download_24_filled), findsOneWidget);
       expect(
         find.byIcon(FluentIcons.arrow_download_off_24_filled),
         findsNothing,
       );
     },
   );
+
+  test('checkAndAutoMarkOffline flags a playlist unavailable when a registered song file is missing', () async {
+    final root = Directory.systemTemp.createTempSync('zenify_automark_miss');
+    addTearDown(() => root.deleteSync(recursive: true));
+    applicationDirPath = downloadsDirPath = root.path;
+    Directory('${root.path}/${FilePaths.tracksDir}')
+        .createSync(recursive: true);
+
+    final presentAudio = File(FilePaths.getAudioPath('song_present'))
+      ..writeAsStringSync('audio');
+    final missingAudio = File(FilePaths.getAudioPath('song_missing'));
+
+    final songPresent = {
+      'ytid': 'song_present',
+      'title': 'Present',
+      'audioPath': presentAudio.path,
+    };
+    final songMissing = {
+      'ytid': 'song_missing',
+      'title': 'Missing',
+      'audioPath': missingAudio.path,
+    };
+    final playlist = {
+      'ytid': 'pl_partial_disk',
+      'title': 'Partial Disk',
+      'list': [songPresent, songMissing],
+    };
+
+    userOfflineSongs.value = [songPresent, songMissing];
+    offlinePlaylistService.offlinePlaylists.value = [];
+    addTearDown(() async {
+      userOfflineSongs.value = [];
+      offlinePlaylistService.offlinePlaylists.value = [];
+      await offlinePlaylistService.validateStoredPlaylists();
+    });
+
+    offlinePlaylistService.checkAndAutoMarkOffline(playlist);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(
+      offlinePlaylistService.isPlaylistUnavailable('pl_partial_disk'),
+      isTrue,
+    );
+    expect(
+      offlinePlaylistService.isPlaylistDownloaded('pl_partial_disk'),
+      isFalse,
+    );
+  });
+
+  test('checkPlaylistsContainingSong skips empty liked stub and marks loaded catalog copy offline', () async {
+    final root = Directory.systemTemp.createTempSync('zenify_empty_stub');
+    addTearDown(() => root.deleteSync(recursive: true));
+    applicationDirPath = downloadsDirPath = root.path;
+    Directory('${root.path}/${FilePaths.tracksDir}')
+        .createSync(recursive: true);
+
+    final audio = File(FilePaths.getAudioPath('song_stub'))
+      ..writeAsStringSync('audio');
+    final song = {
+      'ytid': 'song_stub',
+      'title': 'Stub Song',
+      'audioPath': audio.path,
+    };
+    userOfflineSongs.value = [song];
+    userLikedPlaylists.value = [
+      {'ytid': 'pl_dup', 'title': 'Liked Empty Stub', 'list': <Map>[]},
+    ];
+    playlists.add({
+      'ytid': 'pl_dup',
+      'title': 'Loaded Catalog Copy',
+      'list': [song],
+    });
+    offlinePlaylistService.offlinePlaylists.value = [];
+    addTearDown(() async {
+      userOfflineSongs.value = [];
+      userLikedPlaylists.value = [];
+      playlists.removeWhere((p) => p['ytid'] == 'pl_dup');
+      offlinePlaylistService.offlinePlaylists.value = [];
+      await offlinePlaylistService.validateStoredPlaylists();
+    });
+
+    offlinePlaylistService.checkPlaylistsContainingSong('song_stub');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(offlinePlaylistService.isPlaylistDownloaded('pl_dup'), isTrue);
+  });
+
+  test('POSIX literal backslash filename next to local_files is not treated as an internal copy', () {
+    if (Platform.isWindows) return;
+    final root = Directory.systemTemp.createTempSync('zenify_posix_bs');
+    addTearDown(() => root.deleteSync(recursive: true));
+    applicationDirPath = root.path;
+
+    final literalOutside = '${root.path}/local_files\\original.mp3';
+    final realInside = '${root.path}/local_files/copy.mp3';
+    expect(FilePaths.isLocalFileCopy(literalOutside), isFalse);
+    expect(FilePaths.isLocalFileCopy(realInside), isTrue);
+  });
 }

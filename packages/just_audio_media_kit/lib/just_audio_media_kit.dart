@@ -30,6 +30,30 @@ class JustAudioMediaKit extends JustAudioPlatform {
   /// read their metadata without rebuilding the output during playback.
   static List<String> audioFilters = const [];
 
+  static final Map<String, String> _namedAudioFilters = {};
+
+  /// Currently active named audio filters applied to new and existing players.
+  static Map<String, String> get namedAudioFilters =>
+      Map.unmodifiable(_namedAudioFilters);
+
+  static String? namedAudioFilter(String label) => _namedAudioFilters[label];
+
+  /// Adds, replaces, or removes (when [filter] is null/empty) a named mpv
+  /// audio filter on all active players without touching other filters.
+  static Future<void> setNamedAudioFilter(String label, String? filter) async {
+    if (filter == null || filter.isEmpty) {
+      _namedAudioFilters.remove(label);
+    } else {
+      _namedAudioFilters[label] = filter;
+    }
+    final instance = JustAudioPlatform.instance;
+    if (instance is! JustAudioMediaKit) return;
+    await Future.wait([
+      for (final player in instance._players.values)
+        player.syncNamedAudioFilter(label),
+    ]);
+  }
+
   /// Sets the name of the underlying window & process for native backend. This is visible inside the Windows' volume mixer.
   static String title = 'JustAudioMediaKit';
 

@@ -26,6 +26,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/constants/clients.dart';
 import 'package:musify/main.dart';
@@ -35,6 +36,7 @@ import 'package:musify/services/audio_service_android_auto.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
+import 'package:musify/services/desktop_equalizer.dart';
 import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/music_radio.dart';
@@ -148,9 +150,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final command = _sleepTimerCommand;
       sleepTimerExpired = true;
       sleepTimerEndOfSong = false;
-      if (CastManager.hasActiveSession) {
-        await CastManager.instance.disconnect();
-      }
       await stop();
       if (command == _sleepTimerCommand) sleepTimerNotifier.value = null;
     },
@@ -221,11 +220,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           audioPlayer.positionStream,
           audioPlayer.bufferedPositionStream,
           audioPlayer.durationStream,
-          (position, bufferedPosition, duration) => PositionData(
-            _resumePosition ?? position,
-            bufferedPosition,
-            _knownDuration(duration),
-          ),
+          (position, bufferedPosition, duration) =>
+              _castPositionData ??
+              PositionData(
+                _resumePosition ?? position,
+                bufferedPosition,
+                _knownDuration(duration),
+              ),
         ),
         // A seek in a restored song that has not loaded moves no player stream.
         _resumeSeeks.map((_) => currentPositionData),
@@ -281,15 +282,30 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   /// Where the song is: the saved spot until a restored song has loaded, the
   /// player's position otherwise.
-  Duration get _position => _resumePosition ?? audioPlayer.position;
+  Duration get _position =>
+      CastManager.activeSession?.position.value ??
+      _resumePosition ??
+      audioPlayer.position;
+
+  PositionData? get _castPositionData {
+    final cast = CastManager.activeSession;
+    if (cast == null) return null;
+    return PositionData(
+      cast.position.value,
+      cast.position.value,
+      _knownDuration(cast.duration.value),
+    );
+  }
 
   /// Current snapshot, for listeners that subscribe while paused and would
   /// otherwise see nothing until the next position event.
-  PositionData get currentPositionData => PositionData(
-    _position,
-    audioPlayer.bufferedPosition,
-    _knownDuration(audioPlayer.duration),
-  );
+  PositionData get currentPositionData =>
+      _castPositionData ??
+      PositionData(
+        _position,
+        audioPlayer.bufferedPosition,
+        _knownDuration(audioPlayer.duration),
+      );
 
   // libmpv reports zero while a song opens, which put a restored position past the end.
   Duration _knownDuration(Duration? player) =>
@@ -322,7 +338,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       : _hasCurrentQueueIndex && _currentQueueIndex < _queueList.length - 1;
 
   bool get shouldContinuePlayback =>
-      _currentLoadingIndex >= 0 ? _queuePlayWhenReady : audioPlayer.playing;
+      CastManager.activeSession?.isPlaying ??
+      (_currentLoadingIndex >= 0 ? _queuePlayWhenReady : audioPlayer.playing);
 
   /// A song is being loaded to play as soon as it is ready: what the controls
   /// show meanwhile is playing, not a pause between two songs.
@@ -729,8 +746,41 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
+  List<double> _desktopEqualizerGains() {
+    final saved = equalizerBandGains.value;
+    return List<double>.generate(
+      desktopEqualizerFrequencies.length,
+      (i) => i < saved.length
+          ? saved[i].clamp(desktopEqualizerMinDb, desktopEqualizerMaxDb)
+          : 0.0,
+    );
+  }
+
+  Future<void> _applyDesktopEqualizer({
+    required bool enabled,
+    required List<double> gains,
+  }) async {
+    final filter = buildDesktopEqualizerFilter(enabled: enabled, gains: gains);
+    await JustAudioMediaKit.setNamedAudioFilter(
+      desktopEqualizerFilterLabel,
+      filter,
+    );
+  }
+
   Future<bool> _ensureEqualizerConfigured({bool force = false}) async {
-    if (_androidEqualizer == null) return false;
+    if (_androidEqualizer == null) {
+      if (isDesktopPlatform && !_equalizerInitialized) {
+        _equalizerInitialized = true;
+        // Zero DSP overhead when off: only attach the mpv filter if enabled.
+        if (equalizerEnabled.value) {
+          await _applyDesktopEqualizer(
+            enabled: true,
+            gains: _desktopEqualizerGains(),
+          );
+        }
+      }
+      return isDesktopPlatform;
+    }
     if (_equalizerInitialized) return true;
 
     final now = DateTime.now();
@@ -792,14 +842,42 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
-  Future<AndroidEqualizerParameters?> getEqualizerParameters() async {
+  Future<EqualizerParametersInfo?> getEqualizerParameters() async {
     final equalizer = _androidEqualizer;
-    if (equalizer == null) return null;
+    if (equalizer == null) {
+      if (!isDesktopPlatform) return null;
+      await _ensureEqualizerConfigured();
+      final gains = _desktopEqualizerGains();
+      return EqualizerParametersInfo(
+        minDecibels: desktopEqualizerMinDb,
+        maxDecibels: desktopEqualizerMaxDb,
+        bands: [
+          for (var i = 0; i < desktopEqualizerFrequencies.length; i++)
+            EqualizerBandInfo(
+              centerFrequency: desktopEqualizerFrequencies[i],
+              gain: gains[i],
+            ),
+        ],
+      );
+    }
 
     final initialized = await _ensureEqualizerConfigured();
     if (!initialized) return null;
     try {
-      return await equalizer.parameters.timeout(const Duration(seconds: 2));
+      final params = await equalizer.parameters.timeout(
+        const Duration(seconds: 2),
+      );
+      return EqualizerParametersInfo(
+        minDecibels: params.minDecibels,
+        maxDecibels: params.maxDecibels,
+        bands: [
+          for (final band in params.bands)
+            EqualizerBandInfo(
+              centerFrequency: band.centerFrequency,
+              gain: band.gain,
+            ),
+        ],
+      );
     } catch (e, stackTrace) {
       logger.log(
         'Failed to get equalizer parameters',
@@ -812,7 +890,24 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> setEqualizerEnabled(bool enabled) async {
     final equalizer = _androidEqualizer;
-    if (equalizer == null) return;
+    if (equalizer == null) {
+      if (!isDesktopPlatform) return;
+      try {
+        final gains = _desktopEqualizerGains();
+        equalizerEnabled.value = enabled;
+        unawaited(
+          addOrUpdateData<bool>('settings', 'equalizerEnabled', enabled),
+        );
+        await _applyDesktopEqualizer(enabled: enabled, gains: gains);
+      } catch (e, stackTrace) {
+        logger.log(
+          'Failed to set desktop equalizer enabled state',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+      return;
+    }
 
     final initialized = await _ensureEqualizerConfigured(force: true);
     if (!initialized) return;
@@ -831,7 +926,32 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> setEqualizerBandGain(int index, double gain) async {
     final equalizer = _androidEqualizer;
-    if (equalizer == null) return;
+    if (equalizer == null) {
+      if (!isDesktopPlatform) return;
+      if (index < 0 || index >= desktopEqualizerFrequencies.length) return;
+      try {
+        final gains = _desktopEqualizerGains();
+        gains[index] = gain.clamp(desktopEqualizerMinDb, desktopEqualizerMaxDb);
+        equalizerBandGains.value = gains;
+        unawaited(
+          addOrUpdateData<List<double>>(
+            'settings',
+            'equalizerBandGains',
+            gains,
+          ),
+        );
+        if (equalizerEnabled.value) {
+          await _applyDesktopEqualizer(enabled: true, gains: gains);
+        }
+      } catch (e, stackTrace) {
+        logger.log(
+          'Failed to set desktop equalizer band gain',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+      return;
+    }
 
     final initialized = await _ensureEqualizerConfigured(force: true);
     if (!initialized) return;
@@ -859,9 +979,88 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
+  /// Applies all equalizer band gains in a single persistence + DSP update
+  /// (avoids rebuilding the mpv filter chain 10 times when selecting a preset).
+  Future<void> setEqualizerBandGains(List<double> newGains) async {
+    final equalizer = _androidEqualizer;
+    if (equalizer == null) {
+      if (!isDesktopPlatform) return;
+      try {
+        final gains = List<double>.generate(
+          desktopEqualizerFrequencies.length,
+          (i) => i < newGains.length
+              ? newGains[i].clamp(desktopEqualizerMinDb, desktopEqualizerMaxDb)
+              : 0.0,
+        );
+        equalizerBandGains.value = gains;
+        unawaited(
+          addOrUpdateData<List<double>>(
+            'settings',
+            'equalizerBandGains',
+            gains,
+          ),
+        );
+        if (equalizerEnabled.value) {
+          await _applyDesktopEqualizer(enabled: true, gains: gains);
+        }
+      } catch (e, stackTrace) {
+        logger.log(
+          'Failed to set desktop equalizer band gains',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+      return;
+    }
+
+    final initialized = await _ensureEqualizerConfigured(force: true);
+    if (!initialized) return;
+    try {
+      final params = await equalizer.parameters;
+      for (var i = 0; i < params.bands.length && i < newGains.length; i++) {
+        await params.bands[i].setGain(
+          newGains[i].clamp(params.minDecibels, params.maxDecibels),
+        );
+      }
+      final gains = params.bands.map((band) => band.gain).toList();
+      equalizerBandGains.value = gains;
+      unawaited(
+        addOrUpdateData<List<double>>('settings', 'equalizerBandGains', gains),
+      );
+    } catch (e, stackTrace) {
+      logger.log(
+        'Failed to set equalizer band gains',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   Future<void> resetEqualizerBands() async {
     final equalizer = _androidEqualizer;
-    if (equalizer == null) return;
+    if (equalizer == null) {
+      if (!isDesktopPlatform) return;
+      try {
+        final gains = List<double>.filled(desktopEqualizerFrequencies.length, 0);
+        equalizerBandGains.value = gains;
+        unawaited(
+          addOrUpdateData<List<double>>(
+            'settings',
+            'equalizerBandGains',
+            gains,
+          ),
+        );
+        // Flat bands remove the mpv filter completely so no DSP runs.
+        await _applyDesktopEqualizer(enabled: false, gains: gains);
+      } catch (e, stackTrace) {
+        logger.log(
+          'Failed to reset desktop equalizer bands',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+      return;
+    }
 
     final initialized = await _ensureEqualizerConfigured(force: true);
     if (!initialized) return;
@@ -909,16 +1108,20 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     try {
       final now = DateTime.now();
+      final cast = CastManager.activeSession;
       final currentPosition = _position;
       final playerProcessingState = audioPlayer.processingState;
       final isPlaying =
-          (audioPlayer.playing || _playsWhenLoaded) &&
-          playerProcessingState != ProcessingState.completed;
+          cast?.isPlaying ??
+          ((audioPlayer.playing || _playsWhenLoaded) &&
+              playerProcessingState != ProcessingState.completed);
       final currentState = playbackState.valueOrNull;
       final newProcessingState =
+          cast?.processingState ??
           _processingStateMap[playerProcessingState] ??
           AudioProcessingState.idle;
-      final bufferedPosition = audioPlayer.bufferedPosition;
+      final bufferedPosition = cast?.position.value ?? audioPlayer.bufferedPosition;
+      final speed = cast == null ? audioPlayer.speed : 1.0;
 
       final shouldEmitProgressTick =
           currentState != null &&
@@ -934,7 +1137,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           currentState.playing != isPlaying ||
           currentState.processingState != newProcessingState ||
           currentState.queueIndex != _currentQueueIndex ||
-          currentState.speed != audioPlayer.speed ||
+          currentState.speed != speed ||
           shouldEmitProgressTick ||
           hasBufferedPositionChange ||
           (_hasSignificantPositionChange(
@@ -959,7 +1162,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             playing: isPlaying,
             updatePosition: currentPosition,
             bufferedPosition: bufferedPosition,
-            speed: audioPlayer.speed,
+            speed: speed,
             queueIndex:
                 _currentQueueIndex >= 0 &&
                     _currentQueueIndex < _queueList.length
@@ -986,9 +1189,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
+  /// Publishes receiver state through the same streams as local playback.
+  void notifyCastPlaybackChanged({bool positionOnly = false}) {
+    _resumeSeeks.add(null);
+    _updatePlaybackState(force: !positionOnly);
+  }
+
   void _handleProcessingStateChange(ProcessingState state) {
     try {
       if (state == ProcessingState.completed) {
+        if (CastManager.hasActiveSession) return;
         if (sleepTimerEndOfSong) {
           sleepTimerExpired = true;
           sleepTimerEndOfSong = false;
@@ -1064,7 +1274,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     if (_consecutiveErrors >= _maxConsecutiveErrors) {
       logger.log('Max consecutive errors reached. Stopping playback.');
-      unawaited(_stop(cancelPendingRequest: false));
+      unawaited(_stop());
       return;
     }
 
@@ -1238,13 +1448,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         flagName: 'isAutoPicked',
       );
 
-      final castingEnded = CastManager.isActiveSessionIdle;
+      final trackEnded = CastManager.hasActiveSession
+          ? CastManager.activeTrackEnded
+          : audioPlayer.processingState == ProcessingState.completed;
       final shouldPlayInsertedSong =
           _continuesQueue &&
           !sleepTimerExpired &&
           _currentLoadingIndex == -1 &&
-          (audioPlayer.processingState == ProcessingState.completed ||
-              castingEnded) &&
+          trackEnded &&
           isCurrentSongAtEnd;
 
       if (shouldPlayInsertedSong) {
@@ -2017,6 +2228,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> play() async {
     beginPlaybackRequest();
+    if (CastManager.activeSession case final cast?) {
+      await cast.setPlaying(true);
+      return;
+    }
     if (_currentLoadingIndex >= 0) {
       _queuePlayWhenReady = true;
       _updatePlaybackState();
@@ -2069,6 +2284,20 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> pause() async {
     beginPlaybackRequest();
+    if (CastManager.activeSession case final cast?) {
+      await cast.setPlaying(false);
+      return;
+    }
+    await _pauseLocalPlayback();
+  }
+
+  /// Mutes the local player for a handoff without issuing a remote Pause or
+  /// invalidating the playback request that selected the cast track.
+  Future<void> pauseForCasting() async {
+    if (audioPlayer.playing || _playsWhenLoaded) await _pauseLocalPlayback();
+  }
+
+  Future<void> _pauseLocalPlayback() async {
     if (_currentLoadingIndex >= 0) {
       _queuePlayWhenReady = false;
       _updatePlaybackState();
@@ -2136,10 +2365,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   @override
-  Future<void> stop() => _stop(cancelPendingRequest: true);
+  Future<void> stop() async {
+    final request = beginPlaybackRequest();
+    if (CastManager.stopIfPresent() case final stopCast?) {
+      await stopCast;
+      if (request != _playbackRequest) return;
+    }
+    await _stop();
+  }
 
-  Future<void> _stop({required bool cancelPendingRequest}) async {
-    if (cancelPendingRequest) beginPlaybackRequest();
+  Future<void> _stop() async {
     final transition = ++_songTransitionCounter;
     _debounceTimer?.cancel();
     _completionEventPending = false;
@@ -2188,6 +2423,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> seek(Duration position) async {
+    if (CastManager.activeSession case final cast?) {
+      await cast.seek(position);
+      return;
+    }
     try {
       listeningStatsService.recordListeningSessionProgress(
         wasPlaying: audioPlayer.playing,
@@ -2211,7 +2450,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Future<void> fastForward() {
     if (_playsRadio) return Future.value();
     final target = _position + const Duration(seconds: 15);
-    final trackDuration = audioPlayer.duration;
+    final trackDuration =
+        CastManager.activeSession?.duration.value ?? audioPlayer.duration;
     final clamped = (trackDuration != null && target > trackDuration)
         ? trackDuration
         : target;
@@ -2546,7 +2786,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final startPlayback = _currentLoadingIndex >= 0
           ? _queuePlayWhenReady
           : playWhenReady;
-      if (startPlayback)
+      if (startPlayback && !CastManager.hasActiveSession)
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
             logger.log(
@@ -2982,8 +3222,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         // At end of queue with auto-play enabled - trigger background fetch
         unawaited(_backgroundAddSongsToQueue());
       } else {
-        if (audioPlayer.processingState != ProcessingState.completed) {
-          await _stop(cancelPendingRequest: false);
+        if (audioPlayer.processingState != ProcessingState.completed &&
+            !CastManager.hasActiveSession) {
+          await _stop();
         }
       }
 
@@ -3036,6 +3277,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> playAgain() {
     beginPlaybackRequest();
+    if (CastManager.activeSession case final cast?) {
+      return cast.castCurrent(from: Duration.zero);
+    }
     return _repeatCurrentSong();
   }
 

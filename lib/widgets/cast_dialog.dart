@@ -73,9 +73,9 @@ class _CastDialogState extends State<_CastDialog> {
   }
 
   void _onOfflineModeChanged() {
-    if (offlineMode.value && mounted) {
-      Navigator.of(context).pop();
-    }
+    if (!offlineMode.value || !mounted) return;
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
   }
 
   @override
@@ -165,16 +165,9 @@ class _CastDialogState extends State<_CastDialog> {
       ),
       actions: [
         ListenableBuilder(
-          listenable: Listenable.merge([
-            cast.scanning,
-            cast.connecting,
-            offlineMode,
-          ]),
+          listenable: Listenable.merge([cast.scanning, cast.connecting]),
           builder: (context, _) => TextButton(
-            onPressed:
-                cast.scanning.value ||
-                    cast.connecting.value != null ||
-                    offlineMode.value
+            onPressed: cast.scanning.value || cast.connecting.value != null
                 ? null
                 : cast.scan,
             child: Text(l10n.castScanAgain),
@@ -198,7 +191,6 @@ class _DeviceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cast = CastManager.instance;
     final scheme = Theme.of(context).colorScheme;
-    final isActive = cast.active.value?.id == device.id;
     final isConnecting = cast.connecting.value?.id == device.id;
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -210,7 +202,7 @@ class _DeviceTile extends StatelessWidget {
         device.protocol == CastProtocol.chromecast
             ? FluentIcons.cast_24_regular
             : FluentIcons.tv_24_regular,
-        color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+        color: scheme.onSurfaceVariant,
       ),
       title: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
@@ -221,10 +213,8 @@ class _DeviceTile extends StatelessWidget {
               dimension: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : isActive
-          ? Icon(FluentIcons.checkmark_circle_24_filled, color: scheme.primary)
           : null,
-      onTap: isActive || cast.connecting.value != null
+      onTap: cast.connecting.value != null
           ? null
           : () async {
               final result = await cast.connect(device);
@@ -255,8 +245,10 @@ class _SeekBarState extends State<_SeekBar> {
   Widget build(BuildContext context) {
     final enabled = widget.total > 0;
     return Slider(
-      value: (_dragging ?? widget.at.toDouble())
-          .clamp(0.0, enabled ? widget.total.toDouble() : 1.0),
+      value: (_dragging ?? widget.at.toDouble()).clamp(
+        0.0,
+        enabled ? widget.total.toDouble() : 1.0,
+      ),
       max: enabled ? widget.total.toDouble() : 1,
       onChanged: enabled ? (value) => setState(() => _dragging = value) : null,
       onChangeEnd: (value) {
@@ -287,36 +279,26 @@ class _ActiveDevice extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              cast.state,
-              cast.position,
-              cast.duration,
-            ]),
-            builder: (context, _) {
-              final total = cast.duration.value.inSeconds;
-              final at = total > 0
-                  ? cast.position.value.inSeconds.clamp(0, total)
-                  : 0;
-              final playing =
-                  cast.state.value == SessionState.playing ||
-                  cast.state.value == SessionState.buffering;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.castCastingTo(device.name),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
                 children: [
-                  Text(
-                    l10n.castCastingTo(device.name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSecondaryContainer,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      IconButton(
+                  ValueListenableBuilder<SessionState?>(
+                    valueListenable: cast.state,
+                    builder: (context, _, __) {
+                      final playing = cast.isPlaying;
+                      return IconButton(
                         mouseCursor: WidgetStateMouseCursor.clickable,
                         padding: EdgeInsets.zero,
                         visualDensity: VisualDensity.compact,
@@ -325,34 +307,56 @@ class _ActiveDevice extends StatelessWidget {
                           height: 36,
                         ),
                         onPressed: cast.togglePlay,
+                        tooltip: playing ? l10n.pause : l10n.play,
                         icon: Icon(
                           playing
                               ? FluentIcons.pause_24_filled
                               : FluentIcons.play_24_filled,
                           color: scheme.onSecondaryContainer,
                         ),
-                      ),
-                      Expanded(child: _SeekBar(at: at, total: total)),
-                      Text(
-                        formatDuration(at),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSecondaryContainer,
-                        ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton.icon(
-                      onPressed: cast.disconnect,
-                      icon: const Icon(FluentIcons.dismiss_circle_24_regular),
-                      label: Text(l10n.castStop),
+                  Expanded(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([
+                        cast.position,
+                        cast.duration,
+                      ]),
+                      builder: (context, _) {
+                        final total = cast.duration.value.inSeconds;
+                        final at = cast.position.value.inSeconds.clamp(
+                          0,
+                          total,
+                        );
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: _SeekBar(at: at, total: total),
+                            ),
+                            Text(
+                              formatDuration(at),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ],
-              );
-            },
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: cast.disconnect,
+                  icon: const Icon(FluentIcons.dismiss_circle_24_regular),
+                  label: Text(l10n.castStop),
+                ),
+              ),
+            ],
           ),
         ),
       ),

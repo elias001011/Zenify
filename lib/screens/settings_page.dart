@@ -146,7 +146,7 @@ class SettingsPage extends StatelessWidget {
           FluentIcons.music_note_1_24_regular,
           onTap: () => _showAudioQualityPicker(context),
         ),
-        if (isAndroidPlatform)
+        if (isAndroidPlatform || isDesktopPlatform)
           CustomBar(
             context.l10n!.equalizer,
             FluentIcons.data_histogram_24_regular,
@@ -195,6 +195,27 @@ class SettingsPage extends StatelessWidget {
             builder: (context, enabled, _) => Switch(
               value: enabled,
               onChanged: (value) => _toggleDynamicBackground(context, value),
+            ),
+          ),
+        ),
+        ListenableBuilder(
+          listenable: Listenable.merge([dynamicBackground, dynamicBackgroundV2]),
+          builder: (context, _) => CustomBar(
+            context.l10n!.dynamicBackgroundV2,
+            FluentIcons.sparkle_24_regular,
+            description: context.l10n!.dynamicBackgroundV2Description,
+            trailing: Switch(
+              value: dynamicBackgroundV2.value,
+              onChanged: dynamicBackground.value
+                  ? (value) {
+                      addOrUpdateData<bool>(
+                        'settings',
+                        'dynamicBackgroundV2',
+                        value,
+                      );
+                      dynamicBackgroundV2.value = value;
+                    }
+                  : null,
             ),
           ),
         ),
@@ -517,7 +538,7 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
         CustomBar(
-          context.l10n!.importSpotifyPlaylist,
+          context.l10n!.importPlaylist,
           FluentIcons.arrow_upload_24_regular,
           onTap: () => context.push('/settings/import-spotify-playlist'),
         ),

@@ -19,10 +19,13 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
+import 'dart:async';
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/services/moods/mix_engine.dart' show Discovery;
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart';
@@ -96,6 +99,14 @@ class _MoodsRowState extends State<MoodsRow> {
         : _buildRow(context),
   );
 
+  Future<void> _openConfigure() async {
+    final play = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _ConfigureMixDialog(),
+    );
+    if (mounted && play == true) await _start(Mood.mix);
+  }
+
   Widget _buildRow(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,10 +120,13 @@ class _MoodsRowState extends State<MoodsRow> {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: Mood.values.length,
+            itemCount: Mood.values.length + 1,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
-              final mood = Mood.values[index];
+              if (index == 1) {
+                return _ConfigureMoodButton(onTap: _openConfigure);
+              }
+              final mood = Mood.values[index == 0 ? 0 : index - 1];
               return _MoodButton(
                 mood: mood,
                 busy: _starting == mood,
@@ -120,6 +134,221 @@ class _MoodsRowState extends State<MoodsRow> {
               );
             },
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ConfigureMoodButton extends StatelessWidget {
+  const _ConfigureMoodButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  static const _size = 68.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final label = context.l10n!.moodConfigure;
+
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        mouseCursor: WidgetStateMouseCursor.clickable,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: SizedBox(
+          width: 76,
+          child: Column(
+            children: [
+              const SizedBox(height: 4),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: scheme.surfaceContainerHigh,
+                ),
+                child: SizedBox.square(
+                  dimension: _size,
+                  child: Center(
+                    child: Icon(
+                      FluentIcons.options_24_regular,
+                      color: scheme.onSurfaceVariant,
+                      size: 26,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfigureMixDialog extends StatefulWidget {
+  const _ConfigureMixDialog();
+
+  @override
+  State<_ConfigureMixDialog> createState() => _ConfigureMixDialogState();
+}
+
+class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
+  late Discovery _discovery = moodsService.mixDiscovery;
+  late String? _style = moodsService.mixStyle;
+  List<DetectedGenre> _genres = const [];
+  bool _loadingGenres = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadGenres());
+  }
+
+  Future<void> _loadGenres() async {
+    try {
+      final genres = await moodsService.detectedGenres();
+      if (!mounted) return;
+      setState(() {
+        _genres = genres.take(10).toList();
+        _loadingGenres = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingGenres = false);
+    }
+  }
+
+  Future<void> _saveAndPlay() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await moodsService.setMixConfig(discovery: _discovery, style: _style);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showToast(context, context.l10n!.error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n!;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return AlertDialog(
+      title: Text(l10n.moodConfigureTitle),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.moodConfigureSubtitle,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                l10n.moodStyle,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: Text(l10n.moodStyleAuto),
+                    selected: _style == null,
+                    onSelected: _saving
+                        ? null
+                        : (_) => setState(() => _style = null),
+                  ),
+                  for (final genre in _genres)
+                    ChoiceChip(
+                      label: Text(genre.label),
+                      selected: _style == genre.title,
+                      onSelected: _saving
+                          ? null
+                          : (_) => setState(() => _style = genre.title),
+                    ),
+                ],
+              ),
+              if (!_loadingGenres && _genres.isEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  l10n.moodStyleHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Text(
+                l10n.moodDiscovery,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<Discovery>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: Discovery.familiar,
+                      label: Text(l10n.moodDiscoveryFamiliar),
+                    ),
+                    ButtonSegment(
+                      value: Discovery.balanced,
+                      label: Text(l10n.moodDiscoveryBalanced),
+                    ),
+                    ButtonSegment(
+                      value: Discovery.fresh,
+                      label: Text(l10n.moodDiscoveryFresh),
+                    ),
+                  ],
+                  selected: {_discovery},
+                  onSelectionChanged: _saving
+                      ? null
+                      : (selected) =>
+                            setState(() => _discovery = selected.first),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton.icon(
+          onPressed: _saving ? null : _saveAndPlay,
+          icon: const Icon(FluentIcons.play_24_filled, size: 18),
+          label: Text(l10n.play),
         ),
       ],
     );

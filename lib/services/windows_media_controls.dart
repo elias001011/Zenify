@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:musify/services/desktop_media_artwork.dart';
+import 'package:musify/services/media_artwork.dart';
 
 /// Exposes the audio handler through the Windows runner's SMTC session.
 class WindowsMediaControls {

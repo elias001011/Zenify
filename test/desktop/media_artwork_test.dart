@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:musify/services/desktop_media_artwork.dart';
+import 'package:musify/services/media_artwork.dart';
 
 Future<List<int>> _stripedImage(int width, int height) async {
   final recorder = ui.PictureRecorder();
@@ -39,7 +39,7 @@ void main() {
     () async {
       for (final size in [(300, 100), (100, 300)]) {
         final bytes = await _stripedImage(size.$1, size.$2);
-        final cache = DesktopMediaArtwork(
+        final cache = MediaArtworkCache(
           cacheDirectory: () async => directory,
           read: (_) async => bytes,
         );
@@ -69,7 +69,7 @@ void main() {
       var reads = 0;
       final bytes = await _stripedImage(300, 100);
       final source = Uri.parse('https://example.com/cover.png');
-      final cache = DesktopMediaArtwork(
+      final cache = MediaArtworkCache(
         cacheDirectory: () async => directory,
         read: (_) async {
           reads++;
@@ -82,7 +82,7 @@ void main() {
       ]);
       expect(results.first, results.last);
       expect(reads, 1);
-      final nextSession = DesktopMediaArtwork(
+      final nextSession = MediaArtworkCache(
         cacheDirectory: () async => directory,
         read: (_) async {
           throw StateError('Must use the cached square');
@@ -93,7 +93,7 @@ void main() {
   );
 
   test('missing artwork does not fail playback metadata', () async {
-    final cache = DesktopMediaArtwork(
+    final cache = MediaArtworkCache(
       cacheDirectory: () async => directory,
       read: (_) async {
         throw const HttpException('404');
@@ -105,11 +105,37 @@ void main() {
     );
   });
 
+  test(
+    'offline artwork lookups reuse thumbnails without making requests',
+    () async {
+      final source = Uri.https('example.com', '/cached.png');
+      final bytes = await _stripedImage(200, 100);
+      var online = false;
+      var requests = 0;
+      final cache = MediaArtworkCache(
+        cacheDirectory: () async => directory,
+        allowNetwork: () => online,
+        read: (_) async {
+          requests++;
+          return bytes;
+        },
+      );
+      expect(await cache.resolve(source), isNull);
+      expect(requests, 0);
+      online = true;
+      final thumbnail = await cache.resolve(source);
+      expect(thumbnail, isNotNull);
+      online = false;
+      expect(await cache.resolve(source), thumbnail);
+      expect(requests, 1);
+    },
+  );
+
   test('failed downloads can recover on the next request', () async {
     var reads = 0;
     final bytes = await _stripedImage(300, 100);
     final source = Uri.parse('https://example.com/retry.png');
-    final cache = DesktopMediaArtwork(
+    final cache = MediaArtworkCache(
       cacheDirectory: () async => directory,
       read: (_) async {
         if (++reads == 1) throw const HttpException('Temporary failure');
@@ -127,7 +153,7 @@ void main() {
     var reads = 0;
     final bytes = await _stripedImage(300, 100);
     final source = Uri.parse('https://example.com/removed.png');
-    final cache = DesktopMediaArtwork(
+    final cache = MediaArtworkCache(
       cacheDirectory: () async => directory,
       read: (_) async {
         reads++;
@@ -143,7 +169,7 @@ void main() {
 
   test('pruning bounds file count and preserves current covers', () async {
     final bytes = await _stripedImage(300, 100);
-    final cache = DesktopMediaArtwork(
+    final cache = MediaArtworkCache(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -161,7 +187,7 @@ void main() {
         .list()
         .where((f) => f.path.endsWith('.png'))
         .toList();
-    expect(files.length, DesktopMediaArtwork.maxCacheEntries);
+    expect(files.length, MediaArtworkCache.maxCacheEntries);
     expect(await File.fromUri(first).exists(), true);
     expect(await File.fromUri(second!).exists(), true);
     expect(await unrelated.readAsString(), 'keep');
@@ -178,7 +204,7 @@ void main() {
       await file.close();
     }
     final bytes = await _stripedImage(300, 100);
-    final cache = DesktopMediaArtwork(
+    final cache = MediaArtworkCache(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -189,7 +215,7 @@ void main() {
     await for (final file in folder.list()) {
       total += (await file.stat()).size;
     }
-    expect(total, lessThanOrEqualTo(DesktopMediaArtwork.maxCacheBytes));
+    expect(total, lessThanOrEqualTo(MediaArtworkCache.maxCacheBytes));
     expect(await File.fromUri(result!).exists(), true);
   });
 
@@ -199,7 +225,7 @@ void main() {
     final results = await Future.wait(
       List.generate(
         32,
-        (_) => DesktopMediaArtwork(
+        (_) => MediaArtworkCache(
           cacheDirectory: () async => directory,
           read: (_) async => bytes,
         ).resolve(source),

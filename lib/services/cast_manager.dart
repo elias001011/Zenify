@@ -49,9 +49,8 @@ enum CastConnectResult { connected, failed, cancelled }
 /// the user opens the cast dialog, and discovery/service resources are torn
 /// down as soon as scanning and casting end.
 ///
-/// Lite on purpose: one song at a time follows the player, and the device is
-/// driven from the cast dialog. The player's own bar does not follow the
-/// device yet.
+/// One song at a time follows the player. The cast dialog and system media
+/// controls can drive the remote player.
 class CastManager {
   CastManager._() {
     offlineMode.addListener(_onOfflineModeChanged);
@@ -59,9 +58,8 @@ class CastManager {
 
   void _onOfflineModeChanged() {
     if (!offlineMode.value) return;
-    cancelConnect();
     unawaited(stopScan());
-    if (isCasting || _session != null) {
+    if (connecting.value != null || isCasting) {
       unawaited(disconnect());
     }
   }
@@ -82,9 +80,14 @@ class CastManager {
   /// Whether a cast session is currently active, without waking the manager.
   static bool get hasActiveSession => _activeDevice.value != null;
 
-  /// Whether the active cast session is idle (e.g. finished a track).
-  static bool get isActiveSessionIdle =>
-      hasActiveSession && _instance?.state.value == SessionState.idle;
+  static CastManager? get activeSession => hasActiveSession ? _instance : null;
+
+  /// Stop also cancels a device that has yet to finish connecting.
+  static Future<void>? stopIfPresent() => _instance?._stopFromSystem();
+
+  /// Whether the active receiver reached the end of the current track.
+  static bool get activeTrackEnded =>
+      hasActiveSession && _instance?._endedNaturally == true;
 
   /// Devices found by the last [scan].
   final ValueNotifier<List<CastDevice>> devices = ValueNotifier(const []);
@@ -102,32 +105,38 @@ class CastManager {
   final ValueNotifier<Duration> duration = ValueNotifier(Duration.zero);
 
   bool get isCasting => active.value != null;
+  bool get isPlaying =>
+      state.value == SessionState.playing ||
+      state.value == SessionState.buffering;
+  AudioProcessingState get processingState => switch (state.value) {
+    SessionState.buffering => AudioProcessingState.buffering,
+    SessionState.connecting ||
+    SessionState.connected ||
+    SessionState.loading => AudioProcessingState.loading,
+    _ when _loadingMedia => AudioProcessingState.loading,
+    _ => AudioProcessingState.ready,
+  };
 
-  CastService? _service;
+  CastService? _discovery;
 
-  CastService _ensureService() => _service ??= CastService(
+  CastService _ensureDiscovery() => _discovery ??= CastService(
     discoveryProviders: [
       ChromecastDiscoveryProvider(),
       DlnaDiscoveryProvider(),
     ],
-    sessionFactory: _sessionFor,
   );
 
-  void _disposeServiceIfIdle() {
-    if (scanning.value ||
-        _session != null ||
-        connecting.value != null ||
-        _connectInFlight > 0) {
-      return;
-    }
-    final service = _service;
-    _service = null;
-    if (service != null) {
-      try {
-        service.dispose();
-      } catch (_) {
-        // Already disposed.
-      }
+  Future<void> _disposeDiscovery() async {
+    final discovery = _discovery;
+    _discovery = null;
+    try {
+      await discovery?.dispose();
+    } catch (error, stackTrace) {
+      logger.log(
+        'Could not dispose cast discovery',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -145,7 +154,9 @@ class CastManager {
   @visibleForTesting
   static Map<String, String>? headersForStreamUrl(String url, String songId) {
     final host = Uri.tryParse(url)?.host ?? '';
-    if (!host.endsWith('googlevideo.com')) return null;
+    if (host != 'googlevideo.com' && !host.endsWith('.googlevideo.com')) {
+      return null;
+    }
     final headers = streamPlaybackHeaders(songId);
     return headers.isEmpty ? null : headers;
   }
@@ -174,94 +185,74 @@ class CastManager {
     return CastMediaType.mp4;
   }
 
-  /// Whether a local `playing == true` event should toggle the cast device
-  /// instead of merely muting local playback during a track handoff.
-  @visibleForTesting
-  static bool shouldToggleCastOnLocalPlay({
-    required bool isCasting,
-    required bool loadingMedia,
-    required bool switchingItem,
-    required String? castId,
-    required String? currentItemId,
-    required bool suppressedForHandoff,
-  }) =>
-      isCasting &&
-      !loadingMedia &&
-      !switchingItem &&
-      !suppressedForHandoff &&
-      castId != null &&
-      castId == currentItemId;
-
   /// Whether a cast state transition represents natural track completion.
+  /// The receiver can report idle after a manual stop. Its last progress
+  /// report can precede a true completion by a few seconds of polling.
   @visibleForTesting
   static bool isNaturalTrackEnd({
     required SessionState? before,
     required SessionState next,
     required bool loadingMedia,
     required bool switchingItem,
+    Duration? lastProgress,
+    Duration duration = Duration.zero,
   }) =>
       !loadingMedia &&
       !switchingItem &&
       next == SessionState.idle &&
-      (before == SessionState.playing || before == SessionState.buffering);
+      (before == SessionState.playing || before == SessionState.buffering) &&
+      (lastProgress == null ||
+          duration <= Duration.zero ||
+          duration - lastProgress <= const Duration(seconds: 3));
 
   FlutterMulticastLock? _multicastLock;
   bool _holdsMulticastLock = false;
+  Future<void> _multicastWork = Future.value();
 
   CastSession? _session;
   // Cancelled in [stopScan], through a local that is cleared first.
   // ignore: cancel_subscriptions
   StreamSubscription<List<CastDevice>>? _scanSubscription;
-  StreamSubscription<SessionState>? _stateSubscription;
-  StreamSubscription<Duration>? _positionSubscription;
-  StreamSubscription<Duration>? _durationSubscription;
-  StreamSubscription<MediaItem?>? _itemSubscription;
-  StreamSubscription<bool>? _playingSubscription;
-  StreamSubscription<AudioProcessingState>? _processingSubscription;
+  List<StreamSubscription<dynamic>> _sessionSubscriptions = [];
   SessionState? _previousState;
-  String? _castId;
-  String? _suppressNextLocalPlayId;
-  DateTime? _suppressNextLocalPlayUntil;
+  String? _requestedItemId;
+  String? _loadedItemId;
+  Duration? _lastProgress;
+  bool _endedNaturally = false;
   bool _loadingMedia = false;
   bool _switchingItem = false;
-  bool _autoAdvanceInFlight = false;
-  int _connectInFlight = 0;
+  bool? _playWhenLoaded;
+  Completer<void>? _cancelConnection;
+  Future<void>? _sessionCleanup;
+  Future<void>? _loadMediaTail;
+  Future<bool>? _latestCast;
   int _generation = 0;
   int _scanGeneration = 0;
   int _loadGeneration = 0;
   int _switchGeneration = 0;
 
-  static const _handoffSuppressWindow = Duration(seconds: 5);
   static const _connectTimeout = Duration(seconds: 15);
   static const _loadMediaTimeout = Duration(seconds: 15);
 
   /// Looks for devices for ten seconds. Scanning again replaces the list.
   Future<void> scan() async {
-    await stopScan();
-    if (offlineMode.value) return;
-    final scanGen = ++_scanGeneration;
+    final stopped = stopScan();
+    final scanGen = _scanGeneration;
+    await stopped;
+    if (scanGen != _scanGeneration || offlineMode.value) return;
     devices.value = const [];
     scanning.value = true;
-    await _acquireMulticastLock();
-    if (scanGen != _scanGeneration || offlineMode.value) {
-      if (!scanning.value) {
-        await _releaseMulticastLock();
-        _disposeServiceIfIdle();
-      }
-      return;
-    }
+    await _syncMulticastLock();
+    if (scanGen != _scanGeneration || offlineMode.value) return;
     try {
-      final service = _ensureService();
-      _scanSubscription = service.startDiscovery().listen(
+      _scanSubscription = _ensureDiscovery().startDiscovery().listen(
         (found) {
           if (scanGen != _scanGeneration) return;
           devices.value = List.unmodifiable(found);
         },
         onDone: () {
           if (scanGen != _scanGeneration) return;
-          _scanSubscription = null;
-          scanning.value = false;
-          unawaited(_finishScanCleanup());
+          unawaited(stopScan());
         },
         onError: (Object error, StackTrace stackTrace) {
           if (scanGen != _scanGeneration) return;
@@ -270,10 +261,7 @@ class CastManager {
             error: error,
             stackTrace: stackTrace,
           );
-          _scanSubscription = null;
-          _service?.stopDiscovery();
-          scanning.value = false;
-          unawaited(_finishScanCleanup());
+          unawaited(stopScan());
         },
       );
     } catch (e, stackTrace) {
@@ -282,9 +270,7 @@ class CastManager {
         error: e,
         stackTrace: stackTrace,
       );
-      _scanSubscription = null;
-      scanning.value = false;
-      await _finishScanCleanup();
+      await stopScan();
     }
   }
 
@@ -292,36 +278,35 @@ class CastManager {
     _scanGeneration++;
     final subscription = _scanSubscription;
     _scanSubscription = null;
-    await subscription?.cancel();
-    if (scanning.value) _service?.stopDiscovery();
     scanning.value = false;
-    await _finishScanCleanup();
+    await Future.wait([
+      if (subscription != null) subscription.cancel(),
+      _disposeDiscovery(),
+      _syncMulticastLock(),
+    ]);
   }
 
-  Future<void> _finishScanCleanup() async {
-    await _releaseMulticastLock();
-    _disposeServiceIfIdle();
-  }
-
-  Future<void> _acquireMulticastLock() async {
-    if (!isAndroidPlatform || _holdsMulticastLock) return;
-    try {
-      _multicastLock ??= FlutterMulticastLock();
-      await _multicastLock!.acquireMulticastLock();
-      _holdsMulticastLock = true;
-    } catch (e) {
-      logger.log('Could not acquire cast multicast lock: $e');
-    }
-  }
-
-  Future<void> _releaseMulticastLock() async {
-    if (!_holdsMulticastLock) return;
-    _holdsMulticastLock = false;
-    try {
-      await _multicastLock?.releaseMulticastLock();
-    } catch (_) {
-      // The lock may already have been released.
-    }
+  Future<void> _syncMulticastLock() {
+    if (!isAndroidPlatform) return Future.value();
+    return _multicastWork = _multicastWork.then((_) async {
+      final shouldHold = scanning.value;
+      if (shouldHold == _holdsMulticastLock) return;
+      try {
+        if (shouldHold) {
+          _multicastLock ??= FlutterMulticastLock();
+          await _multicastLock!.acquireMulticastLock();
+        } else {
+          await _multicastLock!.releaseMulticastLock();
+        }
+        _holdsMulticastLock = shouldHold;
+      } catch (error, stackTrace) {
+        logger.log(
+          'Could not update cast multicast lock',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    });
   }
 
   /// Connects to [device] and hands it the song that is playing.
@@ -330,114 +315,188 @@ class CastManager {
       return CastConnectResult.cancelled;
     }
     final generation = ++_generation;
-    _connectInFlight++;
+    final cancelled = _cancelConnection = Completer<void>();
     connecting.value = device;
+    CastSession? pendingSession;
+    Future<void>? handshake;
     try {
       await stopScan();
       if (generation != _generation || offlineMode.value) {
         return CastConnectResult.cancelled;
       }
-      await _release(resume: false, disposeIfIdle: false);
+      await _release(resume: true, stopPlayback: true);
       if (generation != _generation || offlineMode.value) {
         return CastConnectResult.cancelled;
       }
-      final session = await _ensureService()
-          .connect(device)
-          .timeout(_connectTimeout);
-      if (generation != _generation || offlineMode.value) {
-        unawaited(session.disconnect());
+      final session = pendingSession = _sessionFor(device);
+      handshake = session.connect();
+      final connected = await Future.any([
+        handshake.then((_) => true),
+        cancelled.future.then((_) => false),
+      ]).timeout(_connectTimeout);
+      if (!connected || generation != _generation || offlineMode.value) {
         return CastConnectResult.cancelled;
       }
+      pendingSession = null;
+      final start = audioHandler.currentPositionData.position;
       _session = session;
       active.value = device;
       state.value = session.state;
       _previousState = state.value;
       _listen(session);
-      if (await castCurrent()) {
-        if (generation == _generation && !offlineMode.value) {
-          return CastConnectResult.connected;
-        }
-        if (identical(_session, session)) {
-          await _release(resume: false);
-        }
-        return CastConnectResult.cancelled;
-      }
+      audioHandler.notifyCastPlaybackChanged();
+      final sent = await Future.any([
+        _waitForHandoff(session, castCurrent(from: start)),
+        cancelled.future.then((_) => false),
+      ]);
       if (generation != _generation || offlineMode.value) {
         if (identical(_session, session)) {
           await _release(resume: false);
         }
         return CastConnectResult.cancelled;
       }
-      await disconnect();
+      if (sent && identical(_session, session)) {
+        return CastConnectResult.connected;
+      }
+      await _release(resume: false);
       return CastConnectResult.failed;
     } catch (e, stackTrace) {
+      if (generation != _generation) return CastConnectResult.cancelled;
       logger.log(
         'Connecting to ${device.name} failed',
         error: e,
         stackTrace: stackTrace,
       );
-      if (generation == _generation) {
-        await _release(resume: false);
-        return CastConnectResult.failed;
-      }
-      return CastConnectResult.cancelled;
+      await _release(resume: false);
+      return CastConnectResult.failed;
     } finally {
-      _connectInFlight--;
-      if (generation == _generation) {
+      if (pendingSession case final session?) {
+        // The connection API cannot cancel a TLS handshake. This attempt owns
+        // its session until that handshake settles, even if a retry is active.
+        unawaited(
+          (handshake ?? Future<void>.value())
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+              .then((_) => _closeSession(session)),
+        );
+      }
+      if (identical(_cancelConnection, cancelled)) {
+        _cancelConnection = null;
         connecting.value = null;
       }
-      _disposeServiceIfIdle();
     }
+  }
+
+  Future<bool> _waitForHandoff(
+    CastSession session,
+    Future<bool> pending,
+  ) async {
+    var sent = await pending;
+    // A track selected during the initial handoff owns the connection.
+    while (identical(_session, session)) {
+      final next = _latestCast;
+      if (next == null || identical(next, pending)) break;
+      pending = next;
+      sent = await pending;
+    }
+    return sent;
   }
 
   /// Cancels an in-flight [connect] attempt (e.g. when the dialog closes).
   void cancelConnect() {
-    if (connecting.value == null) return;
-    _generation++;
+    if (_cancelConnection == null) return;
+    _invalidateConnection();
+    unawaited(_release(resume: false, stopPlayback: true));
+  }
+
+  void _invalidateConnection() {
+    ++_generation;
+    _cancelConnection?.complete();
+    _cancelConnection = null;
     connecting.value = null;
-    if (_session != null) {
-      unawaited(_release(resume: false));
-    } else {
-      _disposeServiceIfIdle();
-    }
   }
 
   /// Sends the song that is playing to the device, from where it is.
-  Future<bool> castCurrent({Duration? from}) async {
+  /// Serializes `loadMedia` calls per session so rapid track switches coalesce
+  /// to the latest selection instead of being silently ignored by the receiver.
+  Future<bool> castCurrent({Duration? from}) {
+    final pending = _castCurrent(from: from);
+    _latestCast = pending;
+    return pending;
+  }
+
+  Future<bool> _castCurrent({Duration? from}) async {
     final session = _session;
+    if (session == null) return false;
     final item = audioHandler.mediaItem.value;
-    if (session == null || item == null) return false;
-    final id = item.extras?['ytid']?.toString() ?? '';
-    // A radio station is a stream with no end to seek: not sent yet.
-    if (id.isEmpty || item.extras?['isLive'] == true) return false;
+    final id = item?.extras?['ytid']?.toString() ?? '';
+    if (item == null || id.isEmpty || item.extras?['isLive'] == true) {
+      return false;
+    }
     final loadGen = ++_loadGeneration;
+    _requestedItemId = item.id;
+    _endedNaturally = false;
     _loadingMedia = true;
+    audioHandler.notifyCastPlaybackChanged();
     try {
+      // Wait for any in-flight `loadMedia` on the receiver before resolving
+      // and sending the latest track.
+      while (_loadMediaTail != null) {
+        final tail = _loadMediaTail;
+        await tail;
+        if (!identical(session, _session) || loadGen != _loadGeneration) {
+          return false;
+        }
+      }
       final start = from ?? audioHandler.audioPlayer.position;
-      final media = await _mediaFor(item, id, start);
+      final media = await _mediaFor(item, id, start).timeout(_loadMediaTimeout);
       if (!identical(session, _session) || loadGen != _loadGeneration) {
         return false;
       }
-      if (media == null) {
-        _castId = null;
-        return false;
-      }
+      if (media == null) return false;
+      _lastProgress = start > Duration.zero ? start : null;
       position.value = start;
       duration.value = item.duration ?? Duration.zero;
-      _castId = id;
       // Zenify's own output stops, so the song is not heard twice.
-      await audioHandler.pause();
+      await audioHandler.pauseForCasting();
       if (!identical(session, _session) || loadGen != _loadGeneration) {
         return false;
       }
-      await session.loadMedia(media).timeout(_loadMediaTimeout);
-      return true;
+      final loadCompleter = Completer<void>();
+      final loadFuture = loadCompleter.future;
+      _loadMediaTail = loadFuture;
+      try {
+        await session.loadMedia(media).timeout(_loadMediaTimeout);
+        if (!identical(session, _session) || loadGen != _loadGeneration) {
+          return false;
+        }
+        _loadedItemId = item.id;
+        if (_playWhenLoaded == false) {
+          await session.pause().timeout(_loadMediaTimeout);
+        }
+        return true;
+      } on TimeoutException {
+        // The receiver may still be handling the timed-out request. Its next
+        // load would be ignored by dart_cast until that original load ends.
+        if (identical(session, _session)) {
+          unawaited(_release(resume: false, stopPlayback: true));
+        }
+        rethrow;
+      } finally {
+        if (identical(_loadMediaTail, loadFuture)) _loadMediaTail = null;
+        if (!loadCompleter.isCompleted) loadCompleter.complete();
+      }
     } catch (e, stackTrace) {
-      if (loadGen == _loadGeneration) _castId = null;
-      logger.log('Casting $id failed', error: e, stackTrace: stackTrace);
+      if (loadGen == _loadGeneration || e is TimeoutException) {
+        logger.log('Casting failed', error: e, stackTrace: stackTrace);
+      }
       return false;
     } finally {
-      if (loadGen == _loadGeneration) _loadingMedia = false;
+      if (loadGen == _loadGeneration) {
+        _loadingMedia = false;
+        _playWhenLoaded = null;
+        if (_loadedItemId != item.id) _requestedItemId = null;
+        audioHandler.notifyCastPlaybackChanged();
+      }
     }
   }
 
@@ -447,8 +506,10 @@ class CastManager {
     Duration start,
   ) async {
     if (offlineMode.value) return null;
-    final art = item.artUri?.toString();
-    final image = art != null && art.startsWith('http') ? art : null;
+    final art = item.artUri;
+    final image = art?.scheme == 'http' || art?.scheme == 'https'
+        ? art.toString()
+        : null;
     final artist = item.artist;
     final title = artist == null || artist.isEmpty
         ? item.title
@@ -486,57 +547,49 @@ class CastManager {
   /// the download.
   String? _storedPath(String id) {
     if (isLocalSongId(id)) return localFileCopyPath(id);
-    for (final song in userOfflineSongs.value) {
-      if (song is Map && song['ytid']?.toString() == id) {
-        return song['audioPath']?.toString();
-      }
-    }
-    return null;
+    return getOfflineSongByYtid(id)['audioPath']?.toString();
   }
 
   void _listen(CastSession session) {
-    _stateSubscription = session.stateStream.listen(_onState);
-    _positionSubscription = session.positionStream.listen(
-      (value) => position.value = value,
-    );
-    _durationSubscription = session.durationStream.listen(
-      (value) => duration.value = value,
-    );
-    // A song picked in Zenify while a device plays goes to the device.
-    // Both streams replay what they hold now, which is not a change.
-    _itemSubscription = audioHandler.mediaItem.skip(1).listen(_onItem);
-    // The play button of the player, the notification or a headset: it drives
-    // the device, not Zenify's own, silent output.
-    _playingSubscription = audioHandler.playbackState
-        .map((playback) => playback.playing)
-        .distinct()
-        .skip(1)
-        .listen(_onLocalPlaying);
-    // Stopping playback from the notification or headset releases the device.
-    _processingSubscription = audioHandler.playbackState
-        .map((playback) => playback.processingState)
-        .distinct()
-        .skip(1)
-        .listen(_onLocalProcessingState);
+    _sessionSubscriptions = [
+      session.stateStream.listen(_onState),
+      session.positionStream.listen((value) {
+        // Receivers may reset their position to zero on stopping or ending.
+        if (value > Duration.zero && !_loadingMedia) _lastProgress = value;
+        if (position.value == value) return;
+        position.value = value;
+        audioHandler.notifyCastPlaybackChanged(positionOnly: true);
+      }),
+      session.durationStream.listen((value) {
+        if (duration.value == value || value <= Duration.zero) return;
+        duration.value = value;
+        audioHandler.notifyCastPlaybackChanged(positionOnly: true);
+      }),
+      audioHandler.mediaItem.skip(1).listen((_) {
+        _onItem(audioHandler.mediaItem.value);
+      }),
+    ];
   }
 
   void _onState(SessionState next) {
     final before = _previousState;
     _previousState = next;
+    _endedNaturally = isNaturalTrackEnd(
+      before: before,
+      next: next,
+      loadingMedia: _loadingMedia,
+      switchingItem: _switchingItem,
+      lastProgress: _lastProgress,
+      duration: duration.value,
+    );
     state.value = next;
     if (next == SessionState.disconnected) {
       // The device left, or somebody else took it.
       unawaited(_release(resume: true));
       return;
     }
-    if (!isNaturalTrackEnd(
-      before: before,
-      next: next,
-      loadingMedia: _loadingMedia,
-      switchingItem: _switchingItem,
-    )) {
-      return;
-    }
+    audioHandler.notifyCastPlaybackChanged();
+    if (!_endedNaturally) return;
     if (audioHandler.sleepTimerEndOfSong) {
       unawaited(audioHandler.cancelSleepTimer());
       unawaited(disconnect());
@@ -546,52 +599,26 @@ class CastManager {
       unawaited(castCurrent(from: Duration.zero));
       return;
     }
-    final previousId = _castId;
-    _autoAdvanceInFlight = true;
-    unawaited(
-      audioHandler
-          .skipToNext(playWhenReady: false)
-          .catchError((Object _) {})
-          .whenComplete(() {
-            final currentId = audioHandler.mediaItem.value?.extras?['ytid']
-                ?.toString();
-            if (currentId == previousId) {
-              _autoAdvanceInFlight = false;
-            }
-          }),
-    );
+    unawaited(audioHandler.skipToNext(playWhenReady: false));
   }
 
   void _onItem(MediaItem? item) {
-    if (!isCasting || item == null) return;
+    if (!isCasting) return;
     // Radio streams cannot be cast yet: release the cast session so the
     // station plays locally instead of fighting with the TV.
-    if (item.extras?['isLive'] == true) {
-      unawaited(_release(resume: false));
+    if (item == null || item.extras?['isLive'] == true) {
+      unawaited(_release(resume: false, stopPlayback: true));
       return;
     }
-    final id = item.extras?['ytid']?.toString();
-    if (id == null || id.isEmpty || id == _castId) return;
+    if (item.id == _requestedItemId) return;
     final switchGen = ++_switchGeneration;
     _switchingItem = true;
-    // Only manual track picks start local playback and need handoff
-    // suppression; auto-advance uses `playWhenReady: false`, so suppressing
-    // would swallow the user's first manual play/pause tap.
-    final wasAutoAdvance = _autoAdvanceInFlight;
-    _autoAdvanceInFlight = false;
-    if (wasAutoAdvance) {
-      _suppressNextLocalPlayId = null;
-      _suppressNextLocalPlayUntil = null;
-    } else {
-      _suppressNextLocalPlayId = id;
-      _suppressNextLocalPlayUntil = DateTime.now().add(_handoffSuppressWindow);
-    }
-    unawaited(audioHandler.pause());
     unawaited(
       castCurrent(from: Duration.zero)
-          .then((sent) {
-            if (!sent) {
+          .then((sent) async {
+            if (!sent && switchGen == _switchGeneration && isCasting) {
               logger.log('Could not follow the player to a cast device');
+              await _release(resume: false, stopPlayback: true);
             }
           })
           .whenComplete(() {
@@ -600,51 +627,35 @@ class CastManager {
     );
   }
 
-  void _onLocalPlaying(bool playing) {
-    if (!playing || !isCasting) return;
-    // Local playback stays silent while casting.
-    unawaited(audioHandler.pause());
-    final currentId = audioHandler.mediaItem.value?.extras?['ytid']?.toString();
-    final until = _suppressNextLocalPlayUntil;
-    final suppressed =
-        currentId != null &&
-        currentId == _suppressNextLocalPlayId &&
-        until != null &&
-        DateTime.now().isBefore(until);
-    if (suppressed) {
-      _suppressNextLocalPlayId = null;
-      _suppressNextLocalPlayUntil = null;
+  /// Stops remote playback and releases the cast session in response to an
+  /// explicit system/notification Stop, preserving the local track for resume.
+  Future<void>? _stopFromSystem() {
+    if (connecting.value == null && _session == null) {
+      return _sessionCleanup;
     }
-    if (!shouldToggleCastOnLocalPlay(
-      isCasting: isCasting,
-      loadingMedia: _loadingMedia,
-      switchingItem: _switchingItem,
-      castId: _castId,
-      currentItemId: currentId,
-      suppressedForHandoff: suppressed,
-    )) {
-      return;
-    }
-    unawaited(togglePlay());
+    _invalidateConnection();
+    return _release(resume: true, stopPlayback: true);
   }
 
-  void _onLocalProcessingState(AudioProcessingState processing) {
-    if (!isCasting || _loadingMedia || _switchingItem) return;
-    if (processing == AudioProcessingState.idle &&
-        audioHandler.mediaItem.value == null) {
-      unawaited(_release(resume: false));
-    }
-  }
+  Future<void> togglePlay() => setPlaying(!isPlaying);
 
-  Future<void> togglePlay() async {
+  Future<void> setPlaying(bool playing) async {
     final session = _session;
     if (session == null) return;
+    if (_loadingMedia) {
+      _playWhenLoaded = playing;
+      return;
+    }
+    if (playing == isPlaying) return;
     try {
-      if (state.value == SessionState.playing ||
-          state.value == SessionState.buffering) {
-        await session.pause();
+      if (playing) {
+        if (state.value == SessionState.idle) {
+          await castCurrent(from: Duration.zero);
+        } else {
+          await session.play();
+        }
       } else {
-        await session.play();
+        await session.pause();
       }
     } catch (e, stackTrace) {
       logger.log('Cast play/pause failed', error: e, stackTrace: stackTrace);
@@ -652,8 +663,11 @@ class CastManager {
   }
 
   Future<void> seek(Duration to) async {
+    final session = _session;
+    if (session == null || _loadingMedia) return;
     try {
-      await _session?.seek(to);
+      await session.seek(to);
+      if (identical(session, _session) && !_loadingMedia) _lastProgress = to;
     } catch (e, stackTrace) {
       logger.log('Cast seek failed', error: e, stackTrace: stackTrace);
     }
@@ -661,64 +675,78 @@ class CastManager {
 
   /// Stops casting. The song stays where the device left it, paused in
   /// Zenify, to go on from there.
-  Future<void> disconnect() async {
-    _generation++;
-    connecting.value = null;
-    await _release(resume: true);
+  Future<void> disconnect() {
+    _invalidateConnection();
+    return _release(resume: true, stopPlayback: true);
   }
 
-  Future<void> _release({
-    required bool resume,
-    bool disposeIfIdle = true,
-  }) async {
+  Future<void> _release({required bool resume, bool stopPlayback = false}) {
     final session = _session;
+    if (session == null) return _sessionCleanup ?? Future.value();
+    final generation = _generation;
     final left = position.value;
+    final itemId = _loadedItemId;
+    final subscriptions = _sessionSubscriptions;
     _session = null;
-    _castId = null;
+    _sessionSubscriptions = [];
+    _latestCast = null;
+    _loadMediaTail = null;
+    _requestedItemId = null;
+    _loadedItemId = null;
+    _lastProgress = null;
+    _endedNaturally = false;
     _previousState = null;
-    _suppressNextLocalPlayId = null;
-    _suppressNextLocalPlayUntil = null;
     _loadingMedia = false;
     _switchingItem = false;
-    _autoAdvanceInFlight = false;
+    _playWhenLoaded = null;
     _loadGeneration++;
     _switchGeneration++;
-    await _stateSubscription?.cancel();
-    await _positionSubscription?.cancel();
-    await _durationSubscription?.cancel();
-    await _itemSubscription?.cancel();
-    await _playingSubscription?.cancel();
-    await _processingSubscription?.cancel();
-    _stateSubscription = null;
-    _positionSubscription = null;
-    _durationSubscription = null;
-    _itemSubscription = null;
-    _playingSubscription = null;
-    _processingSubscription = null;
-    final wasCasting = active.value != null;
+    final cleanup = _sessionCleanup = () async {
+      await Future.wait(
+        subscriptions.map((subscription) => subscription.cancel()),
+      );
+      await _closeSession(session, stopPlayback: stopPlayback);
+      if (resume &&
+          generation == _generation &&
+          itemId != null &&
+          audioHandler.mediaItem.value?.id == itemId &&
+          left > Duration.zero) {
+        await audioHandler.seek(left);
+      }
+    }();
     active.value = null;
     state.value = null;
     position.value = Duration.zero;
     duration.value = Duration.zero;
-    if (session != null) {
+    audioHandler.notifyCastPlaybackChanged();
+    return cleanup.whenComplete(() {
+      if (identical(_sessionCleanup, cleanup)) _sessionCleanup = null;
+    });
+  }
+
+  Future<void> _closeSession(
+    CastSession session, {
+    bool stopPlayback = false,
+  }) async {
+    // DLNA disconnect already sends Stop. Chromecast disconnect closes the
+    // sender connection, so it needs a separate Stop on explicit teardown.
+    if (stopPlayback && session.device.protocol == CastProtocol.chromecast) {
       try {
-        await session.disconnect();
-      } catch (e, stackTrace) {
-        logger.log(
-          'Disconnecting from the cast device failed',
-          error: e,
-          stackTrace: stackTrace,
-        );
+        await session.stop();
+      } catch (_) {
+        // The receiver may not have loaded a track yet.
       }
     }
-    if (disposeIfIdle) _disposeServiceIfIdle();
-    final isLive = audioHandler.mediaItem.value?.extras?['isLive'] == true;
-    if (resume && wasCasting && !isLive && left > Duration.zero) {
-      try {
-        await audioHandler.seek(left);
-      } catch (_) {
-        // The song stays where it was.
-      }
+    try {
+      await session.disconnect();
+    } catch (error, stackTrace) {
+      logger.log(
+        'Disconnecting from the cast device failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      session.dispose();
     }
   }
 }

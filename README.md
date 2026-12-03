@@ -4,11 +4,11 @@
 
 # Zenify
 
-A calm, modern music app: the community edition of
-Musify, with first-class desktop support,
-a redesigned interface and syncing between your devices.
+An open-source music app for Android, Linux and Windows, based on Musify.
+Listen offline, follow synced lyrics, and sync your library over Wi-Fi without an account.
 
-[![Download Zenify](https://img.shields.io/badge/Download-Zenify-2196F3?style=for-the-badge&logo=github&logoColor=white)](https://github.com/elias001011/Zenify/releases/latest)
+[![Download stable Zenify](https://img.shields.io/badge/Download-Stable-2196F3?style=for-the-badge)](https://elias001011.github.io/#zenify)
+[![Test a Zenify pre-release](https://img.shields.io/badge/Test-a%20preview-8757B7?style=for-the-badge&logo=github&logoColor=white)](#test-a-preview)
 
 [![GitHub release](https://img.shields.io/github/v/release/elias001011/Zenify?color=2196F3)](https://github.com/elias001011/Zenify/releases/latest)
 [![Downloads, all versions](https://img.shields.io/github/downloads/elias001011/Zenify/total?color=2196F3&label=downloads)](https://github.com/elias001011/Zenify/releases)
@@ -21,11 +21,11 @@ a redesigned interface and syncing between your devices.
 
 ---
 
-## Download
+## Stable downloads
 
 | Platform | File | Notes |
 |---|---|---|
-| Android | [`Zenify-arm64-v8a.apk`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk) | Most phones. [`Zenify.apk`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify.apk) works on every device. |
+| Android | [`Zenify-arm64-v8a.apk`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk) | Most phones. [`Zenify.apk`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify.apk) is the universal APK. |
 | Linux (Debian, Ubuntu) | [`Zenify-linux-x64.deb`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify-linux-x64.deb) | Installs `libmpv` for you. |
 | Linux (other) | [`Zenify-linux-x64.tar.gz`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify-linux-x64.tar.gz) | Needs `libmpv`; run `install-linux-desktop.sh` to add it to your menu. |
 | Windows | [`Zenify-windows-x64-setup.exe`](https://github.com/elias001011/Zenify/releases/latest/download/Zenify-windows-x64-setup.exe) | Lets you choose where data and downloads go. |
@@ -33,65 +33,48 @@ a redesigned interface and syncing between your devices.
 
 Requirements: Android 7.0 (API 24) or newer, Linux x64 and Windows x64.
 
-Every release includes `SHA256SUMS.txt` to verify the files. iOS is not
-supported. All releases, with their notes, are on the
-[releases page](https://github.com/elias001011/Zenify/releases).
+Every release includes `SHA256SUMS.txt` to verify the files. You can also get the latest stable release from the [Zenify website](https://elias001011.github.io/#zenify).
 
-Releases marked as pre-release are for trying new things: the app's updater
-never offers them, so install them by hand.
+### Test a preview
 
-Questions and ideas go to the
-[discussions](https://github.com/elias001011/Zenify/discussions); bugs to the
-[issues](https://github.com/elias001011/Zenify/issues).
+Zenify **0.3.9** is the preview of **0.4.0**. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
+
+Install builds marked **Pre-release** manually from [GitHub Releases](https://github.com/elias001011/Zenify/releases). The app updater offers stable releases. If you are upgrading on Android, choose the same APK type you already use.
+
+For import bugs, include the public playlist link, your Zenify version and platform, and the expected and actual result. For general feedback, use GitHub Discussions. [Report a bug](https://github.com/elias001011/Zenify/issues/new/choose) · [Discussions](https://github.com/elias001011/Zenify/discussions)
 
 ---
 
-## Screenshots
+## Zenify in action
 
-Taken from the app itself, running on Linux (version 0.3.0), with the author's own library. The album covers belong to their artists and only decorate the screenshots.
+The desktop screenshots show a development build of the 0.4.0 preview running on the maintainer’s PC. The compact layouts below are from an earlier build.
 
-![Zenify home on a desktop](assets/screenshots/desktop-home.webp)
+![Zenify desktop player playing music with synced lyrics beside the cover](assets/screenshots/desktop-player-lyrics.webp)
 
-The player is one design for the phone and the desktop. On a wide window it opens the lyrics or the queue beside the cover, and the sound waves can replace the cover with a tap:
-
-| Player | Synced lyrics and sound waves |
+| Import by link (Beta) | Search Mix |
 |---|---|
-| ![Zenify player on a desktop](assets/screenshots/desktop-player.webp) | ![Zenify player with synced lyrics and sound waves](assets/screenshots/desktop-player-lyrics.webp) |
+| ![Import playlist screen with Link Beta selected and the supported services listed](assets/screenshots/desktop-import.webp) | ![Search for an artist with a personalized Mix above its results](assets/screenshots/desktop-search.webp) |
 
-![Zenify player with the queue beside the cover](assets/screenshots/desktop-queue.webp)
+![Zenify Home with Moods, Made for you playlists, and recommendations](assets/screenshots/desktop-home.webp)
 
-Library, with custom playlists, the Moods tuning and liked playlists:
-
-![Zenify library](assets/screenshots/desktop-library.webp)
-
-Downloads, in one queue:
-
-![Zenify download manager](assets/screenshots/desktop-downloads.webp)
-
-Listening recap (Time Machine), with the minutes, top artist and top songs of each month:
-
-![Zenify listening recap](assets/screenshots/desktop-recap.webp)
-
-Local Sync: choose what to sync and pair with your other devices on the same network, with no account:
-
-![Zenify Local Sync](assets/screenshots/desktop-local-sync.webp)
-
-### In a narrow window
-
-The same app in a narrow window, which is the layout the phone uses.
+| Full player | Playlist |
+|---|---|
+| ![Full desktop player with an artwork-colored background](assets/screenshots/desktop-player.webp) | ![Desktop playlist with custom artwork, sorting, and playback controls](assets/screenshots/desktop-playlist.webp) |
 
 <table>
   <tr>
     <th>Playlist</th>
     <th>Player</th>
-    <th>Lyrics</th>
+    <th>Synced lyrics</th>
   </tr>
   <tr>
-    <td><img src="assets/screenshots/narrow-playlist.webp" width="220" alt="Zenify playlist in a narrow window"></td>
-    <td><img src="assets/screenshots/narrow-player.webp" width="220" alt="Zenify player in a narrow window"></td>
-    <td><img src="assets/screenshots/narrow-lyrics.webp" width="220" alt="Zenify synced lyrics in a narrow window"></td>
+    <td><img src="assets/screenshots/narrow-playlist.webp" width="220" alt="Playlist in a narrow window"></td>
+    <td><img src="assets/screenshots/narrow-player.webp" width="220" alt="Player in a narrow window"></td>
+    <td><img src="assets/screenshots/narrow-lyrics.webp" width="220" alt="Synced lyrics in a narrow window"></td>
   </tr>
 </table>
+
+[Library](assets/screenshots/desktop-library.webp) · [Queue](assets/screenshots/desktop-queue.webp) · [Downloads](assets/screenshots/desktop-downloads.webp) · [Listening recap](assets/screenshots/desktop-recap.webp) · [Local Sync](assets/screenshots/desktop-local-sync.webp)
 
 ---
 
@@ -107,7 +90,8 @@ Local Sync, the device-to-device sync described below, also went upstream:
 [pull request #1005](https://github.com/gokadzev/Musify/pull/1005) by
 Elias Juriatti was merged into Musify on 7 November 2026.
 
-### How it differs from Musify
+<details>
+<summary>Compare Zenify and Musify</summary>
 
 | | Musify | Zenify |
 |---|---|---|
@@ -129,9 +113,17 @@ Zenify installs next to Musify and keeps its own data. On desktop, the first
 run copies an existing Musify library (Musify's own files are never changed);
 elsewhere, use the backup in Settings to bring it over.
 
----
+</details>
 
 ## Features
+
+- **Play and cast** with synced lyrics, a queue, equalizer, Chromecast and DLNA.
+- **Find music** with global search, recent queries, Moods and personalized playlists.
+- **Bring your library** with local audio files, CSV or public playlist links, and offline downloads.
+- **Sync your devices** over the local network without an account. [Local Sync peer](tools/sync_peer/README.md)
+
+<details>
+<summary>Full feature list</summary>
 
 Everything from Musify:
 
@@ -256,9 +248,11 @@ New in Zenify:
 
 New features are translated into English and Portuguese for now.
 
+</details>
+
 ---
 
-## Privacy: what the app contacts
+## Privacy
 
 Zenify has no account, no sign-in and no analytics or crash reporting: its code
 and dependencies include no tracking or crash-reporting service, and nothing
@@ -282,8 +276,14 @@ startup checks.
 
 Other things the app does:
 
-- **Spotify import** reads a CSV file you pick or paste and searches each song
-  on YouTube. It sends nothing to Spotify.
+- **CSV import** reads the file you select or the text you paste and searches
+  for matching tracks on YouTube. **Link import (beta)** fetches public playlists
+  from Spotify, YouTube, Deezer, Apple Music or SoundCloud on demand, then
+  searches for tracks that need matching. A partial import asks whether to continue.
+- **Lyrics translation** sends the displayed lyrics and target language to Google Translate
+  when you tap Translate.
+- **Casting** discovers Chromecast and DLNA devices on your local network. Your selected
+  device receives the media. A local file can be streamed to it from your device.
 - **Links** such as *Report a bug*, *Translate* and the Spotify playlist
   exporter open in your browser when you tap them.
 - **Logs** are kept in memory and copied only when you tap *Copy logs*.

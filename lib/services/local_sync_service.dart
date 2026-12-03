@@ -1544,8 +1544,7 @@ class LocalSyncService {
   }
 
   bool get _canSyncQuietly =>
-      localSyncEnabled.value &&
-      localSyncAutomatic.value &&
+      _backgroundWanted &&
       _httpServer != null &&
       pairedDevices.value.isNotEmpty;
 
@@ -1983,7 +1982,7 @@ class LocalSyncService {
   }
 
   void _scheduleLocalSync() {
-    if (!localSyncEnabled.value || !localSyncAutomatic.value) return;
+    if (!_backgroundWanted) return;
     _localChangeTimer?.cancel();
     _localChangeTimer = Timer(
       _localChangeDebounce,

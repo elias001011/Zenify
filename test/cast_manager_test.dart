@@ -1,8 +1,36 @@
-import 'package:dart_cast/dart_cast.dart' show CastMediaType, SessionState;
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
+import 'package:musify/services/common_services.dart' show userOfflineSongs;
+import 'package:musify/services/settings_manager.dart' show offlineMode;
+
+import 'support/app_harness.dart';
+
+class _CastTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+class _TrackingAudioHandler extends MusifyAudioHandler {
+  int nextRequests = 0;
+
+  @override
+  Future<void> skipToNext({bool playWhenReady = true}) async {
+    nextRequests++;
+  }
+}
 
 void main() {
+  _CastTestBinding();
+  useAppSettings(inMemory: true);
+
   group('CastManager.headersForStreamUrl', () {
     test('returns playback headers for googlevideo.com stream URLs', () {
       final headers = CastManager.headersForStreamUrl(
@@ -14,80 +42,209 @@ void main() {
     });
 
     test('returns null for non-YouTube URLs', () {
-      expect(
-        CastManager.headersForStreamUrl(
-          'https://example.com/audio.mp4',
-          'dQw4w9WgXcQ',
-        ),
-        isNull,
-      );
+      for (final host in ['example.com', 'notgooglevideo.com']) {
+        expect(
+          CastManager.headersForStreamUrl(
+            'https://$host/audio.mp4',
+            'dQw4w9WgXcQ',
+          ),
+          isNull,
+        );
+      }
     });
   });
 
-  group('CastManager.shouldToggleCastOnLocalPlay', () {
-    test('allows toggling only for the song already loaded on the device', () {
-      expect(
-        CastManager.shouldToggleCastOnLocalPlay(
-          isCasting: true,
-          loadingMedia: false,
-          switchingItem: false,
-          castId: 'songA',
-          currentItemId: 'songA',
-          suppressedForHandoff: false,
-        ),
-        isTrue,
-      );
+  test('system Stop cancels a pending Chromecast handshake', () async {
+    offlineMode.value = false;
+    final handler = audioHandler = MusifyAudioHandler();
+    final cast = CastManager.instance;
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final accepted = Completer<Socket>();
+    final sockets = <Socket>[];
+    final listener = server.listen((socket) {
+      sockets.add(socket);
+      if (!accepted.isCompleted) accepted.complete(socket);
+    });
+    addTearDown(() async {
+      await cast.disconnect();
+      for (final socket in sockets) {
+        socket.destroy();
+      }
+      await listener.cancel();
+      await server.close();
+      await handler.audioPlayer.dispose();
     });
 
-    test('does not pause cast while handing off or loading another track', () {
-      expect(
-        CastManager.shouldToggleCastOnLocalPlay(
-          isCasting: true,
-          loadingMedia: true,
-          switchingItem: false,
-          castId: 'songB',
-          currentItemId: 'songB',
-          suppressedForHandoff: false,
-        ),
-        isFalse,
-      );
-      expect(
-        CastManager.shouldToggleCastOnLocalPlay(
-          isCasting: true,
-          loadingMedia: false,
-          switchingItem: true,
-          castId: 'songA',
-          currentItemId: 'songA',
-          suppressedForHandoff: false,
-        ),
-        isFalse,
-      );
-      expect(
-        CastManager.shouldToggleCastOnLocalPlay(
-          isCasting: true,
-          loadingMedia: false,
-          switchingItem: false,
-          castId: 'songB',
-          currentItemId: 'songB',
-          suppressedForHandoff: true,
-        ),
-        isFalse,
-      );
-      expect(
-        CastManager.shouldToggleCastOnLocalPlay(
-          isCasting: true,
-          loadingMedia: false,
-          switchingItem: false,
-          castId: 'songA',
-          currentItemId: 'songB',
-          suppressedForHandoff: false,
-        ),
-        isFalse,
-      );
+    final attempt = cast.connect(
+      CastDevice(
+        id: 'pending',
+        name: 'Pending Chromecast',
+        protocol: CastProtocol.chromecast,
+        address: server.address,
+        port: server.port,
+      ),
+    );
+    await accepted.future.timeout(const Duration(seconds: 3));
+    expect(cast.connecting.value?.id, 'pending');
+    await handler.stop();
+    expect(cast.connecting.value, isNull);
+    expect(
+      await attempt.timeout(const Duration(seconds: 1)),
+      CastConnectResult.cancelled,
+    );
+    expect(CastManager.hasActiveSession, isFalse);
+  });
+
+  test('system transport commands drive the active DLNA receiver', () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler();
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    const trackId = 'dQw4w9WgXcQ';
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry-1',
+        title: 'Track',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    userOfflineSongs.value = [
+      {'ytid': trackId, 'audioPath': track.path},
+    ];
+    final requests = <String>[];
+    final loads = <String>[];
+    final intermediateLoad = Completer<void>();
+    final releaseIntermediate = Completer<void>();
+    final latestLoad = Completer<void>();
+    var stoppedOnReceiver = false;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final action = request.headers
+          .value('soapaction')
+          ?.split('#')
+          .last
+          .replaceAll('"', '');
+      if (action != null) requests.add(action);
+      final body = await utf8.decoder.bind(request).join();
+      if (action == 'SetAVTransportURI') {
+        loads.add(body);
+        if (loads.length == 2) {
+          intermediateLoad.complete();
+          await releaseIntermediate.future;
+        }
+        if (loads.length == 3) latestLoad.complete();
+      }
+      request.response.headers.contentType = ContentType('text', 'xml');
+      final reply = switch (action) {
+        'GetPositionInfo' =>
+          '<TrackDuration>00:00:30</TrackDuration><RelTime>00:00:05</RelTime>',
+        'GetTransportInfo' =>
+          '<CurrentTransportState>${stoppedOnReceiver ? 'STOPPED' : 'PLAYING'}</CurrentTransportState>',
+        _ => '',
+      };
+      request.response.write('<Envelope><Body>$reply</Body></Envelope>');
+      await request.response.close();
     });
+    addTearDown(() async {
+      if (!releaseIntermediate.isCompleted) releaseIntermediate.complete();
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    final device = CastDevice(
+      id: 'dlna',
+      name: 'DLNA receiver',
+      protocol: CastProtocol.dlna,
+      address: server.address,
+      port: server.port,
+      metadata: {
+        'avTransportControlUrl':
+            'http://${server.address.address}:${server.port}/control',
+      },
+    );
+    Future<void> waitUntilPlaying() => handler.playbackState
+        .firstWhere((state) => state.playing)
+        .timeout(const Duration(seconds: 3));
+    expect(await cast.connect(device), CastConnectResult.connected);
+    await waitUntilPlaying();
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.pause();
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.playbackState.value.playing, isFalse);
+    await handler.seek(const Duration(seconds: 5));
+    await handler.play();
+    await waitUntilPlaying();
+
+    // The same video can appear more than once in the queue. It must load
+    // again when the entry changes, and just the latest pending entry wins.
+    final original = handler.mediaItem.value!;
+    handler.mediaItem.add(original.copyWith(id: 'entry-2', title: 'Second'));
+    await intermediateLoad.future.timeout(const Duration(seconds: 3));
+    handler.mediaItem.add(original.copyWith(id: 'entry-3', title: 'Skipped'));
+    handler.mediaItem.add(original.copyWith(id: 'entry-4', title: 'Latest'));
+    await Future<void>.delayed(Duration.zero);
+    releaseIntermediate.complete();
+    await latestLoad.future.timeout(const Duration(seconds: 3));
+    await waitUntilPlaying();
+
+    // Stopping on the TV remote in the middle of a track must not be
+    // treated as a natural end and advance Zenify's queue.
+    stoppedOnReceiver = true;
+    final stopped = Completer<void>();
+    void observeStop() {
+      if (cast.state.value == SessionState.idle) stopped.complete();
+    }
+
+    cast.state.addListener(observeStop);
+    try {
+      await stopped.future.timeout(const Duration(seconds: 3));
+      expect(handler.nextRequests, 0);
+      expect(CastManager.activeTrackEnded, isFalse);
+    } finally {
+      cast.state.removeListener(observeStop);
+    }
+    await handler.stop();
+
+    expect(requests.where((request) => !request.startsWith('Get')), [
+      'SetAVTransportURI',
+      'Play',
+      'Pause',
+      'Seek',
+      'Play',
+      'SetAVTransportURI',
+      'Play',
+      'SetAVTransportURI',
+      'Play',
+      'Stop',
+    ]);
+    expect(loads[1], contains('Second'));
+    expect(loads[2], contains('Latest'));
+    expect(CastManager.hasActiveSession, isFalse);
   });
 
   group('CastManager.isNaturalTrackEnd', () {
+    test('known playback progress distinguishes stopping from completion', () {
+      const duration = Duration(seconds: 30);
+      bool endedAt(int seconds) => CastManager.isNaturalTrackEnd(
+        before: SessionState.playing,
+        next: SessionState.idle,
+        loadingMedia: false,
+        switchingItem: false,
+        duration: duration,
+        lastProgress: Duration(seconds: seconds),
+      );
+      expect(endedAt(5), isFalse);
+      expect(endedAt(29), isTrue);
+    });
+
     test('detects playing or buffering -> idle when not switching tracks', () {
       expect(
         CastManager.isNaturalTrackEnd(
@@ -146,10 +303,7 @@ void main() {
         CastManager.mediaTypeFor('https://example.com/live/master.m3u8'),
         CastMediaType.hls,
       );
-      expect(
-        CastManager.mediaTypeFor('/music/track.webm'),
-        CastMediaType.mkv,
-      );
+      expect(CastManager.mediaTypeFor('/music/track.webm'), CastMediaType.mkv);
       expect(
         CastManager.mediaTypeFor(
           'https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fwebm',
@@ -160,10 +314,7 @@ void main() {
         CastManager.mediaTypeFor('/music/stream.ts'),
         CastMediaType.mpegTs,
       );
-      expect(
-        CastManager.mediaTypeFor('/music/track.m4a'),
-        CastMediaType.mp4,
-      );
+      expect(CastManager.mediaTypeFor('/music/track.m4a'), CastMediaType.mp4);
     });
   });
 }

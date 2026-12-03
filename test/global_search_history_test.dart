@@ -1,0 +1,91 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:musify/screens/search_page.dart';
+import 'package:musify/services/library_search.dart';
+import 'package:musify/services/moods/moods_service.dart';
+import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/services/settings_manager.dart';
+import 'package:musify/widgets/floating_island.dart';
+
+import 'support/app_harness.dart';
+
+void main() {
+  useAppSettings(inMemory: true);
+  setUp(() {
+    offlineMode.value = false;
+    moodsEnabled.value = true;
+    searchHistoryNotifier.value = ['Night drive', 'Jazz piano'];
+  });
+
+  test('recent searches use the same accent matching as the library', () {
+    expect(matchingRecentSearches(['João Gilberto', 'Jazz'], 'JOAO'), [
+      'João Gilberto',
+    ]);
+  });
+
+  testWidgets('the global island shows matching history while typing', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      localizedApp(const IslandScaffold(title: 'Home', body: SizedBox())),
+    );
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Night drive'), findsOneWidget);
+    expect(find.text('Jazz piano'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'piano');
+    await tester.pump();
+    expect(find.text('Night drive'), findsNothing);
+    expect(find.text('Jazz piano'), findsOneWidget);
+    offlineMode.value = true;
+    await tester.pumpAndSettle();
+    expect(find.text('Jazz piano'), findsNothing);
+  });
+
+  testWidgets('the island with a local filter keeps global history hidden', (
+    tester,
+  ) async {
+    final changes = <String>[];
+    globalSearchOnEnter.value = true;
+    await tester.pumpWidget(
+      localizedApp(
+        IslandScaffold(
+          title: 'Playlist',
+          body: const SizedBox(),
+          onFilter: changes.add,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'piano');
+    await tester.pump();
+    expect(changes, ['piano']);
+    expect(find.text('Jazz piano'), findsNothing);
+  });
+
+  test(
+    'Moods and the localized playlist title both find the automatic playlist',
+    () {
+      userLikedPlaylists.value = [
+        {
+          'ytid': 'zenify:daily',
+          'title': 'Old display name',
+          'source': 'zenify',
+        },
+      ];
+      final daily = moodsService.cachedPlaylists().first;
+      final title = daily['title'] as String;
+      for (final query in [title, 'Zenify', 'moods']) {
+        final results = searchLibrary(query).playlists;
+        expect(
+          results
+              .where((entry) => entry['ytid'] == daily['ytid'])
+              .single['title'],
+          title,
+        );
+      }
+      expect(searchLibrary('moods', offlineOnly: true).playlists, isEmpty);
+    },
+  );
+}

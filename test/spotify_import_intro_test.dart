@@ -5,10 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/localization/app_localizations.dart';
-import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/main.dart' show Musify, audioHandler;
 import 'package:musify/screens/import_spotify_playlist_page.dart';
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/router_service.dart';
+import 'package:musify/services/settings_manager.dart' show offlineMode;
 import 'package:musify/widgets/spotify_import_intro.dart';
 
 import 'support/app_harness.dart';
@@ -79,5 +80,32 @@ void main() {
     expect(find.byType(ImportSpotifyPlaylistPage), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 30));
+  });
+
+  testWidgets('an offline start saves the intro for when the app is online', (
+    tester,
+  ) async {
+    offlineMode.value = true;
+    addTearDown(() => offlineMode.value = false);
+    unawaited(Hive.box('userNoBackup').delete('spotifyImportIntroSeen'));
+    NavigationManager();
+    NavigationManager.router.go(NavigationManager.settingsPath);
+
+    await tester.pumpWidget(const Musify());
+    await tester.pump(const Duration(milliseconds: 300));
+    final intro = find.text('Bring your Spotify playlists');
+    expect(intro, findsNothing);
+    expect(spotifyImportIntroSeen, isFalse);
+
+    offlineMode.value = false;
+    await tester.pumpAndSettle();
+    expect(intro, findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImportSpotifyPlaylistPage), findsOneWidget);
+    expect(spotifyImportIntroSeen, isTrue);
+
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -33,6 +33,7 @@ import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/library_search.dart';
+import 'package:musify/services/moods/moods_service.dart' show MoodsService;
 import 'package:musify/services/moods/search_intent.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/router_service.dart';
@@ -71,6 +72,13 @@ final ValueNotifier<List> searchHistoryNotifier = ValueNotifier<List>(
 void reloadSearchHistoryFromStorage() {
   searchHistoryNotifier.value = Hive.box('user')
       .get('searchHistory', defaultValue: []);
+}
+
+Iterable<String> matchingRecentSearches(Iterable history, String input) {
+  final query = foldLibrarySearchText(input.trim());
+  return history.whereType<String>().where(
+    (entry) => query.isEmpty || foldLibrarySearchText(entry).contains(query),
+  );
 }
 
 /// Bumped by the search shortcut; the page focuses its field once visible.
@@ -116,6 +124,7 @@ class _SearchPageState extends State<SearchPage> {
   /// Dynamic mix offered for the current search (moods, artist, song or query).
   SearchMix? _mix;
   bool _hasSubmittedSearch = false;
+  bool _editingQuery = false;
   List<String> _suggestionsList = [];
   Timer? _debounce;
   int _latestSuggestionRequest = 0;
@@ -163,6 +172,12 @@ class _SearchPageState extends State<SearchPage> {
     _debounce?.cancel();
     _latestSuggestionRequest++;
     _suggestionsList = [];
+    if (_editingQuery) {
+      _latestSearchRequest++;
+      _fetchingSongs.value = false;
+      setState(() {});
+      return;
+    }
     // Invalidate outstanding online results and show the offline library.
     unawaited(search());
   }
@@ -172,13 +187,16 @@ class _SearchPageState extends State<SearchPage> {
     _debounce?.cancel();
     final requestId = ++_latestSuggestionRequest;
 
-    // An emptied field goes back to the search history, and the history only
-    // shows while nothing has been found yet. Dropping the suggestions is not
-    // enough: the results of the last search have to go with them.
     if (query.trim().isEmpty) {
       unawaited(search());
       return;
     }
+    _latestSearchRequest++;
+    _fetchingSongs.value = false;
+    setState(() {
+      _editingQuery = true;
+      _suggestionsList = [];
+    });
     // Suggestions come from YouTube.
     if (offlineMode.value) return;
 
@@ -215,10 +233,16 @@ class _SearchPageState extends State<SearchPage> {
     _latestSuggestionRequest++;
     _debounce?.cancel();
     _suggestionsList = [];
-    if (mounted) setState(() {});
-
-    await search();
-    if (mounted) _inputNode.unfocus();
+    _editingQuery = false;
+    final focusRequest = searchFocusRequest.value;
+    final results = search();
+    final searchRequest = _latestSearchRequest;
+    await results;
+    if (mounted &&
+        searchRequest == _latestSearchRequest &&
+        focusRequest == searchFocusRequest.value) {
+      _inputNode.unfocus();
+    }
   }
 
   @override
@@ -248,6 +272,7 @@ class _SearchPageState extends State<SearchPage> {
       _libraryResult = _noLibraryMatches;
       _mix = null;
       _hasSubmittedSearch = false;
+      _editingQuery = false;
       _suggestionsList = [];
       _fetchingSongs.value = false;
       if (mounted) setState(() {});
@@ -507,72 +532,12 @@ class _SearchPageState extends State<SearchPage> {
         child: Column(
           children: <Widget>[
             // Only for a finished search: not while suggestions are shown.
-            if (_mix case final mix? when _suggestionsList.isEmpty)
-              IntentMixCard(
-                key: ValueKey('mix_${mix.cacheKey}'),
-                mix: mix,
-              ),
+            if (_mix case final mix? when !_editingQuery)
+              IntentMixCard(key: ValueKey('mix_${mix.cacheKey}'), mix: mix),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
-              child: (_suggestionsList.isNotEmpty || !_hasSubmittedSearch)
-                  ? ValueListenableBuilder<List>(
-                      valueListenable: searchHistoryNotifier,
-                      builder: (context, searchHistory, _) {
-                        final showingHistory = _suggestionsList.isEmpty;
-                        final items = showingHistory
-                            ? searchHistory
-                            : _suggestionsList;
-
-                        return Column(
-                          key: const ValueKey('history'),
-                          children: [
-                            for (int index = 0; index < items.length; index++)
-                              Builder(
-                                builder: (context) {
-                                  final query = items[index];
-                                  final borderRadius = getItemBorderRadius(
-                                    index,
-                                    items.length,
-                                  );
-
-                                  return CustomBar(
-                                    query,
-                                    FluentIcons.search_24_regular,
-                                    borderRadius: borderRadius,
-                                    onTap: () async {
-                                      await _submitSearch(query.toString());
-                                    },
-                                    onLongPress: !showingHistory
-                                        ? null
-                                        : () async {
-                                            final confirm =
-                                                await _showConfirmationDialog(
-                                                  context,
-                                                ) ??
-                                                false;
-                                            if (confirm &&
-                                                searchHistory.contains(query)) {
-                                              final updatedHistory = List.from(
-                                                searchHistory,
-                                              )..remove(query);
-                                              searchHistoryNotifier.value =
-                                                  updatedHistory;
-                                              unawaited(
-                                                addOrUpdateData<List>(
-                                                  'user',
-                                                  'searchHistory',
-                                                  updatedHistory,
-                                                ),
-                                              );
-                                            }
-                                          },
-                                  );
-                                },
-                              ),
-                          ],
-                        );
-                      },
-                    )
+              child: (_editingQuery || !_hasSubmittedSearch)
+                  ? _buildQueryChoices()
                   : _buildSearchResults(context),
             ),
             const MiniPlayerBottomSpace(),
@@ -582,9 +547,93 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _buildQueryChoices() => ValueListenableBuilder<List>(
+    key: const ValueKey('history'),
+    valueListenable: searchHistoryNotifier,
+    builder: (context, history, _) {
+      final matches = matchingRecentSearches(history, _searchBar.text);
+      final recent = (_editingQuery ? matches.take(5) : matches).toSet();
+      final choices = [
+        ...recent,
+        ..._suggestionsList.where((query) => !recent.contains(query)),
+      ];
+      if (choices.isEmpty) return const SizedBox.shrink();
+      return MusicListSurface(
+        groupRows: true,
+        child: Column(
+          children: [
+            for (final (index, query) in choices.indexed)
+              CustomBar(
+                query,
+                recent.contains(query)
+                    ? FluentIcons.history_24_regular
+                    : FluentIcons.search_24_regular,
+                borderRadius: getItemBorderRadius(index, choices.length),
+                onTap: () => _submitSearch(query),
+                onLongPress: recent.contains(query)
+                    ? () => _removeRecentSearch(context, query)
+                    : null,
+              ),
+          ],
+        ),
+      );
+    },
+  );
+
+  Future<void> _removeRecentSearch(BuildContext context, String query) async {
+    if (await _showConfirmationDialog(context) != true) return;
+    final updated = List.of(searchHistoryNotifier.value)..remove(query);
+    searchHistoryNotifier.value = updated;
+    await addOrUpdateData<List>('user', 'searchHistory', updated);
+  }
+
+  List<Widget> _playlistSection({
+    required String title,
+    required List<Map> playlists,
+    required Color color,
+    required IconData icon,
+  }) => [
+    SectionTitle(title, color, icon: icon),
+    Padding(
+      padding: commonListViewBottomPadding,
+      child: MusicListSurface(
+        groupRows: true,
+        child: Column(
+          children: [
+            for (final (index, playlist) in playlists.indexed)
+              PlaylistBar(
+                key: listItemKey('search_playlist', index, playlist),
+                playlist['title'],
+                playlistId: playlist['ytid'],
+                playlistArtwork: playlist['image'],
+                playlistData: _inLibrary(playlist) ? playlist : null,
+                cubeIcon: FluentIcons.apps_list_24_filled,
+                borderRadius: getItemBorderRadius(index, playlists.length),
+              ),
+          ],
+        ),
+      ),
+    ),
+  ];
+
   Widget _buildSearchResults(BuildContext context) {
     final primaryColor = Theme.of(context).colorScheme.primary;
     final widgets = <Widget>[];
+
+    final automaticPlaylists = _playlistsSearchResult
+        .whereType<Map>()
+        .where((playlist) => MoodsService.isZenifyPlaylist(playlist['ytid']))
+        .toList();
+    if (automaticPlaylists.isNotEmpty) {
+      widgets.addAll(
+        _playlistSection(
+          title: context.l10n!.moods,
+          playlists: automaticPlaylists,
+          color: primaryColor,
+          icon: FluentIcons.person_star_24_filled,
+        ),
+      );
+    }
 
     // Artists section: the library's first.
     final allArtists = [
@@ -640,7 +689,9 @@ class _SearchPageState extends State<SearchPage> {
               icon: FluentIcons.person_24_filled,
             ),
           )
-          ..add(MusicListSurface(groupRows: true, child: Column(children: rows)));
+          ..add(
+            MusicListSurface(groupRows: true, child: Column(children: rows)),
+          );
       }
     }
 
@@ -713,40 +764,19 @@ class _SearchPageState extends State<SearchPage> {
       widgets.add(group);
     }
 
-    // Playlists section
-    if (_playlistsSearchResult.isNotEmpty) {
-      widgets.add(
-        SectionTitle(
-          context.l10n!.playlists,
-          primaryColor,
+    final playlists = _playlistsSearchResult
+        .whereType<Map>()
+        .where((playlist) => !MoodsService.isZenifyPlaylist(playlist['ytid']))
+        .toList();
+    if (playlists.isNotEmpty) {
+      widgets.addAll(
+        _playlistSection(
+          title: context.l10n!.playlists,
+          playlists: playlists,
+          color: primaryColor,
           icon: FluentIcons.text_bullet_list_24_filled,
         ),
       );
-
-      final rows = <Widget>[];
-      final playlistsCount = _playlistsSearchResult.length;
-
-      for (var index = 0; index < playlistsCount; index++) {
-        final playlist = _playlistsSearchResult[index];
-        final borderRadius = getItemBorderRadius(index, playlistsCount);
-
-        rows.add(
-          PlaylistBar(
-            key: listItemKey('search_playlist', index, playlist),
-            playlist['title'],
-            playlistId: playlist['ytid'],
-            playlistArtwork: playlist['image'],
-            playlistData: _inLibrary(playlist) ? playlist : null,
-            cubeIcon: FluentIcons.apps_list_24_filled,
-            borderRadius: borderRadius,
-          ),
-        );
-      }
-      final group = MusicListSurface(
-        groupRows: true,
-        child: Column(children: rows),
-      );
-      widgets.add(Padding(padding: commonListViewBottomPadding, child: group));
     }
 
     // Radio Stations section
@@ -796,7 +826,10 @@ class _SearchPageState extends State<SearchPage> {
       widgets.add(
         Padding(
           padding: commonListViewBottomPadding,
-          child: MusicListSurface(groupRows: true, child: Column(children: rows)),
+          child: MusicListSurface(
+            groupRows: true,
+            child: Column(children: rows),
+          ),
         ),
       );
     }

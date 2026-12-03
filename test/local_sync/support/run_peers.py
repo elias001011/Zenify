@@ -290,11 +290,9 @@ try:
     command('b', 'offline', value=True)
     command('a', 'edit', data={'likedSongs': [song('a'), song('only-a'), song('while-offline')]})
     command('b', 'automatic')
-    assert 'while-offline' not in identities(snapshot('b')['data'])
-    command('b', 'offline', value=False)
-    command('b', 'automatic')
     assert 'while-offline' in identities(snapshot('b')['data'])
-    record('offline mode pauses that device\'s automatic sync and it catches up afterwards')
+    command('b', 'offline', value=False)
+    record('automatic local sync works over the LAN in offline mode')
 
     big_songs = [song(f'big{i}', 'x' * 60) for i in range(4000)]
     big_lists = [playlist(f'bp{i}', [f'big{j}' for j in range(i, i + 60)]) for i in range(150)]

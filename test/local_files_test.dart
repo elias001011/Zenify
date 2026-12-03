@@ -81,6 +81,23 @@ void main() {
     },
   );
 
+  test('removing one legacy entry keeps a copy another entry uses', () async {
+    await addLocalFiles([makeFile('shared.mp3', 'shared audio')]);
+    final entry = localFiles.value.single;
+    final copy = File(entry['audioPath'] as String);
+    final aliasPath = '${copy.parent.path}/./${copy.uri.pathSegments.last}';
+    localFiles.value = [
+      entry,
+      {...entry, 'ytid': 'local:legacy', 'audioPath': aliasPath},
+    ];
+
+    await removeLocalFile(entry['ytid'] as String);
+    expect(copy.existsSync(), isTrue);
+    expect(localFileCopyPath('local:legacy'), aliasPath);
+    await removeLocalFile('local:legacy');
+    expect(copy.existsSync(), isFalse);
+  });
+
   test('entries from an older build move their copy off the cache', () async {
     final original = makeFile('old.mp3', 'old audio');
     localFiles.value = [

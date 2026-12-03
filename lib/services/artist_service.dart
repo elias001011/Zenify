@@ -233,25 +233,24 @@ Map<String, String?> _visitedArtistNameImageIndex(Box box) {
   return images;
 }
 
-/// Looks up an artist's cached avatar URL without touching the network:
-/// checks a verified [artistId] in the profile cache and [likedArtists] first;
-/// when no [artistId] is known, checks the song-specific credit cache,
-/// [likedArtists], and visited artist profiles in Hive whose title uniquely
-/// matches [name].
-Future<String?> getCachedArtistImage({
+/// Synchronous cache-only avatar lookup reusing the Hive `cache` box and
+/// [likedArtists], so widgets can render cached artist avatars on frame 0
+/// without flashing a placeholder or scheduling async work.
+String? getCachedArtistImageSync({
   required String name,
   String? artistId,
   String? sourceSongId,
   Iterable<Map> likedArtists = const [],
-}) async {
+}) {
   String? validImage(Object? raw) {
     final normalized = normalizeArtistThumbnailUrl(raw?.toString());
     return normalized != null && normalized.isNotEmpty ? normalized : null;
   }
 
+  final box = Hive.isBoxOpen('cache') ? Hive.box('cache') : null;
   final id = artistId?.trim() ?? '';
   if (id.isNotEmpty) {
-    final cached = await getData('cache', _artistProfileCacheKey(id));
+    final cached = box?.get(_artistProfileCacheKey(id));
     if (cached is Map) {
       final image = validImage(cached['image']);
       if (image != null) return image;
@@ -261,15 +260,19 @@ Future<String?> getCachedArtistImage({
       final image = validImage(artist['image']);
       if (image != null) return image;
     }
-    // Never fall back to name-only matching when a verified artistId is known,
-    // so homonyms cannot borrow another channel's avatar.
     return null;
   }
 
-  if (sourceSongId != null && sourceSongId.trim().isNotEmpty) {
-    final cached = await getCachedArtistProfileForSong(name, sourceSongId);
-    final image = validImage(cached?['image']);
-    if (image != null) return image;
+  final source = sourceSongId?.trim() ?? '';
+  if (box != null && source.isNotEmpty) {
+    final mappedId = box.get(_artistSourceCacheKey(name, source));
+    if (mappedId is String && mappedId.isNotEmpty) {
+      final cached = box.get(_artistProfileCacheKey(mappedId));
+      if (cached is Map) {
+        final image = validImage(cached['image']);
+        if (image != null) return image;
+      }
+    }
   }
 
   final normalizedName = normalizeArtistDisplayTitle(name).trim().toLowerCase();
@@ -284,12 +287,26 @@ Future<String?> getCachedArtistImage({
     if (image != null) return image;
   }
 
-  // Visited artist profiles kept in Hive: only use a name match when it is
-  // unambiguous across cached channels, so homonyms never borrow each other's
-  // artwork.
-  if (!Hive.isBoxOpen('cache')) return null;
-  return _visitedArtistNameImageIndex(Hive.box('cache'))[normalizedName];
+  if (box == null) return null;
+  return _visitedArtistNameImageIndex(box)[normalizedName];
 }
+
+/// Looks up an artist's cached avatar URL without touching the network:
+/// checks a verified [artistId] in the profile cache and [likedArtists] first;
+/// when no [artistId] is known, checks the song-specific credit cache,
+/// [likedArtists], and visited artist profiles in Hive whose title uniquely
+/// matches [name].
+Future<String?> getCachedArtistImage({
+  required String name,
+  String? artistId,
+  String? sourceSongId,
+  Iterable<Map> likedArtists = const [],
+}) async => getCachedArtistImageSync(
+  name: name,
+  artistId: artistId,
+  sourceSongId: sourceSongId,
+  likedArtists: likedArtists,
+);
 
 /// Entry point for artist profile: page info, top songs, releases and suggestions.
 Future<Map<String, dynamic>?> getArtistProfile(

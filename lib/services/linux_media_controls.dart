@@ -6,7 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musify/constants/app_constants.dart';
-import 'package:musify/services/desktop_media_artwork.dart';
+import 'package:musify/services/media_artwork.dart';
 
 /// Exposes the existing audio handler to Linux desktops and media keys.
 class LinuxMediaControls extends DBusObject {

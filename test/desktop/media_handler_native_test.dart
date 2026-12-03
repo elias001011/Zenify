@@ -361,20 +361,24 @@ void main() {
       });
 
       test('a radio station is not credited to the queue song', () async {
-        final before = listenedSeconds();
-        // Not awaited: the test waits for the station to be playing.
-        unawaited(
-          handler.playRadioStream(
+        final wasOffline = offlineMode.value;
+        offlineMode.value = false;
+        try {
+          final before = listenedSeconds();
+          final playFuture = handler.playRadioStream(
             id: 'station',
             name: 'Radio',
             streamUrl: wav.uri.toString(),
             image: '',
-          ),
-        );
-        await waitFor(() => handler.audioPlayer.playing);
-        await Future<void>.delayed(const Duration(milliseconds: 1500));
-        await handler.pause();
-        expect(listenedSeconds(), before);
+          );
+          await waitFor(() => handler.audioPlayer.playing);
+          expect(await playFuture, isTrue);
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          await handler.pause();
+          expect(listenedSeconds(), before);
+        } finally {
+          offlineMode.value = wasOffline;
+        }
       });
 
       test('app navigation retains its existing autoplay default', () async {

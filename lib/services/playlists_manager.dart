@@ -232,7 +232,11 @@ Future<String> addUserPlaylist(String input, BuildContext context) async {
   }
 }
 
-Future<String> createCustomPlaylist(String playlistName, String? image) async {
+Future<String> createCustomPlaylist(
+  String playlistName,
+  String? image, {
+  List<Map> songs = const [],
+}) async {
   final newPlaylistId = PlaylistUtils.generateCustomPlaylistId();
   final creationTime = DateTime.now().millisecondsSinceEpoch;
   final customPlaylist = <String, dynamic>{
@@ -240,13 +244,16 @@ Future<String> createCustomPlaylist(String playlistName, String? image) async {
     'title': playlistName,
     'source': 'user-created',
     if (image != null && image.isNotEmpty) 'image': image,
-    'list': [],
+    'list': List<Map>.of(songs),
     'createdAt': creationTime,
   };
   await _writeCustomPlaylistCollection(userCustomPlaylists, 'customPlaylists', [
     ...userCustomPlaylists.value,
     customPlaylist,
   ]);
+  if (songs.isNotEmpty) {
+    offlinePlaylistService.checkAndAutoMarkOffline(customPlaylist);
+  }
   return newPlaylistId;
 }
 

@@ -172,7 +172,8 @@ var findReplacement = findReplacementSong;
 var findFallback = findOnYoutube;
 
 @visibleForTesting
-var downloadReplacement = makeSongOffline;
+Future<bool> Function(dynamic, {bool Function()? cancelled})
+downloadReplacement = makeSongOffline;
 
 /// Tells the playlist pages that are open that songs were swapped in storage.
 final replacedSongs = ValueNotifier<int>(0);
@@ -261,11 +262,13 @@ Future<({Map<String, Map> found, Set<String> notSearched})> _searchEach(
   _Finder find, {
   Set<String> held = const {},
   VoidCallback? onSearched,
+  bool Function()? shouldContinue,
 }) async {
   final found = <String, Map>{};
   final notSearched = <String>{};
   var failures = 0;
   for (final song in songs) {
+    if (shouldContinue?.call() == false) break;
     final id = song['ytid'].toString();
     if (failures >= _failuresBeforeGivingUp) {
       notSearched.add(id);
@@ -297,7 +300,14 @@ Future<({Map<String, Map> found, Set<String> notSearched})> searchOnYoutube(
   List<Map> songs, {
   Set<String> held = const {},
   VoidCallback? onSearched,
-}) => _searchEach(songs, findFallback, held: held, onSearched: onSearched);
+  bool Function()? shouldContinue,
+}) => _searchEach(
+  songs,
+  findFallback,
+  held: held,
+  onSearched: onSearched,
+  shouldContinue: shouldContinue,
+);
 
 /// Swaps in [plan]'s playlists the songs of [swaps] (the ytid to leave and
 /// the song to take its place) and starts downloading the replacements.

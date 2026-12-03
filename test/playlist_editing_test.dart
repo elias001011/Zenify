@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -386,8 +385,6 @@ void main() {
   testWidgets('leaving the playlist by shortcut cancels the pending move', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.physicalSize = const Size(1000, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -453,5 +450,5 @@ void main() {
     expect(target['list'], isEmpty);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 }

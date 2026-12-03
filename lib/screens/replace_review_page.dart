@@ -30,6 +30,7 @@ import 'package:musify/services/unavailable_songs.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/song_bar.dart';
 
 /// What the review is for: swapping unavailable songs, or finding a match for
@@ -127,11 +128,8 @@ class _ReplaceReviewPageState extends State<ReplaceReviewPage> {
                     itemBuilder: (context, index) {
                       final song = widget.plan.songs[index];
                       final chosen = _chosen[song['ytid'].toString()];
-                      return DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                      return MusicListSurface(
+                        borderRadius: BorderRadius.circular(16),
                         child: Padding(
                           padding: const EdgeInsets.all(8),
                           child: Column(

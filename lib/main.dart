@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:app_links/app_links.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -38,7 +39,6 @@ import 'package:musify/screens/local_sync_page.dart';
 import 'package:musify/services/audio_levels.dart';
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/data_manager.dart';
-import 'package:musify/services/desktop_media_artwork.dart';
 import 'package:musify/services/desktop_window_service.dart';
 import 'package:musify/services/download_manager.dart';
 import 'package:musify/services/download_notifications.dart';
@@ -51,6 +51,8 @@ import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/local_sync_service.dart';
 import 'package:musify/services/logger_service.dart';
+import 'package:musify/services/media_artwork.dart';
+import 'package:musify/services/notification_audio_handler.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlist_sharing.dart';
 import 'package:musify/services/playlists_manager.dart';
@@ -241,11 +243,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
       });
     }
 
-    if (!spotifyImportIntroSeen) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        showSpotifyImportIntro(NavigationManager().context);
-      });
-    }
+    _scheduleSpotifyImportIntro();
   }
 
   @override
@@ -295,6 +293,15 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
   void _onOfflineModeChanged() {
     // Force rebuild when offline mode changes
     setState(() {});
+    _scheduleSpotifyImportIntro();
+  }
+
+  void _scheduleSpotifyImportIntro() {
+    if (offlineMode.value || spotifyImportIntroSeen) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || offlineMode.value) return;
+      unawaited(showSpotifyImportIntro(NavigationManager().context));
+    });
   }
 
   @override
@@ -365,6 +372,7 @@ void main() async {
   }
 
   if (isDesktopPlatform) {
+    await DesktopWindow.configureMinimumSize();
     await DesktopWindow.configureClientTitleBar(customTitleBar.value);
   }
 
@@ -435,16 +443,23 @@ Future<String?> initialisation() async {
     }
 
     if (isMobilePlatform) {
-      audioHandler = await AudioService.init(
-        builder: MusifyAudioHandler.new,
+      if (isAndroidPlatform) {
+        AudioServicePlatform.instance = AndroidNotificationAudioPlatform();
+      }
+      late final MusifyAudioHandler handler;
+      await AudioService.init(
+        builder: () {
+          handler = MusifyAudioHandler();
+          return isAndroidPlatform
+              ? NotificationAudioHandler(handler)
+              : handler;
+        },
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'io.github.elias001011.zenify',
           androidNotificationChannelName: appName,
           androidNotificationIcon: 'drawable/ic_launcher_foreground',
           androidShowNotificationBadge: true,
           androidStopForegroundOnPause: false,
-          artDownscaleWidth: 512,
-          artDownscaleHeight: 512,
           // Handed to Android Auto on the browsable root. Without the search
           // flag the car never offers a search box, and without the content
           // style keys it falls back to an undifferentiated list of everything.
@@ -458,6 +473,7 @@ Future<String?> initialisation() async {
           },
         ),
       );
+      audioHandler = handler;
       audioHandlerReady = true;
       NavigationManager.instance;
     } else {
@@ -487,7 +503,7 @@ Future<String?> initialisation() async {
     if (startupError == null &&
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.windows) {
-      final artwork = DesktopMediaArtwork();
+      final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
       final controls = WindowsMediaControls(
         canGoNext: () => audioHandler.canSkipToNext,
         canGoPrevious: () => audioHandler.hasPrevious,
@@ -518,7 +534,7 @@ Future<String?> initialisation() async {
     if (startupError == null &&
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.linux) {
-      final artwork = DesktopMediaArtwork();
+      final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
       final controls = LinuxMediaControls(
         handler: audioHandler,
         skipToNext: () => audioHandler.skipToNext(

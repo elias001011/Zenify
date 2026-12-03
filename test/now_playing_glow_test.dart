@@ -70,4 +70,56 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 30));
   });
+
+  testWidgets('enhanced glow only ticks when a player can show the motion', (
+    tester,
+  ) async {
+    final wasDynamic = dynamicBackground.value;
+    final wasEnhanced = dynamicBackgroundV2.value;
+    addTearDown(() {
+      dynamicBackground.value = wasDynamic;
+      dynamicBackgroundV2.value = wasEnhanced;
+    });
+    dynamicBackground.value = true;
+    dynamicBackgroundV2.value = true;
+
+    Widget glow({
+      required bool waiting,
+      bool reduceMotion = false,
+      bool allowEnhanced = true,
+    }) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduceMotion),
+        child: Scaffold(
+          body: PageGlow(
+            source: null,
+            waiting: waiting,
+            allowEnhanced: allowEnhanced,
+            cacheKey: 'motion-test',
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(glow(waiting: true));
+    expect(tester.hasRunningAnimations, isFalse);
+
+    await tester.pumpWidget(glow(waiting: false));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.hasRunningAnimations, isTrue);
+
+    await tester.pumpWidget(glow(waiting: false, reduceMotion: true));
+    expect(tester.hasRunningAnimations, isFalse);
+
+    await tester.pumpWidget(glow(waiting: false, allowEnhanced: false));
+    expect(tester.hasRunningAnimations, isFalse);
+
+    await tester.pumpWidget(glow(waiting: false));
+    expect(tester.hasRunningAnimations, isTrue);
+    dynamicBackground.value = false;
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -913,9 +913,8 @@ Future<String?> fetchCastStreamUrl(
         ];
         if (muxedMp4.isNotEmpty) {
           muxedMp4.sort(
-            (a, b) => a.bitrate.bitsPerSecond.compareTo(
-              b.bitrate.bitsPerSecond,
-            ),
+            (a, b) =>
+                a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
           );
           return muxedMp4.first.url.toString();
         }
@@ -961,12 +960,12 @@ Future<Map<String, dynamic>> getSongDetails(
 }
 
 /// Plain-text version of [result] as shown for unsynced lyrics.
-String formatPlainLyrics(Lyrics result) {
+String formatPlainLyrics(Lyrics result, {bool includeAttribution = true}) {
   final text = result.text
       .replaceAll('\r\n', '\n')
       .replaceAll(RegExp(r'\n{3,}'), '\n\n')
       .trim();
-  return '$text\n\n© ${result.source}';
+  return includeAttribution ? '$text\n\n© ${result.source}' : text;
 }
 
 /// Fetches lyrics for a song, keeping timestamps when the provider has them.
@@ -985,10 +984,19 @@ Future<Lyrics?> getSongLyricsResult(
   );
 }
 
+/// Whether a download can be reclaimed when no offline playlist needs it.
+/// Older entries lack source information, so they are kept until explicitly
+/// removed as individual downloads.
+bool isPlaylistOnlyDownload(Map song) => song['playlistOnlyDownload'] == true;
+
 /// Downloads [song] for offline use through the [DownloadManager]. A song
-/// already downloaded counts as done; [cancelled] lets a queued download
-/// leave the queue.
-Future<bool> makeSongOffline(dynamic song, {bool Function()? cancelled}) async {
+/// already downloaded counts as done, and an individual request keeps the
+/// track available independently of its playlists.
+Future<bool> makeSongOffline(
+  dynamic song, {
+  bool fromPlaylist = false,
+  bool Function()? cancelled,
+}) async {
   final ytid = song is Map ? songYtid(song) : null;
   if (ytid == null) {
     logger.log('makeSongOffline: song["ytid"] is null or empty');
@@ -996,25 +1004,69 @@ Future<bool> makeSongOffline(dynamic song, {bool Function()? cancelled}) async {
   }
   // Local files are never downloaded.
   if (isLocalSongId(ytid)) return false;
+  if (cancelled?.call() == true) return false;
 
-  if (isSongAlreadyOffline(ytid)) {
-    final existingPath = _storedOfflinePath(
-      ytid,
-      'audioPath',
-      FilePaths.getAudioPath(ytid),
-    );
-    if (await File(existingPath).exists()) {
-      unawaited(cacheSponsorBlockSegments(ytid));
-      return true;
-    }
+  final existing = getOfflineSongByYtid(ytid);
+  if (existing.isNotEmpty &&
+      (fromPlaylist
+          ? await hasStoredOfflineAudio(ytid, existing)
+          : await _keepStoredOfflineDownload(ytid, cancelled: cancelled))) {
+    if (cancelled?.call() == true) return false;
+    unawaited(cacheSponsorBlockSegments(ytid));
+    return true;
   }
+  if (cancelled?.call() == true) return false;
 
-  return DownloadManager.instance.download(
+  final saved = await DownloadManager.instance.download(
     song as Map,
-    saveSongFiles,
+    (song, progress) =>
+        saveSongFiles(song, progress, fromPlaylist: fromPlaylist),
     cancelled: cancelled,
   );
+  // The manager shares downloads across callers. A single-track request may
+  // have joined a transfer started by a playlist, so record its intent too.
+  return saved &&
+      (fromPlaylist ||
+          await _keepStoredOfflineDownload(ytid, cancelled: cancelled));
 }
+
+Future<bool> hasStoredOfflineAudio(String ytid, Map song) async {
+  final path = song['audioPath'];
+  final file = File(
+    path is String && path.isNotEmpty ? path : FilePaths.getAudioPath(ytid),
+  );
+  try {
+    return await file.length() > 0;
+  } on FileSystemException {
+    return false;
+  }
+}
+
+Future<bool> _keepStoredOfflineDownload(
+  String ytid, {
+  bool Function()? cancelled,
+}) => DownloadManager.instance.withExclusiveStorage(() async {
+  final song = getOfflineSongByYtid(ytid);
+  if (song.isEmpty) return false;
+  if (!await hasStoredOfflineAudio(ytid, song) || cancelled?.call() == true) {
+    return false;
+  }
+
+  if (isPlaylistOnlyDownload(song)) {
+    final songs = userOfflineSongs.value;
+    final updated = [
+      for (final entry in songs)
+        if (entry['ytid'] == ytid)
+          {...entry, 'playlistOnlyDownload': false}
+        else
+          entry,
+    ];
+    final writing = Hive.box('userNoBackup').put('offlineSongs', updated);
+    userOfflineSongs.value = updated;
+    await writing;
+  }
+  return true;
+});
 
 /// How long a download may go without receiving anything before it fails.
 const _transferStall = Duration(seconds: 60);
@@ -1027,8 +1079,9 @@ const _resolveLimit = Duration(minutes: 2);
 /// reporting the audio's progress from 0 to 1. Throws when it cannot.
 Future<void> saveSongFiles(
   Map<String, dynamic> song,
-  void Function(double) onProgress,
-) async {
+  void Function(double) onProgress, {
+  bool fromPlaylist = false,
+}) async {
   // Read before anything waits: the caller has just checked that no stop came,
   // so a stop from here on is one this transfer must honour, even one that
   // arrives while the folder is being created.
@@ -1122,13 +1175,18 @@ Future<void> saveSongFiles(
 
   final updated = List.of(userOfflineSongs.value);
   final index = updated.indexWhere((s) => s['ytid'] == ytid);
+  offlineSong['playlistOnlyDownload'] =
+      fromPlaylist && (index == -1 || isPlaylistOnlyDownload(updated[index]));
   index == -1 ? updated.add(offlineSong) : updated[index] = offlineSong;
+  final writing = Hive.box('userNoBackup').put('offlineSongs', updated);
   userOfflineSongs.value = updated;
-  unawaited(addOrUpdateData<List>('userNoBackup', 'offlineSongs', updated));
+  await writing;
   unawaited(cacheSponsorBlockSegments(ytid));
-  offlinePlaylistService.checkPlaylistsContainingSong(ytid);
-  if (offlinePlaylistService.hasUnavailablePlaylists) {
-    unawaited(offlinePlaylistService.validateStoredPlaylists());
+  if (!fromPlaylist) {
+    offlinePlaylistService.checkPlaylistsContainingSong(ytid);
+    if (offlinePlaylistService.hasUnavailablePlaylists) {
+      unawaited(offlinePlaylistService.validateStoredPlaylists());
+    }
   }
 }
 
@@ -1186,10 +1244,20 @@ String _storedOfflinePath(String ytid, String key, String fallback) {
   return stored is String && stored.isNotEmpty ? stored : fallback;
 }
 
-Future<bool> removeSongFromOffline(dynamic songId) =>
-    DownloadManager.instance.withExclusiveStorage(
-      () => _removeSongFromOffline(songId),
-    );
+Future<bool> removeSongFromOffline(dynamic songId) => DownloadManager.instance
+    .withExclusiveStorage(() => _removeSongFromOffline(songId));
+
+Future<void> removeUnneededPlaylistDownloads(
+  Set<String> songIds, {
+  required Set<String> Function() retainedSongIds,
+}) => DownloadManager.instance.withExclusiveStorage(() async {
+  for (final id in songIds) {
+    if (isPlaylistOnlyDownload(getOfflineSongByYtid(id)) &&
+        !retainedSongIds().contains(id)) {
+      await _removeSongFromOffline(id);
+    }
+  }
+});
 
 Future<bool> _removeSongFromOffline(dynamic songId) async {
   try {
@@ -1266,7 +1334,7 @@ Future<T> _sponsorSerialCall<T>(Future<T> Function() action) {
 /// is never fetched again.
 Future<void> cacheSponsorBlockSegments(String ytid) async {
   try {
-    if (isLocalSongId(ytid)) return;
+    if (offlineMode.value || isLocalSongId(ytid)) return;
     if (getOfflineSongByYtid(ytid)['sponsorSegments'] != null) return;
 
     // Two attempts, spaced out by the queue above; a failure stores nothing so
@@ -1274,9 +1342,13 @@ Future<void> cacheSponsorBlockSegments(String ytid) async {
     // the next time the song plays.
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final segments = await _sponsorSerialCall(
-          () => _fetchSkipSegments(ytid),
-        );
+        final segments = await _sponsorSerialCall(() async {
+          if (offlineMode.value) return null;
+          final song = getOfflineSongByYtid(ytid);
+          if (song.isEmpty || song['sponsorSegments'] != null) return null;
+          return _fetchSkipSegments(ytid);
+        });
+        if (segments == null || offlineMode.value) return;
         await _storeSponsorBlockSegments(ytid, segments);
         return;
       } catch (_) {

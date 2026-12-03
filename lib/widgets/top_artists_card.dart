@@ -28,6 +28,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
 import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/widgets/listening_recap_card.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/recap_artist_avatar.dart';
 import 'package:musify/widgets/song_artwork.dart';
 
@@ -43,25 +44,29 @@ class TopArtistsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (periodLabel case final label?) ...[
-              RecapBrandHeader(periodLabel: label),
-              const SizedBox(height: 12),
-            ],
-            Text(
-              context.l10n!.topArtists,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: MusicListSurface(
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (periodLabel case final label?) ...[
+                RecapBrandHeader(periodLabel: label),
+                const SizedBox(height: 12),
+              ],
+              Text(
+                context.l10n!.topArtists,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-            for (var i = 0; i < artists.length; i++)
-              TopArtistTile(artists[i], rank: i + 1),
-          ],
+              for (var i = 0; i < artists.length; i++)
+                TopArtistTile(artists[i], rank: i + 1),
+            ],
+          ),
         ),
       ),
     );
@@ -79,20 +84,10 @@ class TopArtistTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   void _openArtist(BuildContext context) {
-    final id = artist.id;
-    if (id == null) {
-      context.push(
-        Uri(
-          path: NavigationManager.searchPath,
-          queryParameters: {'q': artist.name},
-        ).toString(),
-      );
-      return;
-    }
     final destination = NavigationManager.artistDestination(
       context,
       name: artist.name,
-      artistId: id,
+      artistId: artist.id ?? '',
       sourceSongId: artist.topSong['ytid']?.toString() ?? '',
     );
     if (destination != null) {
@@ -111,6 +106,7 @@ class TopArtistTile extends StatelessWidget {
         artwork: RecapArtistAvatar(
           artist: artist,
           size: ArtistTile.artworkSize,
+          isOffline: isOffline,
         ),
         name: artist.name,
         subtitle: context.l10n!.artistListeningSummary(

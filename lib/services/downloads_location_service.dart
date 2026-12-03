@@ -109,7 +109,7 @@ class DownloadsLocation {
       for (final song in userOfflineSongs.value.whereType<Map>())
         for (final key in ['audioPath', 'artworkPath'])
           if (song[key] case final String path when path.isNotEmpty)
-            _pathKey(path),
+            FilePaths.pathKey(path),
     };
 
     try {
@@ -222,7 +222,7 @@ class DownloadsLocation {
         if (!FilePaths.isDownloadedFile(entity.path, artwork: artwork)) {
           continue;
         }
-        final path = _pathKey(entity.path);
+        final path = FilePaths.pathKey(entity.path);
         if (source != defaultPath && !referencedPaths.contains(path)) continue;
         final name = entity.uri.pathSegments.last;
         final destination = '$target/$subDir/$name';
@@ -244,15 +244,15 @@ class DownloadsLocation {
     Map<String, String> movedPaths,
   ) async {
     if (path is! String || path.isEmpty) return 0;
-    if (movedPaths.containsKey(_pathKey(path))) return 0;
+    if (movedPaths.containsKey(FilePaths.pathKey(path))) return 0;
     final file = File(path);
     if (!await file.exists()) return 0;
 
     final subDir = artwork ? FilePaths.artworksDir : FilePaths.tracksDir;
     final destination = '$target/$subDir/${file.uri.pathSegments.last}';
-    if (_pathKey(destination) == _pathKey(path)) return 0;
+    if (FilePaths.pathKey(destination) == FilePaths.pathKey(path)) return 0;
     if (!await _copyToDestination(file, destination)) return 1;
-    movedPaths[_pathKey(path)] = destination;
+    movedPaths[FilePaths.pathKey(path)] = destination;
     return 0;
   }
 
@@ -296,12 +296,6 @@ class DownloadsLocation {
     return hashes.first == hashes.last;
   }
 
-  /// Songs whose file did not move keep the path that still works.
-  static String _pathKey(String path) {
-    final value = File(path).absolute.uri.normalizePath().toFilePath();
-    return Platform.isWindows ? value.toLowerCase() : value;
-  }
-
   static Future<void> _commitPaths(
     String target,
     Map<String, String> movedPaths,
@@ -311,7 +305,7 @@ class DownloadsLocation {
       for (final key in ['audioPath', 'artworkPath']) {
         final path = updated[key];
         if (path is! String || path.isEmpty) continue;
-        final moved = movedPaths[_pathKey(path)];
+        final moved = movedPaths[FilePaths.pathKey(path)];
         if (moved != null) updated[key] = moved;
       }
       return updated;

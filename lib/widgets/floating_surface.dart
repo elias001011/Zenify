@@ -23,6 +23,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/utilities/platform_utils.dart';
 
 /// How opaque the floating chrome is under each [FloatingEffect]. It sits over
 /// scrolling text, so the simple translucency keeps most of its colour (music
@@ -31,8 +32,8 @@ import 'package:musify/services/settings_manager.dart';
 double floatingOpacity(FloatingEffect effect, {required bool dark}) =>
     switch (effect) {
       FloatingEffect.solid => 1,
-      FloatingEffect.translucent => dark ? 0.92 : 0.94,
-      FloatingEffect.blurred => dark ? 0.5 : 0.6,
+      FloatingEffect.translucent => dark ? 0.90 : 0.92,
+      FloatingEffect.blurred => dark ? 0.52 : 0.62,
     };
 
 /// The rounded surface every floating element (top island, bottom dock,
@@ -46,7 +47,6 @@ class FloatingSurface extends StatefulWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(28)),
     this.padding = EdgeInsets.zero,
     this.grouped = false,
-    this.navigationChrome = false,
   });
 
   final Widget child;
@@ -60,9 +60,6 @@ class FloatingSurface extends StatefulWidget {
   /// would be missing behind the rest.
   final bool grouped;
 
-  /// Slightly stronger tint for the dock and island in transparency mode.
-  final bool navigationChrome;
-
   /// Shared window-edge spacing for the island, rail and dock.
   static const edgeMargin = 12.0;
 
@@ -71,7 +68,10 @@ class FloatingSurface extends StatefulWidget {
 }
 
 class _FloatingSurfaceState extends State<FloatingSurface> {
-  static final _blurFilter = ImageFilter.blur(sigmaX: 12, sigmaY: 12);
+  static final _desktopBlurFilter = ImageFilter.blur(sigmaX: 12, sigmaY: 12);
+  // Smaller blur radius on Android reduces GPU framebuffer pass cost while
+  // keeping the frosted look.
+  static final _androidBlurFilter = ImageFilter.blur(sigmaX: 7, sigmaY: 7);
 
   /// Moves the content, with its state (the mini player's animations), when
   /// the blur is added or taken away around it, so solid and translucent
@@ -90,17 +90,17 @@ class _FloatingSurfaceState extends State<FloatingSurface> {
     final colorScheme = Theme.of(context).colorScheme;
     final dark = colorScheme.brightness == Brightness.dark;
     final color = colorScheme.surfaceContainer.withValues(
-      alpha: widget.navigationChrome && effect == FloatingEffect.translucent
-          ? (dark ? 0.95 : 0.96)
-          : floatingOpacity(effect, dark: dark),
+      alpha: floatingOpacity(effect, dark: dark),
     );
     final borderRadius = widget.borderRadius;
-
     final Widget surface = Material(
       key: _contentKey,
       color: color,
       borderRadius: borderRadius,
-      clipBehavior: Clip.antiAlias,
+      // The blur's outer clip already clips both the effect and the material.
+      clipBehavior: effect == FloatingEffect.blurred
+          ? Clip.none
+          : Clip.antiAlias,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
@@ -116,11 +116,14 @@ class _FloatingSurfaceState extends State<FloatingSurface> {
 
     switch (effect) {
       case FloatingEffect.blurred:
+        final blurFilter = isAndroidPlatform
+            ? _androidBlurFilter
+            : _desktopBlurFilter;
         return ClipRRect(
           borderRadius: borderRadius,
           child: widget.grouped
-              ? BackdropFilter.grouped(filter: _blurFilter, child: surface)
-              : BackdropFilter(filter: _blurFilter, child: surface),
+              ? BackdropFilter.grouped(filter: blurFilter, child: surface)
+              : BackdropFilter(filter: blurFilter, child: surface),
         );
       // A shadow under a see-through surface would darken what shows through.
       case FloatingEffect.translucent:

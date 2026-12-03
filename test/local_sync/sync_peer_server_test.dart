@@ -10,6 +10,14 @@ import 'package:musify/services/local_sync/sync_security.dart';
 import 'fixtures.dart';
 import 'raw_http.dart';
 
+bool _dartOnPath() {
+  try {
+    return Process.runSync('dart', ['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
 /// The server half of the headless peer (tools/sync_peer), started as the
 /// program it is and spoken to over HTTP as the apps speak to it.
 ///
@@ -22,11 +30,16 @@ import 'raw_http.dart';
 void main() {
   final env = Platform.environment;
   final remote = env['MUSIFY_PEER_HOST'] != null;
+  if (!remote && !_dartOnPath()) {
+    test('headless peer server', () {}, skip: 'dart is not on the PATH');
+    return;
+  }
+
   const client = 'check-device';
   const peerId = 'peer-under-test';
   final secret = SyncSecurity.randomToken();
-  late Directory data;
-  late Process process;
+  Directory? data;
+  Process? process;
   final log = StringBuffer();
   late String host;
   late int port;
@@ -35,14 +48,6 @@ void main() {
   late String pairedSecret;
   var readTimeout = 2;
   var sequence = 0;
-  final dartAvailable = () {
-    try {
-      return Process.runSync('dart', ['--version']).exitCode == 0;
-    } on ProcessException {
-      return false;
-    }
-  }();
-
   setUpAll(() async {
     if (remote) {
       host = env['MUSIFY_PEER_HOST']!;
@@ -62,8 +67,10 @@ void main() {
       'get',
     ], workingDirectory: 'tools/sync_peer');
     expect(get.exitCode, 0, reason: '${get.stdout}${get.stderr}');
-    data = await Directory.systemTemp.createTemp('musify_peer_check');
-    File('${data.path}/state.json').writeAsStringSync(
+    final directory = data = await Directory.systemTemp.createTemp(
+      'musify_peer_check',
+    );
+    File('${directory.path}/state.json').writeAsStringSync(
       jsonEncode({
         'deviceId': peerId,
         'name': 'Peer under test',
@@ -73,25 +80,25 @@ void main() {
         'counters': <String, int>{},
       }),
     );
-    process = await Process.start('dart', [
+    final peer = process = await Process.start('dart', [
       'run',
       'bin/zenify_sync_peer.dart',
       '--data',
-      data.path,
+      directory.path,
       '--port',
       '0',
       '--read-timeout',
       '$readTimeout',
     ], workingDirectory: 'tools/sync_peer');
     final started = Completer<int>();
-    process.stdout.transform(utf8.decoder).listen((text) {
+    peer.stdout.transform(utf8.decoder).listen((text) {
       log.write(text);
       final match = RegExp(r'on port (\d+)').firstMatch(log.toString());
       if (match != null && !started.isCompleted) {
         started.complete(int.parse(match.group(1)!));
       }
     });
-    process.stderr.transform(utf8.decoder).listen(log.write);
+    peer.stderr.transform(utf8.decoder).listen(log.write);
     port = await started.future.timeout(
       const Duration(seconds: 90),
       onTimeout: () => throw StateError('The peer did not start: $log'),
@@ -99,10 +106,14 @@ void main() {
   });
   tearDown(() => printOnFailure(log.toString()));
   tearDownAll(() async {
-    if (remote) return;
-    process.kill();
-    await process.exitCode;
-    await data.delete(recursive: true);
+    try {
+      if (process case final peer?) {
+        peer.kill();
+        await peer.exitCode;
+      }
+    } finally {
+      await data?.delete(recursive: true);
+    }
   });
 
   Future<RawHttp> connect() async => RawHttp(await Socket.connect(host, port));
@@ -147,7 +158,6 @@ void main() {
   }
 
   final notAnEnvelope = utf8.encode('{"apiVersion":3}');
-  final skip = !remote && !dartAvailable ? 'dart is not on the PATH' : null;
 
   test('every route refuses what is not JSON', () async {
     for (final path in [
@@ -167,7 +177,7 @@ void main() {
         reason: '$path without a type',
       );
     }
-  }, skip: skip);
+  });
 
   test(
     'an envelope it cannot open is refused, a stranger turned away',
@@ -182,7 +192,6 @@ void main() {
         426,
       );
     },
-    skip: skip,
   );
 
   test('a merge without a length is refused before it is read', () async {
@@ -193,7 +202,7 @@ void main() {
       ..add(notAnEnvelope)
       ..add(utf8.encode('\r\n0\r\n\r\n'));
     expect(await raw.awaitStatus(), 411);
-  }, skip: skip);
+  });
 
   test('a declared length over the limit is refused unread', () async {
     final raw = await connect();
@@ -202,7 +211,7 @@ void main() {
     );
     expect(await raw.awaitStatus(), 413);
     expect(await raw.awaitClosed(), true);
-  }, skip: skip);
+  });
 
   test('a body that stalls is dropped at the timeout', () async {
     final slow = await connect();
@@ -217,7 +226,7 @@ void main() {
     expect(await slow.awaitClosed(), true);
     // Nothing is held: the next one is read.
     expect((await send('merge', notAnEnvelope)).status, 400);
-  }, skip: skip);
+  });
 
   test('only one large body is read at a time', () async {
     final first = await connect();
@@ -227,7 +236,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect((await send('merge', notAnEnvelope)).status, 429);
     first.socket.destroy();
-  }, skip: skip);
+  });
 
   test('a merge as the apps send it still works', () async {
     final library = payload(
@@ -255,7 +264,7 @@ void main() {
       (clear['library']['document']['records'] as Map).keys.join(),
       contains('peer-check-$clientId'),
     );
-  }, skip: skip);
+  });
 
   test('a record that names a path outside the library is refused', () async {
     for (final id in ['../../x', 'a/b', r'a\b', 'tab\there', 'x' * 129]) {
@@ -283,13 +292,14 @@ void main() {
       final result = await send('merge', body);
       expect(result.status, 400, reason: 'id ${jsonEncode(id)}');
     }
-  }, skip: skip);
+  });
 
   test(
     'a storage failure after the right PIN is not a wrong PIN',
     () async {
-      final window = File('${data.path}/pairing-open')..writeAsStringSync('');
-      final pinFile = File('${data.path}/pairing-pin.txt');
+      final dataPath = data!.path;
+      final window = File('$dataPath/pairing-open')..writeAsStringSync('');
+      final pinFile = File('$dataPath/pairing-pin.txt');
       Future<({String session, PinPairingClient pairing})> request() async {
         final response = await send(
           'pair-request',
@@ -328,22 +338,20 @@ void main() {
 
       final failing = await request();
       // The folder can no longer be written to: the peer fails, not the PIN.
-      Process.runSync('chmod', ['500', data.path]);
+      Process.runSync('chmod', ['500', dataPath]);
       try {
         expect(await verify(failing), 500);
       } finally {
-        Process.runSync('chmod', ['700', data.path]);
+        Process.runSync('chmod', ['700', dataPath]);
       }
       expect(window.existsSync(), true, reason: 'the window stays open');
-      final state = jsonDecode(
-        File('${data.path}/state.json').readAsStringSync(),
-      );
+      final state = jsonDecode(File('$dataPath/state.json').readAsStringSync());
       expect((state['paired'] as Map).keys, isNot(contains('newcomer')));
 
       await Future<void>.delayed(const Duration(seconds: 4));
       expect(await verify(await request()), 200);
       final paired = jsonDecode(
-        File('${data.path}/state.json').readAsStringSync(),
+        File('$dataPath/state.json').readAsStringSync(),
       );
       expect((paired['paired'] as Map).keys, contains('newcomer'));
       expect(window.existsSync(), false, reason: 'closed by the pairing');
@@ -352,6 +360,6 @@ void main() {
         ? 'needs the data folder of the peer'
         : Process.runSync('id', ['-u']).stdout.toString().trim() == '0'
         ? 'root writes anywhere'
-        : skip,
+        : null,
   );
 }

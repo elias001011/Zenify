@@ -49,11 +49,24 @@ class _FlipCardState extends State<FlipCard>
     vsync: this,
     value: widget.flipped ? 1 : 0,
   );
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion && _controller.isAnimating) {
+      _controller.value = widget.flipped ? 1 : 0;
+    }
+  }
 
   @override
   void didUpdateWidget(FlipCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.flipped != oldWidget.flipped) {
+    if (widget.flipped == oldWidget.flipped) return;
+    if (_reduceMotion) {
+      _controller.value = widget.flipped ? 1 : 0;
+    } else {
       widget.flipped ? _controller.forward() : _controller.reverse();
     }
   }
@@ -70,11 +83,15 @@ class _FlipCardState extends State<FlipCard>
       animation: _controller,
       builder: (context, child) {
         final angle = _controller.value * math.pi;
+        // Compensate for 3D perspective expansion at the 90° midpoint so large
+        // desktop covers never protrude over the song title below them.
+        final scale = 1.0 - 0.14 * math.sin(angle);
         // Only the side in view is built.
         return Transform(
           alignment: Alignment.center,
           transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.001)
+            ..setEntry(3, 2, 0.0007)
+            ..scaleByDouble(scale, scale, 1, 1)
             ..rotateY(-angle),
           child: angle <= math.pi / 2
               ? widget.frontWidget

@@ -20,14 +20,15 @@
  */
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
+import 'package:musify/services/desktop_equalizer.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/spinner.dart';
 
 class EqualizerPage extends StatefulWidget {
@@ -38,7 +39,7 @@ class EqualizerPage extends StatefulWidget {
 }
 
 class _EqualizerPageState extends State<EqualizerPage> {
-  AndroidEqualizerParameters? _params;
+  EqualizerParametersInfo? _params;
   List<double> _gains = [];
   bool _enabled = equalizerEnabled.value;
   bool _isLoading = true;
@@ -140,9 +141,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
 
   Future<void> _applyPreset(String preset) async {
     final presetGains = _getPresetGains(preset);
-    for (var i = 0; i < presetGains.length; i++) {
-      await audioHandler.setEqualizerBandGain(i, presetGains[i]);
-    }
+    await audioHandler.setEqualizerBandGains(presetGains);
     if (!mounted) return;
     setState(() {
       _gains = presetGains;
@@ -233,7 +232,8 @@ class _EqualizerPageState extends State<EqualizerPage> {
               ),
               children: [
                 // Enable/Disable Section
-                Card.filled(
+                MusicListSurface(
+                  borderRadius: commonCustomBarRadius,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -314,11 +314,8 @@ class _EqualizerPageState extends State<EqualizerPage> {
                 const SizedBox(height: 28),
 
                 // Bands Section
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+                MusicListSurface(
+                  borderRadius: BorderRadius.circular(16),
                   child: Column(
                     children: [
                       Padding(

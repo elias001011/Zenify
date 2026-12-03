@@ -25,7 +25,13 @@ import 'package:musify/services/moods/taste.dart';
 
 /// How much of a queue is new to the user.
 enum Discovery {
+  /// Mostly songs the user already knows (~15% new).
+  familiar(0.15),
+
   balanced(0.65),
+
+  /// Mostly unfamiliar songs (~80% new).
+  fresh(0.8),
 
   /// Only songs the user has never heard, liked or kept.
   onlyNew(1);

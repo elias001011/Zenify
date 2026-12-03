@@ -36,9 +36,20 @@ import 'package:musify/widgets/now_playing/lyric_line_fill.dart';
 /// tapping a line seeks to it, and the timing can be nudged with +/- buttons
 /// when a lyrics file is slightly early or late.
 class SyncedLyricsView extends StatefulWidget {
-  const SyncedLyricsView({super.key, required this.lyrics});
+  const SyncedLyricsView({
+    super.key,
+    required this.lyrics,
+    this.translations,
+    this.trailingControl,
+  });
 
   final Lyrics lyrics;
+
+  /// Optional per-line translations aligned by index with [lyrics].
+  final List<String?>? translations;
+
+  /// Optional discrete action aligned next to the timing offset controls.
+  final Widget? trailingControl;
 
   @override
   State<SyncedLyricsView> createState() => _SyncedLyricsViewState();
@@ -53,17 +64,13 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   List<GlobalKey> _lineKeys = const [];
   final _progress = ValueNotifier<double>(0);
 
-  /// The row that is being sung. Each row listens and rebuilds only when it
-  /// becomes, or stops being, the active one: a line change touches two rows,
-  /// not the whole song.
-  final _active = ValueNotifier<int>(-1);
+  List<ValueNotifier<_Place>> _places = const [];
+  var _activeIndex = -1;
+  bool? _pendingScrollAnimation;
   Duration _position = Duration.zero;
   Duration _offset = Duration.zero;
   Size? _viewportSize;
   DateTime _autoScrollResumesAt = DateTime.fromMillisecondsSinceEpoch(0);
-
-  int get _activeIndex => _active.value;
-  set _activeIndex(int index) => _active.value = index;
 
   List<LyricLine> get _lines => widget.lyrics.synced ?? const <LyricLine>[];
 
@@ -72,7 +79,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
     super.initState();
     _prepareLines();
     _position = audioHandler.currentPositionData.position;
-    _activeIndex = _computeActiveIndex();
+    _setActiveIndex(_computeActiveIndex());
     _updateProgress();
     _positionSubscription = audioHandler.positionDataStream.listen((data) {
       _position = data.position;
@@ -88,8 +95,12 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
     if (!identical(oldWidget.lyrics, widget.lyrics)) {
       _prepareLines();
       _offset = Duration.zero;
-      _activeIndex = _computeActiveIndex();
+      _setActiveIndex(_computeActiveIndex());
       _updateProgress();
+      _scheduleScrollToActive(animate: false);
+    } else if (!identical(oldWidget.translations, widget.translations)) {
+      // Adding or removing translations changes row heights; re-anchor the
+      // active line after layout while respecting manual scroll pause.
       _scheduleScrollToActive(animate: false);
     }
   }
@@ -98,7 +109,9 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   void dispose() {
     unawaited(_positionSubscription?.cancel());
     _progress.dispose();
-    _active.dispose();
+    for (final place in _places) {
+      place.dispose();
+    }
     super.dispose();
   }
 
@@ -115,7 +128,28 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   }
 
   void _prepareLines() {
+    for (final place in _places) {
+      place.dispose();
+    }
+    _activeIndex = -1;
     _lineKeys = List<GlobalKey>.generate(_lines.length, (_) => GlobalKey());
+    _places = List.generate(_lines.length, (_) => ValueNotifier(_Place.after));
+  }
+
+  /// Normal forward playback touches two rows. A seek updates only the range
+  /// whose position relative to the active row changed.
+  void _setActiveIndex(int index) {
+    final oldIndex = _activeIndex;
+    _activeIndex = index;
+    final first = oldIndex < index ? oldIndex : index;
+    final last = oldIndex > index ? oldIndex : index;
+    for (var i = first < 0 ? 0 : first; i <= last; i++) {
+      _places[i].value = i == index
+          ? _Place.current
+          : i < index
+          ? _Place.before
+          : _Place.after;
+    }
   }
 
   int _computeActiveIndex() => widget.lyrics.lineIndexAt(_position + _offset);
@@ -123,12 +157,19 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   void _refreshActiveLine() {
     final index = _computeActiveIndex();
     if (index == _activeIndex || !mounted) return;
-    _activeIndex = index;
+    _setActiveIndex(index);
     _scheduleScrollToActive();
   }
 
   void _scheduleScrollToActive({bool animate = true}) {
+    if (_pendingScrollAnimation case final pending?) {
+      _pendingScrollAnimation = pending && animate;
+      return;
+    }
+    _pendingScrollAnimation = animate;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final shouldAnimate = _pendingScrollAnimation == true;
+      _pendingScrollAnimation = null;
       if (!mounted) return;
       if (DateTime.now().isBefore(_autoScrollResumesAt)) return;
       if (_activeIndex < 0 || _activeIndex >= _lineKeys.length) return;
@@ -140,7 +181,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
         Scrollable.ensureVisible(
           lineContext,
           alignment: 0.4,
-          duration: !animate || MediaQuery.disableAnimationsOf(context)
+          duration: !shouldAnimate || MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : _scrollDuration,
           curve: Curves.easeInOutCubic,
@@ -152,7 +193,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   void _changeOffset(Duration delta) {
     setState(() {
       _offset = delta == Duration.zero ? Duration.zero : _offset + delta;
-      _activeIndex = _computeActiveIndex();
+      _setActiveIndex(_computeActiveIndex());
     });
     _updateProgress();
     _autoScrollResumesAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -221,9 +262,13 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
                         for (var i = 0; i < lines.length; i++)
                           _LyricRow(
                             key: _lineKeys[i],
-                            index: i,
                             line: lines[i],
-                            active: _active,
+                            translation:
+                                widget.translations != null &&
+                                    i < widget.translations!.length
+                                ? widget.translations![i]
+                                : null,
+                            place: _places[i],
                             progress: _progress,
                             color: textColor,
                             fontSize: constraints.maxWidth >= 500 ? 32 : 20,
@@ -280,6 +325,10 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
             icon: const Icon(FluentIcons.add_24_regular),
             onPressed: () => _changeOffset(_offsetStep),
           ),
+          if (widget.trailingControl case final control?) ...[
+            const SizedBox(width: 8),
+            control,
+          ],
         ],
       ),
     );
@@ -289,88 +338,67 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
 /// Where a row stands in the song, against the line being sung.
 enum _Place { before, current, after }
 
-/// One lyric line. It watches the active index itself and rebuilds only when
-/// its [_Place] changes.
-class _LyricRow extends StatefulWidget {
+/// A lyric row that rebuilds when its own place changes.
+class _LyricRow extends StatelessWidget {
   const _LyricRow({
     required super.key,
-    required this.index,
     required this.line,
-    required this.active,
+    this.translation,
+    required this.place,
     required this.progress,
     required this.color,
     required this.fontSize,
     required this.onTap,
   });
 
-  final int index;
   final LyricLine line;
-  final ValueListenable<int> active;
-
-  /// How much of the active line has been sung.
+  final String? translation;
+  final ValueListenable<_Place> place;
   final ValueListenable<double> progress;
   final Color color;
   final double fontSize;
   final VoidCallback onTap;
 
   @override
-  State<_LyricRow> createState() => _LyricRowState();
-}
+  Widget build(BuildContext context) => ValueListenableBuilder<_Place>(
+    valueListenable: place,
+    builder: (context, place, _) => _buildRow(context, place),
+  );
 
-class _LyricRowState extends State<_LyricRow> {
-  late _Place _place = _placeAt(widget.active.value);
-
-  _Place _placeAt(int active) => widget.index == active
-      ? _Place.current
-      : widget.index < active
-      ? _Place.before
-      : _Place.after;
-
-  void _onActive() {
-    final place = _placeAt(widget.active.value);
-    if (place != _place) setState(() => _place = place);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    widget.active.addListener(_onActive);
-  }
-
-  @override
-  void didUpdateWidget(_LyricRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.index != oldWidget.index) _place = _placeAt(widget.active.value);
-  }
-
-  @override
-  void dispose() {
-    widget.active.removeListener(_onActive);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildRow(BuildContext context, _Place place) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final current = _place == _Place.current;
-    final spacious = widget.fontSize >= 28;
+    final current = place == _Place.current;
+    final spacious = fontSize >= 28;
     final style = TextStyle(
-      fontSize: widget.fontSize,
+      fontSize: fontSize,
       height: spacious ? 1.35 : 1.4,
       fontWeight: spacious ? FontWeight.w700 : FontWeight.w800,
-      color: widget.color,
+      color: color,
     );
     // -1 for the lines already sung, 1 for those to come, 0 for the current
     // one: it rises between its neighbours, so the gap above and below it
     // grows by the same amount.
     final lean = reduceMotion || current
         ? 0.0
-        : _place == _Place.before
+        : place == _Place.before
         ? -1.0
         : 1.0;
+    Widget fill(double fraction) => LyricLineFill(
+      text: line.text.isEmpty ? '♪' : line.text,
+      style: style,
+      textAlign: spacious ? TextAlign.start : TextAlign.center,
+      progress: fraction,
+      emphasis: current ? 1 : 0,
+      baseOpacity: current
+          ? 0.38
+          : place == _Place.before
+          ? 0.28
+          : 0.45,
+      duration: reduceMotion ? Duration.zero : Motion.medium,
+    );
     return ClickDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
+      onTap: onTap,
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: lean),
         duration: reduceMotion
@@ -382,31 +410,44 @@ class _LyricRowState extends State<_LyricRow> {
           child: Transform.scale(
             scaleX: 1,
             scaleY: 1 - 0.02 * lean.abs(),
-            alignment: Alignment.bottomCenter,
+            alignment: spacious ? Alignment.centerLeft : Alignment.bottomCenter,
             child: child,
           ),
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: spacious ? 18 : 6),
-          child: ValueListenableBuilder<double>(
-            valueListenable: current
-                ? widget.progress
-                : AlwaysStoppedAnimation<double>(
-                    _place == _Place.before ? 1 : 0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ValueListenableBuilder<double>(
+                valueListenable: current
+                    ? progress
+                    : place == _Place.before
+                    ? const AlwaysStoppedAnimation<double>(1)
+                    : const AlwaysStoppedAnimation<double>(0),
+                builder: (_, fraction, _) => fill(fraction),
+              ),
+              if (translation case final translated? when translated.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    translated,
+                    textAlign: spacious ? TextAlign.start : TextAlign.center,
+                    style: TextStyle(
+                      fontSize: (fontSize * 0.56).clamp(13.0, 20.0),
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                      color: color.withValues(
+                        alpha: current
+                            ? 0.78
+                            : place == _Place.before
+                            ? 0.28
+                            : 0.42,
+                      ),
+                    ),
                   ),
-            builder: (context, progress, _) => LyricLineFill(
-              text: widget.line.text.isEmpty ? '♪' : widget.line.text,
-              style: style,
-              textAlign: spacious ? TextAlign.start : TextAlign.center,
-              progress: progress,
-              emphasis: current ? 1 : 0,
-              baseOpacity: current
-                  ? 0.38
-                  : _place == _Place.before
-                  ? 0.28
-                  : 0.45,
-              duration: reduceMotion ? Duration.zero : Motion.medium,
-            ),
+                ),
+            ],
           ),
         ),
       ),

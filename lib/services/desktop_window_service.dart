@@ -45,6 +45,34 @@ class DesktopWindow {
   static bool? _requestedClientTitleBar;
   static bool _windowManagerReady = false;
 
+  /// Minimum desktop window size so the layout never collapses into an
+  /// unusable narrow strip.
+  static const minimumWindowSize = Size(420, 600);
+
+  static Future<void> configureMinimumSize() async {
+    if (!isDesktopPlatform) return;
+    try {
+      if (isLinuxPlatform) {
+        await _channel.invokeMethod<void>('setMinimumSize', {
+          'width': minimumWindowSize.width.toInt(),
+          'height': minimumWindowSize.height.toInt(),
+        });
+        return;
+      }
+      if (!_windowManagerReady) {
+        await windowManager.ensureInitialized();
+        _windowManagerReady = true;
+      }
+      await windowManager.setMinimumSize(minimumWindowSize);
+    } catch (error, stackTrace) {
+      logger.log(
+        'Could not set minimum window size',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   /// Native controls are replaced only after the platform confirms that the
   /// caption is hidden. Unsupported hosts keep their existing title bar.
   static Future<void> configureClientTitleBar(bool enabled) {

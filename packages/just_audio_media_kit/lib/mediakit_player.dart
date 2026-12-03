@@ -2,6 +2,7 @@ library just_audio_media_kit;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:logging/logging.dart';
@@ -23,6 +24,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   final _readyCompleter = Completer<void>();
 
   Future<void>? _preparation;
+  Future<void> _namedFilterUpdates = Future.value();
+  final _appliedNamedFilters = <String, String>{};
 
   /// Completes once the engine and its initial filters are ready.
   Future<void> ready() => _preparation ??= _prepare();
@@ -47,7 +50,30 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _logger.warning('Audio analysis filter unavailable', error);
       }
     }
+    for (final label in JustAudioMediaKit.namedAudioFilters.keys) {
+      await syncNamedAudioFilter(label);
+    }
   }
+
+  /// Applies the latest setting after earlier mpv commands have completed.
+  Future<void> syncNamedAudioFilter(String label) =>
+      _namedFilterUpdates = _namedFilterUpdates.then((_) async {
+        await _readyCompleter.future;
+        final filter = JustAudioMediaKit.namedAudioFilter(label);
+        if (filter == _appliedNamedFilters[label]) return;
+        try {
+          if (filter == null) {
+            await command(_player, ['af', 'remove', '@$label']);
+            _appliedNamedFilters.remove(label);
+          } else {
+            // An existing filter with the same label is replaced by mpv.
+            await command(_player, ['af', 'add', '@$label:$filter']);
+            _appliedNamedFilters[label] = filter;
+          }
+        } catch (error) {
+          _logger.warning('Named audio filter "$label" unavailable', error);
+        }
+      });
 
   static final _logger = Logger('MediaKitPlayer');
 
@@ -63,6 +89,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   int? _errorCode;
   String? _errorMessage;
   Completer<Duration?>? _loadCompleter;
+  String? _loadingUri;
 
   /// The index that's currently playing
   int _currentIndex = 0;
@@ -185,10 +212,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       }),
       _player.stream.error.listen((error) {
         final errorUri = RegExp(r'Failed to open (.*)\.').firstMatch(error)?[1];
-        if (errorUri == null || errorUri == _currentMedia?.uri) {
+        final uri = _loadingUri ?? _currentMedia?.uri;
+        if (errorUri == null || _mediaPath(errorUri) == _mediaPath(uri)) {
           _processingState = ProcessingStateMessage.idle;
           _errorCode = kErrorCode;
           _errorMessage = error;
+          final loading = _loadCompleter;
+          if (loading != null && !loading.isCompleted) {
+            loading.completeError(
+              PlatformException(code: '$kErrorCode', message: error),
+            );
+          }
           _updatePlaybackEvent();
         }
         _logger.severe('ERROR OCCURRED: $error');
@@ -217,6 +251,11 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         print("MPV: [${event.level}] ${event.prefix}: ${event.text}");
       }),
     ];
+  }
+
+  static String? _mediaPath(String? source) {
+    final uri = source == null ? null : Uri.tryParse(source);
+    return uri != null && uri.isScheme('file') ? uri.toFilePath() : source;
   }
 
   void _updateDuration(Duration duration) {
@@ -272,9 +311,19 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     _logger.finest('load(${request.toMap()})');
+    final index = request.initialIndex ?? 0;
+    final playable = Playlist(
+      flattenAudioSource(request.audioSourceMessage)
+          .map(audioSourceToMedia)
+          .toList(),
+      index: index,
+    );
+    _interruptLoad();
     _mediaOpened = false;
-    _loadCompleter = Completer();
-    _currentIndex = request.initialIndex ?? 0;
+    _setPosition = null;
+    final loading = _loadCompleter = Completer<Duration?>();
+    _loadingUri = playable.medias.elementAtOrNull(index)?.uri;
+    _currentIndex = index;
     _bufferedPosition = Duration.zero;
     _position = Duration.zero;
     _duration = null;
@@ -283,22 +332,35 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _errorMessage = null;
     _updatePlaybackEvent();
 
-    final playable = Playlist(
-      flattenAudioSource(request.audioSourceMessage)
-          .map(audioSourceToMedia)
-          .toList(),
-      index: _currentIndex,
-    );
-    await _player.open(playable, play: _playing);
-    _mediaOpened = true;
-
-    if (request.initialPosition != null) {
-      _setPosition = _position = request.initialPosition!;
+    try {
+      final opening = _player.open(playable, play: _playing).then((_) {
+        if (!identical(_loadCompleter, loading) || loading.isCompleted) return;
+        _mediaOpened = true;
+        if (request.initialPosition != null) {
+          _setPosition = _position = request.initialPosition!;
+        }
+        _updatePlaybackEvent();
+      });
+      // A native error or interruption can arrive before open() returns.
+      await Future.any<void>([opening, loading.future.then<void>((_) {})]);
+      return LoadResponse(duration: await loading.future);
+    } finally {
+      if (identical(_loadCompleter, loading)) {
+        _loadCompleter = null;
+        _loadingUri = null;
+      }
     }
+  }
 
-    _updatePlaybackEvent();
-    final duration = await _loadCompleter?.future;
-    return LoadResponse(duration: duration);
+  void _interruptLoad() {
+    final pending = _loadCompleter;
+    _loadCompleter = null;
+    _loadingUri = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        PlatformException(code: 'abort', message: 'Loading interrupted'),
+      );
+    }
   }
 
   @override
@@ -437,6 +499,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   Future<void> release() async {
     if (identical(latest, this)) latest = null;
     _logger.info('releasing player resources');
+    _interruptLoad();
     _mediaOpened = false;
     await _player.dispose();
     // cancel all stream subscriptions

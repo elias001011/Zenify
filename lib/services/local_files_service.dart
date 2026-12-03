@@ -57,12 +57,8 @@ Future<T> _serialized<T>(Future<T> Function() action) {
 Directory _storageDirectory() =>
     Directory('$applicationDirPath/$localFilesDirName');
 
-String _normalizePath(String path) => path.replaceAll('\\', '/');
-
 /// Whether [path] is one of our copies, which are ours to delete.
-bool _isKeptCopy(String path) => _normalizePath(
-  path,
-).startsWith('${_normalizePath(applicationDirPath)}/$localFilesDirName/');
+bool _isKeptCopy(String path) => FilePaths.isLocalFileCopy(path);
 
 String? _audioExtensionOf(String path) {
   final name = _baseName(path);
@@ -90,7 +86,8 @@ Future<Digest?> _digestOrNull(String source) async {
 /// against the digest, so a source that changed meanwhile is never kept. The
 /// original is never changed.
 Future<String> _copyTo(String source, Digest digest) async {
-  final extension = _audioExtensionOf(source) ?? source.split('.').last.toLowerCase();
+  final extension =
+      _audioExtensionOf(source) ?? source.split('.').last.toLowerCase();
   final directory = _storageDirectory();
   await directory.create(recursive: true);
   final target = File('${directory.path}/$digest.$extension');
@@ -145,7 +142,7 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
           continue;
         }
         known.add(key);
-        final name = path.split(RegExp(r'[\\/]')).last;
+        final name = _baseName(path);
         final dot = name.lastIndexOf('.');
         added.add({
           'ytid': '$localSongPrefix$key',
@@ -263,18 +260,21 @@ Future<void> removeUnlistedLocalCopies() => _serialized(() async {
   if (raw != null && raw is! List) return;
   final directory = _storageDirectory();
   if (!await directory.exists()) return;
-  final listed = {
-    for (final file in localFiles.value)
-      if (file['audioPath']?.toString() case final path?) _baseName(path),
-  };
-  await for (final entity in directory.list()) {
-    if (entity is File && !listed.contains(_baseName(entity.path))) {
+  final listed = _ownedCopyKeys(localFiles.value);
+  await for (final entity in directory.list(followLinks: false)) {
+    if (entity is File && !listed.contains(FilePaths.pathKey(entity.path))) {
       await _deleteQuietly(entity);
     }
   }
 });
 
 String _baseName(String path) => path.split(RegExp(r'[\\/]')).last;
+
+Set<String> _ownedCopyKeys(Iterable<Map> files) => {
+  for (final file in files)
+    if (file['audioPath'] case final String path when _isKeptCopy(path))
+      FilePaths.pathKey(path),
+};
 
 /// Takes a file out of the list. Its copy in the app's storage is deleted;
 /// the file the user picked is left alone.
@@ -294,9 +294,12 @@ Future<void> removeLocalFile(String id) => _serialized(() async {
   } catch (_) {
     return;
   }
+  final kept = _ownedCopyKeys(updated);
   for (final file in removed) {
     final path = file['audioPath']?.toString() ?? '';
-    if (_isKeptCopy(path)) await _deleteQuietly(File(path));
+    if (_isKeptCopy(path) && !kept.contains(FilePaths.pathKey(path))) {
+      await _deleteQuietly(File(path));
+    }
   }
 });
 

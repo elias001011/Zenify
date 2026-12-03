@@ -28,6 +28,7 @@ import 'package:musify/utilities/url_launcher.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
@@ -159,10 +160,8 @@ class _PersonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Material(
-      color: colorScheme.surfaceContainerLow,
+    return MusicListSurface(
       borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
