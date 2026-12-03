@@ -198,6 +198,7 @@ Map<String, String?> _visitedArtistNameImageIndex(Box box) {
   }
   const prefix = 'artist_profile_v${artistProfileCacheVersion}_';
   final matchedIds = <String, String>{};
+  final ambiguous = <String>{};
   final images = <String, String?>{};
   for (final key in box.keys) {
     if (key is! String || !key.startsWith(prefix) || key.endsWith('_date')) {
@@ -208,11 +209,12 @@ Map<String, String?> _visitedArtistNameImageIndex(Box box) {
     final title = normalizeArtistDisplayTitle(
       raw['title']?.toString() ?? '',
     ).trim().toLowerCase();
-    if (title.isEmpty) continue;
+    if (title.isEmpty || ambiguous.contains(title)) continue;
     final profileId = raw['ytid']?.toString() ?? key;
     final previousId = matchedIds[title];
     if (previousId != null && previousId != profileId) {
       // Ambiguous homonym across cached channels: never borrow an avatar.
+      ambiguous.add(title);
       images[title] = null;
       continue;
     }

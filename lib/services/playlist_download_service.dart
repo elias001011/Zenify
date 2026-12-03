@@ -160,7 +160,9 @@ class OfflinePlaylistService {
     ];
     for (final playlist in sources) {
       final id = playlist['ytid']?.toString();
-      if (id == null || !seenIds.add(id)) continue;
+      if (id == null || activeDownloads.contains(id) || !seenIds.add(id)) {
+        continue;
+      }
       final list = playlist['list'];
       if (list is! List || list.isEmpty) continue;
       if (list.any((s) => s is Map && s['ytid']?.toString() == songId)) {
@@ -174,12 +176,16 @@ class OfflinePlaylistService {
     final id = playlist['ytid']?.toString();
     final pList = playlist['list'] as List?;
     if (id == null || pList == null || pList.isEmpty) return;
-    if (offlinePlaylists.value.whereType<Map>().any((p) => p['ytid'] == id)) {
+    if (offlinePlaylists.value.whereType<Map>().any(
+      (p) => p['ytid']?.toString() == id,
+    )) {
       return;
     }
 
     final offlineSongIds = userOfflineSongs.value.map((s) => s['ytid']).toSet();
-    if (!pList.every((s) => offlineSongIds.contains(s['ytid']))) return;
+    if (!pList.every((s) => s is Map && offlineSongIds.contains(s['ytid']))) {
+      return;
+    }
 
     _unavailablePlaylists.remove(id);
     offlinePlaylists.value = [

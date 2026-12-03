@@ -888,18 +888,38 @@ Future<String?> fetchSongStreamUrl(String songId, bool isLive) async {
   }
 }
 
-/// Resolves a stream URL suitable for Chromecast and DLNA devices: prefers an
-/// MP4/M4A audio stream (universally supported by receivers and matching
-/// `CastMediaType.mp4`), falling back to [fetchSongStreamUrl].
-Future<String?> fetchCastStreamUrl(String songId) async {
+/// Resolves a stream URL suitable for Chromecast and DLNA devices: when
+/// [preferMuxed] is true (DLNA TVs, where `dart_cast` advertises `video/mp4`),
+/// prefers a progressive muxed MP4 stream (H.264/AAC), then falls back to an
+/// MP4/M4A audio-only stream and finally [fetchSongStreamUrl].
+Future<String?> fetchCastStreamUrl(
+  String songId, {
+  bool preferMuxed = false,
+}) async {
   if (offlineMode.value || songId.isEmpty || isLocalSongId(songId)) return null;
-  final cached = _getSelectedAudioStream(songId);
-  if (cached != null && _isMp4AudioStream(cached)) {
-    return cached.url.toString();
+  if (!preferMuxed) {
+    final cached = _getSelectedAudioStream(songId);
+    if (cached != null && _isMp4AudioStream(cached)) {
+      return cached.url.toString();
+    }
   }
   try {
     final manifest = await _fetchStreamManifest(songId);
     if (manifest != null) {
+      if (preferMuxed) {
+        final muxedMp4 = [
+          for (final stream in manifest.muxed)
+            if (stream.container.name.toLowerCase() == 'mp4') stream,
+        ];
+        if (muxedMp4.isNotEmpty) {
+          muxedMp4.sort(
+            (a, b) => a.bitrate.bitsPerSecond.compareTo(
+              b.bitrate.bitsPerSecond,
+            ),
+          );
+          return muxedMp4.first.url.toString();
+        }
+      }
       final mp4Streams = [
         for (final stream in manifest.audioOnly)
           if (_isMp4AudioStream(stream)) stream,

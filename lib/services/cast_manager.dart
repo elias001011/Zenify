@@ -154,7 +154,9 @@ class CastManager {
   /// [pathOrUrl] (file path or stream URL).
   @visibleForTesting
   static CastMediaType mediaTypeFor(String pathOrUrl) {
-    final uri = Uri.tryParse(pathOrUrl);
+    final lower = pathOrUrl.toLowerCase();
+    final isHttp = lower.startsWith('http://') || lower.startsWith('https://');
+    final uri = isHttp ? Uri.tryParse(pathOrUrl) : null;
     final path = (uri?.path ?? pathOrUrl).toLowerCase();
     final mime = uri?.queryParameters['mime']?.toLowerCase() ?? '';
     if (path.endsWith('.m3u8') || mime.contains('mpegurl')) {
@@ -355,11 +357,15 @@ class CastManager {
         if (generation == _generation && !offlineMode.value) {
           return CastConnectResult.connected;
         }
-        await _release(resume: false);
+        if (identical(_session, session)) {
+          await _release(resume: false);
+        }
         return CastConnectResult.cancelled;
       }
       if (generation != _generation || offlineMode.value) {
-        await _release(resume: false);
+        if (identical(_session, session)) {
+          await _release(resume: false);
+        }
         return CastConnectResult.cancelled;
       }
       await disconnect();
@@ -389,7 +395,11 @@ class CastManager {
     if (connecting.value == null) return;
     _generation++;
     connecting.value = null;
-    _disposeServiceIfIdle();
+    if (_session != null) {
+      unawaited(_release(resume: false));
+    } else {
+      _disposeServiceIfIdle();
+    }
   }
 
   /// Sends the song that is playing to the device, from where it is.
@@ -457,7 +467,8 @@ class CastManager {
       );
     }
     if (isLocalSongId(id) || offlineMode.value) return null;
-    final url = await fetchCastStreamUrl(id);
+    final preferMuxed = active.value?.protocol == CastProtocol.dlna;
+    final url = await fetchCastStreamUrl(id, preferMuxed: preferMuxed);
     if (url == null || url.isEmpty) return null;
     final headers = headersForStreamUrl(url, id);
     return CastMedia(
@@ -535,11 +546,19 @@ class CastManager {
       unawaited(castCurrent(from: Duration.zero));
       return;
     }
+    final previousId = _castId;
     _autoAdvanceInFlight = true;
     unawaited(
-      audioHandler.skipToNext(playWhenReady: false).catchError((Object _) {
-        _autoAdvanceInFlight = false;
-      }),
+      audioHandler
+          .skipToNext(playWhenReady: false)
+          .catchError((Object _) {})
+          .whenComplete(() {
+            final currentId = audioHandler.mediaItem.value?.extras?['ytid']
+                ?.toString();
+            if (currentId == previousId) {
+              _autoAdvanceInFlight = false;
+            }
+          }),
     );
   }
 

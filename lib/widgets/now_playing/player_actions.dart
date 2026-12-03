@@ -223,12 +223,15 @@ class _PlayerActionsState extends State<PlayerActions> {
           ),
         // Only in the full player when online: Cast is disabled in offline
         // mode, and radio streams have no end to follow.
-        if (!widget.miniPlayer && supportsCasting && online)
+        if (!widget.miniPlayer && supportsCasting)
           ListenableBuilder(
-            listenable: CastManager.activeDevice,
+            listenable: Listenable.merge([
+              CastManager.activeDevice,
+              offlineMode,
+            ]),
             builder: (context, _) {
               final device = CastManager.activeDevice.value;
-              if (device == null && isRadioStation) {
+              if (offlineMode.value || (device == null && isRadioStation)) {
                 return const SizedBox.shrink();
               }
               return PlayerActionButton(

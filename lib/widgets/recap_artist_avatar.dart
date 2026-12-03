@@ -101,14 +101,17 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
           sourceSongId: sourceSongId,
           likedArtists: getLikedArtistItems(),
         );
-        if (!mounted || widget.artist.id != id || widget.artist.name != name) {
+        if (!mounted ||
+            widget.artist.id != id ||
+            widget.artist.name != name ||
+            widget.artist.topSong['ytid']?.toString() != sourceSongId) {
           return;
         }
         if (cached != null) {
           setState(() => _image = cached);
           return;
         }
-        if (id == null) return;
+        if (id == null || offlineMode.value) return;
         final profile = await getArtistProfile(
           id,
           preferredName: name,

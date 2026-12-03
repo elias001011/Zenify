@@ -1248,7 +1248,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           isCurrentSongAtEnd;
 
       if (shouldPlayInsertedSong) {
-        await _playFromQueue(insertIndex, playWhenReady: !castingEnded);
+        await _playFromQueue(
+          insertIndex,
+          playWhenReady: !CastManager.hasActiveSession,
+        );
       } else if (isFirstSong) {
         await _playFromQueue(0, playWhenReady: !CastManager.hasActiveSession);
       }
