@@ -57,6 +57,8 @@ class SearchMix {
     this.artist,
     this.songs = const [],
     this.playlistIds = const [],
+    this.extraPlaylistSongs = const [],
+    this.extraPlaylistIds = const [],
   });
 
   final SearchMixKind kind;
@@ -83,13 +85,22 @@ class SearchMix {
   /// Online YouTube playlist ids when [kind] is [SearchMixKind.query].
   final List<String> playlistIds;
 
+  /// Track lists from matching Zenify automatic playlists when [kind] is
+  /// [SearchMixKind.query].
+  final List<List<Map>> extraPlaylistSongs;
+
+  /// Ids of matching Zenify automatic playlists included in
+  /// [extraPlaylistSongs], for stable widget keys.
+  final List<String> extraPlaylistIds;
+
   /// Stable widget key for this mix.
   String get cacheKey => switch (kind) {
     SearchMixKind.mood => 'mood:$title',
     SearchMixKind.artist =>
       'artist:${artist?['ytid'] ?? artist?['title'] ?? title}',
     SearchMixKind.song => 'song:${songs.firstOrNull?['ytid'] ?? title}',
-    SearchMixKind.query => 'query:$title:${playlistIds.join(',')}',
+    SearchMixKind.query =>
+      'query:$title:${playlistIds.join(',')}:${extraPlaylistIds.join(',')}',
   };
 }
 
@@ -141,7 +152,7 @@ SearchMix? resolveSearchMix({
 
   // Artist match: "Muse", "Daft Punk", "mix the beatles", "músicas radiohead".
   final strippedQuery = _stripFillers(queryTokens);
-  for (final artist in artists.take(3)) {
+  for (final artist in artists) {
     final name = _cleanText(artist['title']);
     if (name == null) continue;
     final artistTokens = _tokens(name);
@@ -204,25 +215,62 @@ SearchMix? resolveSearchMix({
 
   // Dynamic query mix: any free-form theme, mood, era or genre ("chuva
   // noturna", "rock anos 80", "lofi japonês") built from YouTube Music
-  // playlists and matching songs.
+  // playlists, matching Zenify automatic playlists, and matching songs.
   if (!allowQueryMix) return null;
   final playlistIds = <String>[];
+  final extraPlaylistSongs = <List<Map>>[];
+  final extraPlaylistIds = <String>[];
   String? playlistArt;
   for (final playlist in playlists) {
-    final id = _onlinePlaylistId(playlist);
-    if (id == null || playlistIds.contains(id)) continue;
-    playlistIds.add(id);
-    playlistArt ??= _artworkOf(playlist);
-    if (playlistIds.length >= 5) break;
+    if (playlistIds.length < 5) {
+      final id = _onlinePlaylistId(playlist);
+      if (id != null && !playlistIds.contains(id)) {
+        playlistIds.add(id);
+        playlistArt ??= _artworkOf(playlist);
+        continue;
+      }
+    }
+    if (extraPlaylistSongs.length < 3) {
+      final zenify = _zenifyPlaylist(playlist);
+      if (zenify != null && !extraPlaylistIds.contains(zenify.id)) {
+        extraPlaylistIds.add(zenify.id);
+        extraPlaylistSongs.add(zenify.songs);
+        playlistArt ??= _artworkOf(playlist) ?? _artworkOf(zenify.songs.first);
+      }
+    }
+    if (playlistIds.length >= 5 && extraPlaylistSongs.length >= 3) break;
   }
-  if (playlistIds.isEmpty && onlineSongs.isEmpty) return null;
+  if (playlistIds.isEmpty &&
+      extraPlaylistSongs.isEmpty &&
+      onlineSongs.isEmpty) {
+    return null;
+  }
+  final fallbackSongs = onlineSongs.isNotEmpty
+      ? onlineSongs.take(4).toList()
+      : extraPlaylistSongs.expand((list) => list).take(4).toList();
   return SearchMix(
     kind: SearchMixKind.query,
     title: label,
-    artwork: playlistArt ?? _artworkOf(onlineSongs.firstOrNull),
+    artwork: playlistArt ?? _artworkOf(fallbackSongs.firstOrNull),
     playlistIds: playlistIds,
-    songs: onlineSongs.take(4).toList(),
+    extraPlaylistSongs: extraPlaylistSongs,
+    extraPlaylistIds: extraPlaylistIds,
+    songs: fallbackSongs,
   );
+}
+
+({String id, List<Map> songs})? _zenifyPlaylist(Map playlist) {
+  final id = playlist['ytid']?.toString().trim() ?? '';
+  final source = playlist['source']?.toString();
+  if (source != 'zenify' && !id.startsWith('zenify:')) return null;
+  final rawList = playlist['list'];
+  if (rawList is! List || rawList.isEmpty) return null;
+  final tracks = [
+    for (final song in rawList.whereType<Map>())
+      if (_isOnlineSong(song)) song,
+  ];
+  if (tracks.isEmpty) return null;
+  return (id: id.isEmpty ? '${playlist['title'] ?? 'zenify'}' : id, songs: tracks);
 }
 
 bool _isOnlineSong(Map song) {

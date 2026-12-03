@@ -134,6 +134,28 @@ class CastManager {
     return headers.isEmpty ? null : headers;
   }
 
+  /// Picks the closest [CastMediaType] supported by `dart_cast` for
+  /// [pathOrUrl] (file path or stream URL).
+  @visibleForTesting
+  static CastMediaType mediaTypeFor(String pathOrUrl) {
+    final uri = Uri.tryParse(pathOrUrl);
+    final path = (uri?.path ?? pathOrUrl).toLowerCase();
+    final mime = uri?.queryParameters['mime']?.toLowerCase() ?? '';
+    if (path.endsWith('.m3u8') || mime.contains('mpegurl')) {
+      return CastMediaType.hls;
+    }
+    if (path.endsWith('.mkv') ||
+        path.endsWith('.webm') ||
+        mime.contains('webm') ||
+        mime.contains('matroska')) {
+      return CastMediaType.mkv;
+    }
+    if (path.endsWith('.ts') || path.endsWith('.m2ts')) {
+      return CastMediaType.mpegTs;
+    }
+    return CastMediaType.mp4;
+  }
+
   /// Whether a local `playing == true` event should toggle the cast device
   /// instead of merely muting local playback during a track handoff.
   @visibleForTesting
@@ -184,12 +206,15 @@ class CastManager {
   DateTime? _suppressNextLocalPlayUntil;
   bool _loadingMedia = false;
   bool _switchingItem = false;
+  bool _autoAdvanceInFlight = false;
   int _generation = 0;
   int _scanGeneration = 0;
   int _loadGeneration = 0;
   int _switchGeneration = 0;
 
   static const _handoffSuppressWindow = Duration(seconds: 5);
+  static const _connectTimeout = Duration(seconds: 15);
+  static const _loadMediaTimeout = Duration(seconds: 15);
 
   /// Looks for devices for ten seconds. Scanning again replaces the list.
   Future<void> scan() async {
@@ -287,7 +312,9 @@ class CastManager {
       if (generation != _generation) return CastConnectResult.cancelled;
       await _release(resume: false, disposeIfIdle: false);
       if (generation != _generation) return CastConnectResult.cancelled;
-      final session = await _ensureService().connect(device);
+      final session = await _ensureService()
+          .connect(device)
+          .timeout(_connectTimeout);
       if (generation != _generation) {
         unawaited(session.disconnect());
         return CastConnectResult.cancelled;
@@ -324,6 +351,14 @@ class CastManager {
     }
   }
 
+  /// Cancels an in-flight [connect] attempt (e.g. when the dialog closes).
+  void cancelConnect() {
+    if (connecting.value == null) return;
+    _generation++;
+    connecting.value = null;
+    _disposeServiceIfIdle();
+  }
+
   /// Sends the song that is playing to the device, from where it is.
   Future<bool> castCurrent({Duration? from}) async {
     final session = _session;
@@ -352,7 +387,7 @@ class CastManager {
       if (!identical(session, _session) || loadGen != _loadGeneration) {
         return false;
       }
-      await session.loadMedia(media);
+      await session.loadMedia(media).timeout(_loadMediaTimeout);
       return true;
     } catch (e, stackTrace) {
       if (loadGen == _loadGeneration) _castId = null;
@@ -380,7 +415,7 @@ class CastManager {
     if (path != null && await File(path).exists()) {
       return CastMedia.file(
         filePath: path,
-        type: CastMediaType.mp4,
+        type: mediaTypeFor(path),
         title: title,
         imageUrl: image,
         startPosition: start,
@@ -393,7 +428,7 @@ class CastManager {
     final headers = headersForStreamUrl(url, id);
     return CastMedia(
       url: url,
-      type: CastMediaType.mp4,
+      type: mediaTypeFor(url),
       httpHeaders: headers ?? const {},
       title: title,
       imageUrl: image,
@@ -466,7 +501,12 @@ class CastManager {
       unawaited(castCurrent(from: Duration.zero));
       return;
     }
-    unawaited(audioHandler.skipToNext(playWhenReady: false));
+    _autoAdvanceInFlight = true;
+    unawaited(
+      audioHandler.skipToNext(playWhenReady: false).catchError((Object _) {
+        _autoAdvanceInFlight = false;
+      }),
+    );
   }
 
   void _onItem(MediaItem? item) {
@@ -481,10 +521,18 @@ class CastManager {
     if (id == null || id.isEmpty || id == _castId) return;
     final switchGen = ++_switchGeneration;
     _switchingItem = true;
-    // Suppress the first local `playing == true` that `playSong()` may emit
-    // shortly after `castCurrent()` finishes, so it doesn't pause the device.
-    _suppressNextLocalPlayId = id;
-    _suppressNextLocalPlayUntil = DateTime.now().add(_handoffSuppressWindow);
+    // Only manual track picks start local playback and need handoff
+    // suppression; auto-advance uses `playWhenReady: false`, so suppressing
+    // would swallow the user's first manual play/pause tap.
+    final wasAutoAdvance = _autoAdvanceInFlight;
+    _autoAdvanceInFlight = false;
+    if (wasAutoAdvance) {
+      _suppressNextLocalPlayId = null;
+      _suppressNextLocalPlayUntil = null;
+    } else {
+      _suppressNextLocalPlayId = id;
+      _suppressNextLocalPlayUntil = DateTime.now().add(_handoffSuppressWindow);
+    }
     unawaited(audioHandler.pause());
     unawaited(
       castCurrent(from: Duration.zero)
@@ -579,6 +627,7 @@ class CastManager {
     _suppressNextLocalPlayUntil = null;
     _loadingMedia = false;
     _switchingItem = false;
+    _autoAdvanceInFlight = false;
     _loadGeneration++;
     _switchGeneration++;
     await _stateSubscription?.cancel();

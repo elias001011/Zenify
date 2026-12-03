@@ -226,5 +226,52 @@ void main() {
       expect(jp!.kind, SearchMixKind.artist);
       expect(jp.title, '米津玄師');
     });
+
+    test('includes matching Zenify automatic playlists in query mixes', () {
+      final mix = resolveSearchMix(
+        query: 'Mix diário',
+        playlists: [
+          {
+            'ytid': 'zenify:daily',
+            'title': 'Mix diário',
+            'source': 'zenify',
+            'image': 'https://img/daily.jpg',
+            'list': [
+              {'ytid': 's1', 'title': 'Song 1', 'artist': 'Artist 1'},
+              {'ytid': 'local:1', 'title': 'Local', 'artist': 'Artist 2'},
+              {'ytid': 's2', 'title': 'Song 2', 'artist': 'Artist 2'},
+            ],
+          },
+          {'ytid': 'PLyt1', 'title': 'Daily Mix', 'source': 'youtube'},
+        ],
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.query);
+      expect(mix.playlistIds, ['PLyt1']);
+      expect(mix.extraPlaylistIds, ['zenify:daily']);
+      expect(mix.extraPlaylistSongs, hasLength(1));
+      expect(
+        mix.extraPlaylistSongs.first.map((s) => s['ytid']),
+        ['s1', 's2'],
+      );
+      expect(mix.artwork, 'https://img/daily.jpg');
+      expect(mix.songs.map((s) => s['ytid']), ['s1', 's2']);
+    });
+
+    test('matches an online artist even after 3+ library artists', () {
+      final mix = resolveSearchMix(
+        query: 'Muse',
+        artists: [
+          {'ytid': 'UC1', 'title': 'Muse Tribute 1'},
+          {'ytid': 'UC2', 'title': 'Muse Tribute 2'},
+          {'ytid': 'UC3', 'title': 'Muse Tribute 3'},
+          {'ytid': 'UC4', 'title': 'Muse'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(mix, isNotNull);
+      expect(mix!.kind, SearchMixKind.artist);
+      expect(mix.title, 'Muse');
+    });
   });
 }

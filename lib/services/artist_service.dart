@@ -184,6 +184,53 @@ Future<Map<String, dynamic>?> getCachedArtistProfileForSong(
   return cached is Map ? Map<String, dynamic>.from(cached) : null;
 }
 
+int _artistProfileCacheWrites = 0;
+Box? _cachedNameIndexBox;
+int _cachedNameIndexBoxLength = -1;
+int _cachedNameIndexWriteSeq = -1;
+Map<String, String?> _cachedArtistNameImages = const {};
+
+Map<String, String?> _visitedArtistNameImageIndex(Box box) {
+  if (identical(_cachedNameIndexBox, box) &&
+      _cachedNameIndexBoxLength == box.length &&
+      _cachedNameIndexWriteSeq == _artistProfileCacheWrites) {
+    return _cachedArtistNameImages;
+  }
+  const prefix = 'artist_profile_v${artistProfileCacheVersion}_';
+  final matchedIds = <String, String>{};
+  final images = <String, String?>{};
+  for (final key in box.keys) {
+    if (key is! String || !key.startsWith(prefix) || key.endsWith('_date')) {
+      continue;
+    }
+    final raw = box.get(key);
+    if (raw is! Map) continue;
+    final title = normalizeArtistDisplayTitle(
+      raw['title']?.toString() ?? '',
+    ).trim().toLowerCase();
+    if (title.isEmpty) continue;
+    final profileId = raw['ytid']?.toString() ?? key;
+    final previousId = matchedIds[title];
+    if (previousId != null && previousId != profileId) {
+      // Ambiguous homonym across cached channels: never borrow an avatar.
+      images[title] = null;
+      continue;
+    }
+    matchedIds[title] = profileId;
+    if (!images.containsKey(title) || images[title] == null) {
+      final normalized = normalizeArtistThumbnailUrl(raw['image']?.toString());
+      images[title] = normalized != null && normalized.isNotEmpty
+          ? normalized
+          : null;
+    }
+  }
+  _cachedNameIndexBox = box;
+  _cachedNameIndexBoxLength = box.length;
+  _cachedNameIndexWriteSeq = _artistProfileCacheWrites;
+  _cachedArtistNameImages = images;
+  return images;
+}
+
 /// Looks up an artist's cached avatar URL without touching the network:
 /// checks a verified [artistId] in the profile cache and [likedArtists] first;
 /// when no [artistId] is known, checks the song-specific credit cache,
@@ -239,26 +286,7 @@ Future<String?> getCachedArtistImage({
   // unambiguous across cached channels, so homonyms never borrow each other's
   // artwork.
   if (!Hive.isBoxOpen('cache')) return null;
-  const prefix = 'artist_profile_v${artistProfileCacheVersion}_';
-  final box = Hive.box('cache');
-  String? matchedId;
-  String? matchedImage;
-  for (final key in box.keys) {
-    if (key is! String || !key.startsWith(prefix) || key.endsWith('_date')) {
-      continue;
-    }
-    final raw = box.get(key);
-    if (raw is! Map) continue;
-    final title = normalizeArtistDisplayTitle(
-      raw['title']?.toString() ?? '',
-    ).trim().toLowerCase();
-    if (title != normalizedName) continue;
-    final profileId = raw['ytid']?.toString() ?? key;
-    if (matchedId != null && matchedId != profileId) return null;
-    matchedId = profileId;
-    matchedImage ??= validImage(raw['image']);
-  }
-  return matchedImage;
+  return _visitedArtistNameImageIndex(Hive.box('cache'))[normalizedName];
 }
 
 /// Entry point for artist profile: page info, top songs, releases and suggestions.
@@ -517,6 +545,7 @@ Future<void> cacheArtistProfile(Map artist) async {
     _artistProfileCacheKey(artistId),
     Map<String, dynamic>.from(artist),
   );
+  _artistProfileCacheWrites++;
 }
 
 void cacheArtistProfileInBackground(Map artist) {

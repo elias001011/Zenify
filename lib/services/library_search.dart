@@ -21,6 +21,7 @@
 
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
+import 'package:musify/services/moods/moods_service.dart' show moodsService;
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -32,13 +33,31 @@ typedef LibraryMatches = ({
   List<Map> songs,
 });
 
+const _accents = {
+  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
+  'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
+  'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
+  'ç': 'c', 'ñ': 'n',
+};
+
+String _foldSearchText(String text) {
+  final buffer = StringBuffer();
+  for (final rune in text.toLowerCase().runes) {
+    final char = String.fromCharCode(rune);
+    buffer.write(_accents[char] ?? char);
+  }
+  return buffer.toString();
+}
+
 /// Searches the library by title (and artist, for songs). [offlineOnly]
 /// keeps to what plays without a connection.
 LibraryMatches searchLibrary(String query, {bool offlineOnly = false}) {
-  final needle = query.trim().toLowerCase();
+  final needle = _foldSearchText(query.trim());
   bool matches(Object? value) =>
       needle.isNotEmpty &&
-      (value?.toString().toLowerCase().contains(needle) ?? false);
+      (value != null && _foldSearchText(value.toString()).contains(needle));
 
   final offlinePlaylists = offlinePlaylistService.availableOfflinePlaylists
       .whereType<Map>()
@@ -54,6 +73,7 @@ LibraryMatches searchLibrary(String query, {bool offlineOnly = false}) {
     ...offlinePlaylists,
     if (!offlineOnly) ...[
       ...getLikedPlaylistItems(),
+      if (moodsEnabled.value) ...moodsService.cachedPlaylists(),
       // Added YouTube playlists, as far as their details are known.
       ...onlinePlaylists.value.where((p) => addedIds.contains(p['ytid'])),
     ],
@@ -69,10 +89,10 @@ LibraryMatches searchLibrary(String query, {bool offlineOnly = false}) {
 
 /// The library's songs whose title or artist matches [query].
 List<Map> searchLibrarySongs(String query, {bool offlineOnly = false}) {
-  final needle = query.trim().toLowerCase();
+  final needle = _foldSearchText(query.trim());
   if (needle.isEmpty) return const [];
   bool matches(Object? value) =>
-      value?.toString().toLowerCase().contains(needle) ?? false;
+      value != null && _foldSearchText(value.toString()).contains(needle);
   return [
     for (final song in _librarySongs(offlineOnly))
       if (matches(song['title']) || matches(song['artist'])) song,

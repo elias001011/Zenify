@@ -44,7 +44,10 @@ Future<void> showCastDialog(BuildContext context) {
   return showDialog<void>(
     context: context,
     builder: (_) => const _CastDialog(),
-  ).whenComplete(cast.stopScan);
+  ).whenComplete(() {
+    unawaited(cast.stopScan());
+    cast.cancelConnect();
+  });
 }
 
 class _CastDialog extends StatelessWidget {

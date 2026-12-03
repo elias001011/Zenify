@@ -1,4 +1,4 @@
-import 'package:dart_cast/dart_cast.dart' show SessionState;
+import 'package:dart_cast/dart_cast.dart' show CastMediaType, SessionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/services/cast_manager.dart';
 
@@ -136,6 +136,33 @@ void main() {
           switchingItem: false,
         ),
         isFalse,
+      );
+    });
+  });
+
+  group('CastManager.mediaTypeFor', () {
+    test('detects HLS, WebM/MKV, MPEG-TS and defaults to MP4', () {
+      expect(
+        CastManager.mediaTypeFor('https://example.com/live/master.m3u8'),
+        CastMediaType.hls,
+      );
+      expect(
+        CastManager.mediaTypeFor('/music/track.webm'),
+        CastMediaType.mkv,
+      );
+      expect(
+        CastManager.mediaTypeFor(
+          'https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fwebm',
+        ),
+        CastMediaType.mkv,
+      );
+      expect(
+        CastManager.mediaTypeFor('/music/stream.ts'),
+        CastMediaType.mpegTs,
+      );
+      expect(
+        CastManager.mediaTypeFor('/music/track.m4a'),
+        CastMediaType.mp4,
       );
     });
   });

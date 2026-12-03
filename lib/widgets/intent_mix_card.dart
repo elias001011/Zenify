@@ -54,7 +54,8 @@ class _IntentMixCardState extends State<IntentMixCard> {
         widget.mix.kind == SearchMixKind.song) {
       return label;
     }
-    return '${label[0].toUpperCase()}${label.substring(1)}';
+    final chars = label.characters;
+    return '${chars.first.toUpperCase()}${chars.skip(1).string}';
   }
 
   IconData get _fallbackIcon => switch (widget.mix.kind) {
@@ -92,6 +93,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
       ),
       SearchMixKind.query => moodsService.playQueryMix(
         playlistIds: mix.playlistIds,
+        extraPlaylistSongs: mix.extraPlaylistSongs,
         fallbackSongs: mix.songs,
         title: _title,
         playbackRequest: request,

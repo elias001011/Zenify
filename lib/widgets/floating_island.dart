@@ -554,10 +554,18 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
           ),
         ),
         if (page == null)
-          IconButton(
-            icon: const Icon(FluentIcons.dismiss_24_regular),
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            onPressed: _closeSearch,
+          IgnorePointer(
+            ignoring: !_field.isCompleted,
+            child: AnimatedOpacity(
+              opacity: _field.isCompleted ? 1 : 0,
+              duration: _field.isCompleted ? Motion.short : Duration.zero,
+              curve: Motion.curve,
+              child: IconButton(
+                icon: const Icon(FluentIcons.dismiss_24_regular),
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                onPressed: _closeSearch,
+              ),
+            ),
           )
         else
           ValueListenableBuilder<TextEditingValue>(

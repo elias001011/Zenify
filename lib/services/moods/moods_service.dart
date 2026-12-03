@@ -375,11 +375,13 @@ class MoodsService {
   }
 
   /// Starts a dynamic mix for any free-form search query: pools tracks from
-  /// matching YouTube Music [playlistIds] ranked by the user's taste, falling
-  /// back to a radio seeded from [fallbackSongs] when playlists yield too few
-  /// official music tracks.
+  /// matching YouTube Music [playlistIds] and local Zenify playlists
+  /// ([extraPlaylistSongs]) ranked by the user's taste, falling back to a
+  /// radio seeded from [fallbackSongs] when playlists yield too few official
+  /// music tracks.
   Future<bool> playQueryMix({
     required List<String> playlistIds,
+    List<List<Map>> extraPlaylistSongs = const [],
     List<Map> fallbackSongs = const [],
     required String title,
     int? playbackRequest,
@@ -388,21 +390,27 @@ class MoodsService {
     final request = playbackRequest ?? audioHandler.beginPlaybackRequest();
     final generation = _generation;
     final ids = playlistIds.where((id) => id.isNotEmpty).take(5).toList();
-    if (ids.isNotEmpty) {
-      final pool = await _run(_playlistsPoolTask(ids, country)).catchError((
-        Object error,
-        StackTrace stackTrace,
-      ) {
-        if (error is! MoodsCancelled) {
-          logger.log(
-            'Query mix playlists failed for $title',
-            error: error,
-            stackTrace: stackTrace,
-          );
-        }
-        return <Map>[];
-      });
+    if (ids.isNotEmpty || extraPlaylistSongs.isNotEmpty) {
+      final onlineLists = ids.isEmpty
+          ? const <List<Map>>[]
+          : await _run(_playlistsListsTask(ids, country)).catchError((
+              Object error,
+              StackTrace stackTrace,
+            ) {
+              if (error is! MoodsCancelled) {
+                logger.log(
+                  'Query mix playlists failed for $title',
+                  error: error,
+                  stackTrace: stackTrace,
+                );
+              }
+              return const <List<Map>>[];
+            });
       if (!_enabled || generation != _generation) return false;
+      final pool = _aggregatePlaylistLists([
+        ...onlineLists,
+        ...extraPlaylistSongs,
+      ]);
       if (pool.length >= 8 || (pool.isNotEmpty && fallbackSongs.isEmpty)) {
         final songs = await _fromPool(pool, length: 40, random: Random());
         if (!_enabled || generation != _generation) return false;
@@ -794,6 +802,46 @@ class MoodsService {
   Future<List<DetectedGenre>> _detectedGenresIfReady() async =>
       _genresFresh ? detectedGenres() : const [];
 
+  /// All Zenify automatic playlists currently cached on this device (with
+  /// songs), ordered by the home order first. Empty when offline or disabled.
+  List<Map> cachedPlaylists() {
+    if (!_enabled || !Hive.isBoxOpen('cache')) return const [];
+    const prefix = 'moods:playlist:$_playlistPrefix';
+    final byId = <String, Map>{};
+    for (final key in _cache.keys) {
+      if (key is! String || !key.startsWith(prefix)) continue;
+      final id = key.substring('moods:playlist:'.length);
+      final cached = _cachedAutomaticPlaylist(id);
+      if (cached == null) continue;
+      final map = _playlistMap(cached);
+      if ((map['list'] as List).isEmpty) continue;
+      byId[id] = map;
+    }
+    if (byId.isEmpty) return const [];
+    final preferredOrder = [
+      '${_playlistPrefix}daily',
+      '${_playlistPrefix}moment',
+      '${_playlistPrefix}new',
+      '${_playlistPrefix}discoveries',
+      '${_playlistPrefix}most-played',
+      for (final month in _addictionMonths())
+        '${_playlistPrefix}addictions:$month',
+      '${_playlistPrefix}top:ZZ',
+      if (country case final c? when c != 'ZZ') '${_playlistPrefix}top:$c',
+    ];
+    final result = <Map>[];
+    final added = <String>{};
+    for (final id in preferredOrder) {
+      if (byId[id] case final playlist? when added.add(id)) {
+        result.add(playlist);
+      }
+    }
+    for (final entry in byId.entries) {
+      if (added.add(entry.key)) result.add(entry.value);
+    }
+    return result;
+  }
+
   /// What the library shows for a saved playlist without waiting: its last
   /// songs, or just its title when this device never made it (after a
   /// restore or a sync). Opening it makes it.
@@ -1145,8 +1193,8 @@ _Task<List<MusicMood>> _moodsTask(String? country) =>
 _Task<List<Map>> _poolTask(String params, String? country, int count) =>
     (music) => _fetchPool(music, params, country, count);
 
-_Task<List<Map>> _playlistsPoolTask(List<String> ids, String? country) =>
-    (music) => _fetchPlaylistsPool(music, ids, country);
+_Task<List<List<Map>>> _playlistsListsTask(List<String> ids, String? country) =>
+    (music) => _fetchPlaylistsLists(music, ids, country);
 
 _Task<List<Map>> _genresTask(String? country, String language) =>
     (music) => _fetchGenres(music, country, language);
@@ -1189,28 +1237,27 @@ Future<List<Map>> _fetchPool(
   return _aggregatePlaylistLists(lists);
 }
 
-/// Pools official music tracks from explicit YouTube playlist [ids], each
-/// annotated with how many of those playlists list it (`n`).
-Future<List<Map>> _fetchPlaylistsPool(
+/// Fetches official music tracks for each explicit YouTube playlist id in
+/// [ids], keeping one list per playlist for deduplicated pooling.
+Future<List<List<Map>>> _fetchPlaylistsLists(
   MusicClient music,
   List<String> ids,
   String? country,
-) async {
-  final lists = await MoodsService._inBatches(
-    ids,
-    (id) => music
-        .getPlaylistTracks(id, country: country)
-        .then(_songsOf)
-        .catchError((Object _) => <Map>[]),
-  );
-  return _aggregatePlaylistLists(lists);
-}
+) => MoodsService._inBatches(
+  ids,
+  (id) => music
+      .getPlaylistTracks(id, country: country)
+      .then(_songsOf)
+      .catchError((Object _) => <Map>[]),
+);
 
 List<Map> _aggregatePlaylistLists(List<List<Map>> lists) {
   final songs = <String, Map>{};
   for (final list in lists) {
+    final seenInPlaylist = <String>{};
     for (final song in list) {
-      final id = song['ytid'].toString();
+      final id = song['ytid']?.toString() ?? '';
+      if (id.isEmpty || !seenInPlaylist.add(id)) continue;
       final existing = songs[id];
       songs[id] = existing == null
           ? {...song, 'n': 1}
