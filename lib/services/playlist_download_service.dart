@@ -146,6 +146,29 @@ class OfflinePlaylistService {
     return activeDownloads.contains(playlistId);
   }
 
+  /// Marks any user playlist containing [songId] as offline once all of its
+  /// songs are stored locally.
+  void checkPlaylistsContainingSong(String songId) {
+    if (songId.isEmpty) return;
+    final seenIds = <String>{};
+    final sources = <Map>[
+      ...userCustomPlaylists.value.whereType<Map>(),
+      ...userLikedPlaylists.value.whereType<Map>(),
+      for (final folder in userPlaylistFolders.value.whereType<Map>())
+        ...(folder['playlists'] as List? ?? const []).whereType<Map>(),
+      ...playlists.whereType<Map>(),
+    ];
+    for (final playlist in sources) {
+      final id = playlist['ytid']?.toString();
+      if (id == null || !seenIds.add(id)) continue;
+      final list = playlist['list'];
+      if (list is! List || list.isEmpty) continue;
+      if (list.any((s) => s is Map && s['ytid']?.toString() == songId)) {
+        checkAndAutoMarkOffline(playlist);
+      }
+    }
+  }
+
   /// Marks [playlist] offline when all of its songs are available locally.
   void checkAndAutoMarkOffline(Map playlist) {
     final id = playlist['ytid']?.toString();

@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/cast_manager.dart';
+import 'package:musify/services/settings_manager.dart' show offlineMode;
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/formatter.dart';
 
@@ -34,6 +35,7 @@ import 'package:musify/utilities/formatter.dart';
 /// the network: the devices it finds, and the controls of the one that has
 /// the song.
 Future<void> showCastDialog(BuildContext context) {
+  if (offlineMode.value) return Future.value();
   if (!CastManager.hasActiveSession && audioHandler.mediaItem.value == null) {
     showToast(context, context.l10n!.castNothingPlaying);
     return Future.value();
@@ -50,8 +52,31 @@ Future<void> showCastDialog(BuildContext context) {
   });
 }
 
-class _CastDialog extends StatelessWidget {
+class _CastDialog extends StatefulWidget {
   const _CastDialog();
+
+  @override
+  State<_CastDialog> createState() => _CastDialogState();
+}
+
+class _CastDialogState extends State<_CastDialog> {
+  @override
+  void initState() {
+    super.initState();
+    offlineMode.addListener(_onOfflineModeChanged);
+  }
+
+  @override
+  void dispose() {
+    offlineMode.removeListener(_onOfflineModeChanged);
+    super.dispose();
+  }
+
+  void _onOfflineModeChanged() {
+    if (offlineMode.value && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,7 +136,8 @@ class _CastDialog extends StatelessWidget {
                     ),
                   ),
                 for (final device in cast.devices.value)
-                  _DeviceTile(device: device),
+                  if (device.id != cast.active.value?.id)
+                    _DeviceTile(device: device),
                 if (cast.devices.value.isEmpty &&
                     !cast.scanning.value &&
                     cast.active.value == null)
@@ -139,9 +165,18 @@ class _CastDialog extends StatelessWidget {
       ),
       actions: [
         ListenableBuilder(
-          listenable: cast.scanning,
+          listenable: Listenable.merge([
+            cast.scanning,
+            cast.connecting,
+            offlineMode,
+          ]),
           builder: (context, _) => TextButton(
-            onPressed: cast.scanning.value ? null : cast.scan,
+            onPressed:
+                cast.scanning.value ||
+                    cast.connecting.value != null ||
+                    offlineMode.value
+                ? null
+                : cast.scan,
             child: Text(l10n.castScanAgain),
           ),
         ),
@@ -260,10 +295,9 @@ class _ActiveDevice extends StatelessWidget {
             ]),
             builder: (context, _) {
               final total = cast.duration.value.inSeconds;
-              final at = cast.position.value.inSeconds.clamp(
-                0,
-                total > 0 ? total : 1,
-              );
+              final at = total > 0
+                  ? cast.position.value.inSeconds.clamp(0, total)
+                  : 0;
               final playing =
                   cast.state.value == SessionState.playing ||
                   cast.state.value == SessionState.buffering;

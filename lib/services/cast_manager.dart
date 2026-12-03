@@ -53,7 +53,18 @@ enum CastConnectResult { connected, failed, cancelled }
 /// driven from the cast dialog. The player's own bar does not follow the
 /// device yet.
 class CastManager {
-  CastManager._();
+  CastManager._() {
+    offlineMode.addListener(_onOfflineModeChanged);
+  }
+
+  void _onOfflineModeChanged() {
+    if (!offlineMode.value) return;
+    cancelConnect();
+    unawaited(stopScan());
+    if (isCasting || _session != null) {
+      unawaited(disconnect());
+    }
+  }
 
   static CastManager? _instance;
 
@@ -103,7 +114,12 @@ class CastManager {
   );
 
   void _disposeServiceIfIdle() {
-    if (scanning.value || _session != null || connecting.value != null) return;
+    if (scanning.value ||
+        _session != null ||
+        connecting.value != null ||
+        _connectInFlight > 0) {
+      return;
+    }
     final service = _service;
     _service = null;
     if (service != null) {
@@ -207,6 +223,7 @@ class CastManager {
   bool _loadingMedia = false;
   bool _switchingItem = false;
   bool _autoAdvanceInFlight = false;
+  int _connectInFlight = 0;
   int _generation = 0;
   int _scanGeneration = 0;
   int _loadGeneration = 0;
@@ -219,13 +236,16 @@ class CastManager {
   /// Looks for devices for ten seconds. Scanning again replaces the list.
   Future<void> scan() async {
     await stopScan();
+    if (offlineMode.value) return;
     final scanGen = ++_scanGeneration;
     devices.value = const [];
     scanning.value = true;
     await _acquireMulticastLock();
-    if (scanGen != _scanGeneration) {
-      await _releaseMulticastLock();
-      _disposeServiceIfIdle();
+    if (scanGen != _scanGeneration || offlineMode.value) {
+      if (!scanning.value) {
+        await _releaseMulticastLock();
+        _disposeServiceIfIdle();
+      }
       return;
     }
     try {
@@ -304,18 +324,25 @@ class CastManager {
 
   /// Connects to [device] and hands it the song that is playing.
   Future<CastConnectResult> connect(CastDevice device) async {
-    if (connecting.value != null) return CastConnectResult.cancelled;
+    if (offlineMode.value || connecting.value != null) {
+      return CastConnectResult.cancelled;
+    }
     final generation = ++_generation;
+    _connectInFlight++;
     connecting.value = device;
     try {
       await stopScan();
-      if (generation != _generation) return CastConnectResult.cancelled;
+      if (generation != _generation || offlineMode.value) {
+        return CastConnectResult.cancelled;
+      }
       await _release(resume: false, disposeIfIdle: false);
-      if (generation != _generation) return CastConnectResult.cancelled;
+      if (generation != _generation || offlineMode.value) {
+        return CastConnectResult.cancelled;
+      }
       final session = await _ensureService()
           .connect(device)
           .timeout(_connectTimeout);
-      if (generation != _generation) {
+      if (generation != _generation || offlineMode.value) {
         unawaited(session.disconnect());
         return CastConnectResult.cancelled;
       }
@@ -325,11 +352,16 @@ class CastManager {
       _previousState = state.value;
       _listen(session);
       if (await castCurrent()) {
-        return generation == _generation
-            ? CastConnectResult.connected
-            : CastConnectResult.cancelled;
+        if (generation == _generation && !offlineMode.value) {
+          return CastConnectResult.connected;
+        }
+        await _release(resume: false);
+        return CastConnectResult.cancelled;
       }
-      if (generation != _generation) return CastConnectResult.cancelled;
+      if (generation != _generation || offlineMode.value) {
+        await _release(resume: false);
+        return CastConnectResult.cancelled;
+      }
       await disconnect();
       return CastConnectResult.failed;
     } catch (e, stackTrace) {
@@ -344,10 +376,11 @@ class CastManager {
       }
       return CastConnectResult.cancelled;
     } finally {
+      _connectInFlight--;
       if (generation == _generation) {
         connecting.value = null;
-        _disposeServiceIfIdle();
       }
+      _disposeServiceIfIdle();
     }
   }
 
@@ -403,6 +436,7 @@ class CastManager {
     String id,
     Duration start,
   ) async {
+    if (offlineMode.value) return null;
     final art = item.artUri?.toString();
     final image = art != null && art.startsWith('http') ? art : null;
     final artist = item.artist;

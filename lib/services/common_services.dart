@@ -1106,6 +1106,7 @@ Future<void> saveSongFiles(
   userOfflineSongs.value = updated;
   unawaited(addOrUpdateData<List>('userNoBackup', 'offlineSongs', updated));
   unawaited(cacheSponsorBlockSegments(ytid));
+  offlinePlaylistService.checkPlaylistsContainingSong(ytid);
   if (offlinePlaylistService.hasUnavailablePlaylists) {
     unawaited(offlinePlaylistService.validateStoredPlaylists());
   }

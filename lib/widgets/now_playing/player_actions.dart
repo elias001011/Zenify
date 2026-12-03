@@ -221,22 +221,14 @@ class _PlayerActionsState extends State<PlayerActions> {
               onPressed: _toggleLike,
             ),
           ),
-        // Only in the full player: the mini player has no room for it. A radio
-        // station has no end to follow, and a song with no network and no
-        // copy has nothing to send — except while already casting, when the
-        // button must stay reachable to stop it.
-        if (!widget.miniPlayer && supportsCasting)
+        // Only in the full player when online: Cast is disabled in offline
+        // mode, and radio streams have no end to follow.
+        if (!widget.miniPlayer && supportsCasting && online)
           ListenableBuilder(
-            listenable: Listenable.merge([
-              CastManager.activeDevice,
-              _songOfflineStatus,
-            ]),
+            listenable: CastManager.activeDevice,
             builder: (context, _) {
               final device = CastManager.activeDevice.value;
-              final canCastCurrent =
-                  !isRadioStation &&
-                  (online || local || _songOfflineStatus.value);
-              if (device == null && !canCastCurrent) {
+              if (device == null && isRadioStation) {
                 return const SizedBox.shrink();
               }
               return PlayerActionButton(
