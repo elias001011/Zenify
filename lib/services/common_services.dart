@@ -1263,7 +1263,8 @@ Future<bool> _removeSongFromOffline(dynamic songId) async {
   try {
     final ytid = songId.toString();
 
-    await Future.wait([
+    // The paths come from the entry, so they are read before it goes.
+    final deletions = [
       // An older entry may name no path: the file still sits where downloads
       // have always gone for that song.
       for (final (path, description) in [
@@ -1280,19 +1281,18 @@ Future<bool> _removeSongFromOffline(dynamic songId) async {
           'artwork file',
         ),
       ])
-        if (await FilePaths.canDeleteDownload(path))
-          _deleteFileIfExists(File(path), description),
-    ]);
+        if (await FilePaths.canDeleteDownload(path)) (path, description),
+    ];
 
+    // The entry is saved before its files go: an interruption in between
+    // leaves unlisted files, not listed songs without their audio.
     try {
       userOfflineSongs.value = List.from(userOfflineSongs.value)
         ..removeWhere((song) => song['ytid'] == songId);
-      unawaited(
-        addOrUpdateData<List>(
-          'userNoBackup',
-          'offlineSongs',
-          userOfflineSongs.value,
-        ),
+      await addOrUpdateData<List>(
+        'userNoBackup',
+        'offlineSongs',
+        userOfflineSongs.value,
       );
     } catch (e, st) {
       logger.log(
@@ -1300,7 +1300,14 @@ Future<bool> _removeSongFromOffline(dynamic songId) async {
         error: e,
         stackTrace: st,
       );
+      // Kept listed, the files must stay with it.
+      return false;
     }
+
+    await Future.wait([
+      for (final (path, description) in deletions)
+        _deleteFileIfExists(File(path), description),
+    ]);
 
     return true;
   } catch (e, stackTrace) {

@@ -309,6 +309,10 @@ void main() {
           ),
         );
         await removed.future;
+        // The files go right after the saved list does.
+        for (var i = 0; i < 100 && files.any((f) => f.existsSync()); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
       } finally {
         userOfflineSongs.removeListener(onOfflineChanged);
       }

@@ -423,10 +423,7 @@ class OfflinePlaylistService {
     ]);
 
     try {
-      await FilePaths.deleteDownloadedFiles(userOfflineSongs.value);
-
-      await FilePaths.ensureDirectoriesExist();
-
+      final removed = List<Map>.from(userOfflineSongs.value);
       userOfflineSongs.value = [];
 
       _unavailablePlaylists.clear();
@@ -439,8 +436,13 @@ class OfflinePlaylistService {
       downloadProgressNotifiers.clear();
       activeDownloads.clear();
 
-      unawaited(addOrUpdateData<List>('userNoBackup', 'offlineSongs', []));
-      unawaited(addOrUpdateData<List>('userNoBackup', 'offlinePlaylists', []));
+      await addOrUpdateData<List>('userNoBackup', 'offlineSongs', []);
+      await addOrUpdateData<List>('userNoBackup', 'offlinePlaylists', []);
+
+      // The lists are saved first: an interruption leaves unlisted files, not
+      // listed songs without their audio.
+      await FilePaths.deleteDownloadedFiles(removed);
+      await FilePaths.ensureDirectoriesExist();
 
       logger.log('All downloads deleted successfully');
     } catch (e, stackTrace) {
