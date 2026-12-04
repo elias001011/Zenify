@@ -12,10 +12,15 @@ class ZenifyConnectCastSession extends CastSession {
     this.peer,
     this._service, {
     required this.onEntryChanged,
+    this.onTrackCompleted,
+    this._speed = 1,
+    this._repeat = AudioServiceRepeatMode.none,
   }) : super(deviceFor(peer));
 
   final ZenifyConnectPeer peer;
   final void Function(ZenifyConnectCastSession, String) onEntryChanged;
+  final void Function(ZenifyConnectCastSession, {required bool queueEnded})?
+  onTrackCompleted;
   final ZenifyConnectService _service;
 
   static final _youtubeId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -46,7 +51,16 @@ class ZenifyConnectCastSession extends CastSession {
   int _revision = 0;
   int _failedPolls = 0;
   List<MediaItem> _queue = [];
+  List<MediaItem> _sourceQueue = const [];
   String? _lastEntryId;
+  int? _completedTracks;
+  bool queueEnded = false;
+  double _speed;
+  AudioServiceRepeatMode _repeat;
+  double? _receiverSpeed;
+
+  double get playbackSpeed => _receiverSpeed ?? 1.0;
+
   Future<void> _commandTail = Future.value();
 
   @override
@@ -65,12 +79,10 @@ class ZenifyConnectCastSession extends CastSession {
     }
   }
 
-  Future<void> loadQueue(
+  (List<MediaItem>, int) _queueWindow(
     List<MediaItem> source,
-    MediaItem current, {
-    required Duration from,
-    required bool playing,
-  }) {
+    MediaItem current,
+  ) {
     final playable = source.where(supports).toList();
     var index = playable.indexWhere((item) => item.id == current.id);
     if (index < 0) {
@@ -89,24 +101,37 @@ class ZenifyConnectCastSession extends CastSession {
         .skip(offset)
         .take(ZenifyConnectService.maxQueueItems)
         .toList(growable: false);
+    return (tracks, index - offset);
+  }
+
+  List<Map<String, dynamic>> _encodeQueue(List<MediaItem> tracks) => [
+    for (final item in tracks)
+      {
+        'ytid': item.extras!['ytid'].toString(),
+        'title': item.title,
+        'artist': item.artist,
+        'album': item.album,
+        if (item.duration case final length?) 'duration': length.inSeconds,
+      },
+  ];
+
+  Future<void> loadQueue(
+    List<MediaItem> source,
+    MediaItem current, {
+    required Duration from,
+    required bool playing,
+  }) {
+    final (tracks, index) = _queueWindow(source, current);
     return _run(() async {
       stateMachine.transitionTo(SessionState.loading);
-      final queue = [
-        for (final item in tracks)
-          <String, dynamic>{
-            'ytid': item.extras!['ytid'].toString(),
-            'title': item.title,
-            'artist': item.artist,
-            'album': item.album,
-            if (item.duration case final length?) 'duration': length.inSeconds,
-          },
-      ];
+      final queue = _encodeQueue(tracks);
       Future<ZenifyConnectState> send() => _service.play(
         peer,
         queue: queue,
-        index: index - offset,
+        index: index,
         position: from,
         playing: playing,
+        options: (speed: _speed, repeat: _repeat),
       );
       _handoffInFlight = true;
       late final ZenifyConnectState reply;
@@ -129,6 +154,7 @@ class ZenifyConnectCastSession extends CastSession {
       }
       _hasLoaded = true;
       _queue = tracks;
+      _sourceQueue = source;
       if (!_closed) {
         _apply(reply);
         _polling ??= Timer.periodic(
@@ -137,6 +163,50 @@ class ZenifyConnectCastSession extends CastSession {
         );
       }
     });
+  }
+
+  Future<void> syncQueue(List<MediaItem> source, MediaItem current) async {
+    if (_completedTracks == null ||
+        !supports(current) ||
+        _sameEntries(_sourceQueue, source)) {
+      return;
+    }
+    await _run(() async {
+      if (current.id != _lastEntryId || _sameEntries(_sourceQueue, source)) {
+        return;
+      }
+      final (tracks, index) = _queueWindow(source, current);
+      if (_sameEntries(_queue, tracks)) {
+        _sourceQueue = source;
+        return;
+      }
+      final previousIndex = _queue.indexWhere((item) => item.id == current.id);
+      if (previousIndex < 0) return;
+      try {
+        final reply = await _service.syncQueue(
+          peer,
+          queue: _encodeQueue(tracks),
+          index: index,
+          previousIndex: previousIndex,
+        );
+        if (!_closed) {
+          _queue = tracks;
+          _sourceQueue = source;
+          _apply(reply);
+        }
+      } on ZenifyConnectException catch (error) {
+        if (error.code != 'queue_moved') rethrow;
+      }
+    });
+  }
+
+  bool _sameEntries(List<MediaItem> first, List<MediaItem> second) {
+    if (identical(first, second)) return true;
+    if (first.length != second.length) return false;
+    for (var i = 0; i < first.length; i++) {
+      if (first[i].id != second[i].id) return false;
+    }
+    return true;
   }
 
   Future<void> _run(Future<void> Function() operation) {
@@ -175,6 +245,11 @@ class ZenifyConnectCastSession extends CastSession {
   }
 
   void _apply(ZenifyConnectState reply) {
+    final previousCompleted = _completedTracks;
+    final reachedEnd = reply.queueEnded && !queueEnded;
+    _completedTracks = reply.completedTracks;
+    queueEnded = reply.queueEnded;
+    _receiverSpeed = reply.speed;
     final index = reply.index;
     if (index >= 0 && index < _queue.length) {
       final entry = _queue[index];
@@ -188,6 +263,11 @@ class ZenifyConnectCastSession extends CastSession {
     final next = reply.playing ? SessionState.playing : SessionState.paused;
     // The receiver can switch playing/paused while keeping the queue.
     if (stateMachine.canTransitionTo(next)) stateMachine.transitionTo(next);
+    if (reachedEnd ||
+        (previousCompleted != null &&
+            reply.completedTracks != previousCompleted)) {
+      onTrackCompleted?.call(this, queueEnded: reachedEnd);
+    }
   }
 
   Future<void> _control(ZenifyConnectCommand command, {Duration? position}) =>
@@ -208,6 +288,31 @@ class ZenifyConnectCastSession extends CastSession {
   @override
   Future<void> seek(Duration position) =>
       _control(ZenifyConnectCommand.seek, position: position);
+
+  Future<void> setPlaybackOptions({
+    double? speed,
+    AudioServiceRepeatMode? repeat,
+  }) {
+    if (speed != null) _speed = speed;
+    if (repeat != null) _repeat = repeat;
+    return _run(() async {
+      // Older v1 receivers omit speed from their state.
+      if (_receiverSpeed == null) return;
+      final reply = await _service.setPlaybackOptions(peer, (
+        speed: speed,
+        repeat: repeat,
+      ));
+      if (!_closed) _apply(reply);
+    });
+  }
+
+  Future<void> setSleepAtTrackEnd(bool enabled) {
+    if (_completedTracks == null) return Future.value();
+    return _run(() async {
+      final reply = await _service.setSleepAtTrackEnd(peer, enabled);
+      if (!_closed) _apply(reply);
+    });
+  }
 
   @override
   Future<void> disconnect() async {

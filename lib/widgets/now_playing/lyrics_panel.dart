@@ -159,7 +159,8 @@ class _LyricsPanelState extends State<LyricsPanel> {
       lines,
       targetLanguage: target.language,
       cacheKey: target.cacheKey,
-      shouldContinue: () => !offlineMode.value,
+      shouldContinue: () =>
+          mounted && generation == _translationGen && !offlineMode.value,
     );
     if (!mounted || generation != _translationGen) return;
     setState(() {

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive_ce.dart';
@@ -78,6 +79,9 @@ class ZenifyConnectState {
     required this.duration,
     required this.playing,
     this.ytid,
+    this.completedTracks,
+    this.queueEnded = false,
+    this.speed,
   });
 
   final int index;
@@ -85,6 +89,9 @@ class ZenifyConnectState {
   final Duration duration;
   final bool playing;
   final String? ytid;
+  final int? completedTracks;
+  final bool queueEnded;
+  final double? speed;
 
   Map<String, dynamic> _toMap() => {
     'index': index,
@@ -92,16 +99,21 @@ class ZenifyConnectState {
     'duration': duration.inMilliseconds,
     'playing': playing,
     'ytid': ytid,
+    if (completedTracks != null) 'completedTracks': completedTracks,
+    if (queueEnded) 'queueEnded': true,
+    if (speed != null) 'speed': speed,
   };
 
   static ZenifyConnectState _fromMap(Map<String, dynamic> value) {
     final index = value['index'];
     final id = value['ytid'];
     final playing = value['playing'];
+    final completed = value['completedTracks'];
     if (index is! int ||
         index < -1 ||
         index >= ZenifyConnectService.maxQueueItems ||
         playing is! bool ||
+        (completed != null && (completed is! int || completed < 0)) ||
         (id != null && (id is! String || !_youtubeIdPattern.hasMatch(id)))) {
       throw const FormatException('Invalid Zenify Connect playback state');
     }
@@ -111,6 +123,9 @@ class ZenifyConnectState {
       duration: Duration(milliseconds: _milliseconds(value['duration'])),
       playing: playing,
       ytid: id as String?,
+      completedTracks: completed as int?,
+      queueEnded: value['queueEnded'] == true,
+      speed: _playbackSpeed(value['speed']),
     );
   }
 }
@@ -132,6 +147,75 @@ abstract interface class ZenifyConnectReceiver {
   });
 
   FutureOr<ZenifyConnectState> state();
+}
+
+typedef ZenifyConnectPlaybackOptions = ({
+  double? speed,
+  AudioServiceRepeatMode? repeat,
+});
+
+double? _playbackSpeed(Object? value) =>
+    value is num && value.isFinite && value >= 0.25 && value <= 3
+    ? value.toDouble()
+    : null;
+
+Map<String, dynamic> _encodePlaybackOptions(
+  ZenifyConnectPlaybackOptions options,
+) => {
+  if (options.speed case final speed?) 'speed': speed,
+  if (options.repeat case final repeat?) 'repeat': repeat.name,
+};
+
+ZenifyConnectPlaybackOptions? _decodePlaybackOptions(Object? value) {
+  if (value == null) return null;
+  final options = _jsonObject(value);
+  final speed = _playbackSpeed(options['speed']);
+  final repeat = AudioServiceRepeatMode.values
+      .where((mode) => mode.name == options['repeat'])
+      .firstOrNull;
+  if ((options.containsKey('speed') && speed == null) ||
+      (options.containsKey('repeat') && repeat == null) ||
+      (speed == null && repeat == null)) {
+    throw const ZenifyConnectException('invalid_playback_options');
+  }
+  return (speed: speed, repeat: repeat);
+}
+
+abstract interface class ZenifyConnectOptionsReceiver
+    implements ZenifyConnectReceiver {
+  @override
+  Future<ZenifyConnectState> play({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool updating,
+    required bool Function() stillValid,
+    ZenifyConnectPlaybackOptions? options,
+  });
+
+  Future<ZenifyConnectState> setPlaybackOptions(
+    ZenifyConnectPlaybackOptions options, {
+    required bool Function() stillValid,
+  });
+
+  void releasePlaybackOptions();
+}
+
+abstract interface class ZenifyConnectSleepReceiver {
+  ZenifyConnectState setSleepAtTrackEnd(
+    bool enabled, {
+    required bool Function() stillValid,
+  });
+}
+
+abstract interface class ZenifyConnectQueueReceiver {
+  ZenifyConnectState syncQueue({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required int previousIndex,
+    required bool Function() stillValid,
+  });
 }
 
 class ZenifyConnectException implements Exception {
@@ -261,6 +345,8 @@ class ZenifyConnectService {
   String? _epoch;
   String? _scanNonce;
   bool _discover = false;
+  bool _discoverOnDemand = false;
+  int _discoveryViews = 0;
   bool _receive = false;
   bool _configured = false;
   int _generation = 0;
@@ -302,6 +388,7 @@ class ZenifyConnectService {
     required bool discover,
     required bool receive,
     required String name,
+    bool discoverOnDemand = false,
     ZenifyConnectReceiver? receiver,
     _ApprovePairing? approvePairing,
     _ApprovePairing? approveOutgoing,
@@ -314,7 +401,9 @@ class ZenifyConnectService {
     _canReceive = canReceive;
     final wantDiscover = discover && isSupportedPlatform;
     final wantReceive = receive && isSupportedPlatform && receiver != null;
+    _discoverOnDemand = discoverOnDemand;
     if (_configured && _discover == wantDiscover && _receive == wantReceive) {
+      _syncDiscoveryPolling();
       return _lifecycle;
     }
 
@@ -425,12 +514,51 @@ class ZenifyConnectService {
         ..idleTimeout = _ioTimeout
         ..findProxy = (_) => 'DIRECT';
       socket.listen(_receiveDiscovery);
-      _discoveryTimer = Timer.periodic(
-        const Duration(seconds: 3),
-        (_) => unawaited(_broadcast(socket)),
-      );
-      await _broadcast(socket);
+      _syncDiscoveryPolling();
     }
+  }
+
+  /// Keeps the device list fresh until the returned callback is called.
+  VoidCallback openDiscoveryView() {
+    _discoveryViews++;
+    _syncDiscoveryPolling();
+    var closed = false;
+    return () {
+      if (closed) return;
+      closed = true;
+      _discoveryViews--;
+      _syncDiscoveryPolling();
+    };
+  }
+
+  // Active sends still need fresh announcements to track the receiver's
+  // address and epoch, even after dismissing the picker.
+  bool get _wantsDiscovery =>
+      !_discoverOnDemand || _discoveryViews > 0 || hasOutgoingSession;
+
+  void _syncDiscoveryPolling() {
+    final socket = _senderSocket;
+    if (socket == null || !_wantsDiscovery) {
+      _stopDiscoveryPolling();
+      return;
+    }
+    if (_discoveryTimer != null) return;
+    _discoveryTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (_wantsDiscovery) {
+        unawaited(_broadcast(socket));
+      } else {
+        _stopDiscoveryPolling();
+      }
+    });
+    unawaited(_broadcast(socket));
+  }
+
+  void _stopDiscoveryPolling() {
+    _scanNonce = null;
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
+    _discovered.clear();
+    if (_peers.value.isNotEmpty) _peers.value = [];
   }
 
   Future<void> _stopNetwork() async {
@@ -442,9 +570,6 @@ class ZenifyConnectService {
     _server = null;
     _multicast = null;
     _epoch = null;
-    _scanNonce = null;
-    _discoveryTimer?.cancel();
-    _discoveryTimer = null;
     _receiverSocket?.close();
     _receiverSocket = null;
     _senderSocket?.close();
@@ -456,8 +581,7 @@ class ZenifyConnectService {
     _lastPairStart.clear();
     _seenNonces.clear();
     _cancelledHandoffs.clear();
-    _discovered.clear();
-    if (_peers.value.isNotEmpty) _peers.value = [];
+    _stopDiscoveryPolling();
     _end(_incomingApproval);
     _end(_outgoingApproval);
     releaseReceiverSession();
@@ -495,6 +619,7 @@ class ZenifyConnectService {
       _isLanAddress(address, allowLoopback: _testAddress != null);
 
   Future<void> _broadcast(RawDatagramSocket socket) async {
+    final timer = _discoveryTimer;
     _discovered.removeWhere(
       (_, device) => !device.expires.isAfter(DateTime.now()),
     );
@@ -521,7 +646,11 @@ class ZenifyConnectService {
       }
       if (destinations.isNotEmpty) destinations.add('255.255.255.255');
     }
-    if (!identical(socket, _senderSocket)) return;
+    if (!identical(socket, _senderSocket) ||
+        !identical(timer, _discoveryTimer) ||
+        !_wantsDiscovery) {
+      return;
+    }
     final nonce = _scanNonce = _newId();
     final query = utf8.encode('$_protocol;find;$nonce');
     for (final host in destinations) {
@@ -1162,12 +1291,17 @@ class ZenifyConnectService {
     _outgoingGeneration++;
   }
 
+  ZenifyConnectOptionsReceiver? _ownedOptionsReceiver;
+
   void releaseReceiverSession() {
     _incomingLease?.cancel();
     _incomingLease = null;
     _incomingOwner = null;
     _incomingHandoff = null;
     _incomingGeneration++;
+    final receiver = _ownedOptionsReceiver;
+    _ownedOptionsReceiver = null;
+    receiver?.releasePlaybackOptions();
   }
 
   Future<ZenifyConnectState> play(
@@ -1176,6 +1310,7 @@ class ZenifyConnectService {
     required int index,
     required Duration position,
     required bool playing,
+    ZenifyConnectPlaybackOptions? options,
   }) async {
     final peer = _currentPeer(requested);
     final tracks = _queue(queue);
@@ -1200,6 +1335,7 @@ class ZenifyConnectService {
         'position': _milliseconds(position.inMilliseconds),
         'playing': playing,
         'updating': updating,
+        if (options != null) 'options': _encodePlaybackOptions(options),
       }, id: requestId);
     } on Object {
       if (commandGeneration == _outgoingGeneration) await cancelHandoff(peer);
@@ -1245,6 +1381,34 @@ class ZenifyConnectService {
       if (command == ZenifyConnectCommand.stop) releaseOutgoingSession(peer);
     }
   }
+
+  Future<ZenifyConnectState> setPlaybackOptions(
+    ZenifyConnectPeer requested,
+    ZenifyConnectPlaybackOptions options,
+  ) => _sendCommand(_ownedPeer(requested), '/remote/control', {
+    'command': 'playbackOptions',
+    'options': _encodePlaybackOptions(options),
+  });
+
+  Future<ZenifyConnectState> setSleepAtTrackEnd(
+    ZenifyConnectPeer requested,
+    bool enabled,
+  ) => _sendCommand(_ownedPeer(requested), '/remote/control', {
+    'command': 'sleepAtTrackEnd',
+    'enabled': enabled,
+  });
+
+  Future<ZenifyConnectState> syncQueue(
+    ZenifyConnectPeer requested, {
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required int previousIndex,
+  }) => _sendCommand(_ownedPeer(requested), '/remote/control', {
+    'command': 'syncQueue',
+    'queue': _queue(queue),
+    'index': index,
+    'previousIndex': previousIndex,
+  });
 
   Future<ZenifyConnectState> state(ZenifyConnectPeer requested) =>
       _sendCommand(_ownedPeer(requested), '/remote/state', const {});
@@ -1637,14 +1801,28 @@ class ZenifyConnectService {
         _incomingHandoff = nonce;
         _incomingLease?.cancel();
         try {
-          final state = await receiver.play(
-            queue: queue,
-            index: index,
-            position: position,
-            playing: playing,
-            updating: updating,
-            stillValid: stillValid,
-          );
+          final ZenifyConnectState state;
+          if (receiver is ZenifyConnectOptionsReceiver) {
+            _ownedOptionsReceiver = receiver;
+            state = await receiver.play(
+              queue: queue,
+              index: index,
+              position: position,
+              playing: playing,
+              updating: updating,
+              stillValid: stillValid,
+              options: _decodePlaybackOptions(payload['options']),
+            );
+          } else {
+            state = await receiver.play(
+              queue: queue,
+              index: index,
+              position: position,
+              playing: playing,
+              updating: updating,
+              stillValid: stillValid,
+            );
+          }
           if (!stillValid())
             throw const ZenifyConnectException('not_controlling');
           _refreshLease();
@@ -1665,6 +1843,49 @@ class ZenifyConnectService {
       if (!stillValid()) throw const ZenifyConnectException('not_controlling');
       _refreshLease();
       if (path == '/remote/state') return receiver.state();
+      if (payload['command'] == 'playbackOptions' &&
+          receiver is ZenifyConnectOptionsReceiver) {
+        final options = _decodePlaybackOptions(payload['options']);
+        if (options == null) {
+          throw const ZenifyConnectException('invalid_playback_options');
+        }
+        final state = await receiver.setPlaybackOptions(
+          options,
+          stillValid: stillValid,
+        );
+        if (!stillValid()) {
+          throw const ZenifyConnectException('not_controlling');
+        }
+        return state;
+      }
+      final enabled = payload['enabled'];
+      if (payload['command'] == 'sleepAtTrackEnd' &&
+          receiver is ZenifyConnectSleepReceiver &&
+          enabled is bool) {
+        return (receiver as ZenifyConnectSleepReceiver).setSleepAtTrackEnd(
+          enabled,
+          stillValid: stillValid,
+        );
+      }
+      if (payload['command'] == 'syncQueue' &&
+          receiver is ZenifyConnectQueueReceiver) {
+        final queue = _queue(payload['queue']);
+        final index = payload['index'];
+        final previousIndex = payload['previousIndex'];
+        if (index is! int ||
+            index < 0 ||
+            index >= queue.length ||
+            previousIndex is! int ||
+            previousIndex < 0) {
+          throw const ZenifyConnectException('invalid_queue');
+        }
+        return (receiver as ZenifyConnectQueueReceiver).syncQueue(
+          queue: queue,
+          index: index,
+          previousIndex: previousIndex,
+          stillValid: stillValid,
+        );
+      }
       final command = ZenifyConnectCommand.values
           .where((command) => command._wireName == payload['command'])
           .firstOrNull;

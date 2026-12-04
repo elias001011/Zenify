@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart' show userOfflineSongs;
+import 'package:musify/services/queue_persistence_service.dart';
 import 'package:musify/services/settings_manager.dart' show offlineMode;
 
 import 'support/app_harness.dart';
@@ -114,6 +116,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   useAppSettings(inMemory: true);
 
+  setUp(() async {
+    await Hive.box('userNoBackup').deleteAll([
+      QueuePersistenceService.queueKey,
+      QueuePersistenceService.positionKey,
+    ]);
+  });
+
   test('an expired handoff leaves the current queue intact', () async {
     offlineMode.value = false;
     final handler = _AudioHandler();
@@ -126,6 +135,7 @@ void main() {
     ];
     addTearDown(() async {
       userOfflineSongs.value = [];
+      await handler.persistPlaybackState();
       await handler.audioPlayer.dispose();
       await directory.delete(recursive: true);
     });

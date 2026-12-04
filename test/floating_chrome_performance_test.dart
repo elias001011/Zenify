@@ -1,12 +1,10 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:musify/screens/search_page.dart' show searchHistoryNotifier;
+import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/settings_manager.dart';
-import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/floating_surface.dart';
 
 import 'support/app_harness.dart';
@@ -74,63 +72,39 @@ void main() {
   );
 
   testWidgets(
-    'floating search shares its backdrop and stays above the keyboard',
+    'search has one floating backdrop and keeps its history above the keyboard',
     (tester) async {
       final previousHistory = searchHistoryNotifier.value;
       addTearDown(() => searchHistoryNotifier.value = previousHistory);
-      searchHistoryNotifier.value = [
-        'Night drive',
-        'Night moves',
-        'Night lights',
-        'Night walk',
-        'Night shift',
-      ];
+      searchHistoryNotifier.value = ['Night drive', 'Night moves'];
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(420, 600);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetViewInsets);
-      await tester.pumpWidget(
-        localizedApp(const IslandScaffold(title: 'Home', body: SizedBox())),
-      );
-      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpWidget(localizedApp(const SearchPage(autofocus: true)));
       await tester.pumpAndSettle();
-      final filters = tester
-          .renderObjectList<RenderBackdropFilter>(find.byType(BackdropFilter))
-          .toList();
-      expect(filters, hasLength(2));
-      expect(filters.first.backdropKey, isNotNull);
-      expect(filters.first.backdropKey, same(filters.last.backdropKey));
 
-      await tester.enterText(find.byType(TextField), 'night');
-      await tester.pump();
-      final history = find.byType(ListView);
-      final builtHistory = tester.widget<ListView>(history);
-      tester.widget<TextField>(find.byType(TextField)).controller!.selection =
-          const TextSelection.collapsed(offset: 1);
-      await tester.pump();
-      expect(tester.widget<ListView>(history), same(builtHistory));
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      expect(find.text('Night drive'), findsOneWidget);
 
       const keyboardHeight = 490.0;
       tester.view.viewInsets = const FakeViewPadding(bottom: keyboardHeight);
       await tester.pumpAndSettle();
-      expect(tester.getBottomLeft(history).dy, lessThan(600 - keyboardHeight));
+      final history = find.ancestor(
+        of: find.text('Night drive'),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(history, findsOneWidget);
+      expect(
+        tester.getBottomLeft(history).dy,
+        lessThanOrEqualTo(600 - keyboardHeight),
+      );
 
       floatingEffect.value = FloatingEffect.translucent;
       await tester.pumpAndSettle();
-      final surfaces = find.byType(FloatingSurface);
-      expect(surfaces, findsNWidgets(2));
-      double opacity(Finder surface) => tester
-          .widget<Material>(
-            find.descendant(of: surface, matching: find.byType(Material)).first,
-          )
-          .color!
-          .a;
-      final dark =
-          Theme.of(tester.element(surfaces.first)).brightness ==
-          Brightness.dark;
-      expect(opacity(surfaces.first), closeTo(dark ? 0.94 : 0.95, 0.001));
-      expect(opacity(surfaces.last), closeTo(dark ? 0.90 : 0.92, 0.001));
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
     },
   );
 }

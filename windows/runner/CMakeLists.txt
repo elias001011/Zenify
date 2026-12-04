@@ -32,6 +32,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTT
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_PATCH=${FLUTTER_VERSION_PATCH}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTTER_VERSION_BUILD}")
 
+# The release label can append a fourth component to Flutter's pub version.
+if("$ENV{ZENIFY_VERSION}" MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$")
+  string(REPLACE "." "," ZENIFY_VERSION_NUMBER "$ENV{ZENIFY_VERSION}")
+  target_compile_definitions(${BINARY_NAME} PRIVATE
+    "ZENIFY_VERSION_STRING=\"$ENV{ZENIFY_VERSION}\""
+    "ZENIFY_VERSION_NUMBER=${ZENIFY_VERSION_NUMBER}"
+  )
+endif()
+
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 

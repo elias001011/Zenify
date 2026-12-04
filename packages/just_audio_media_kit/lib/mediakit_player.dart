@@ -197,13 +197,18 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _dataController.add(PlayerDataMessage(volume: volume / 100.0));
       }),
       _player.stream.completed.listen((completed) {
-        _bufferedPosition = _position = Duration.zero;
         if (completed &&
             // is at the end of the [Playlist]
             _currentIndex == _player.state.playlist.medias.length - 1 &&
             // is not looping (technically this shouldn't be fired if the player is looping)
             _player.state.playlistMode == PlaylistMode.none) {
+          _bufferedPosition = _position = Duration.zero;
           _processingState = ProcessingStateMessage.completed;
+        } else if (!completed &&
+            _mediaOpened &&
+            _processingState == ProcessingStateMessage.completed) {
+          // Seeking back into the open track leaves EOF without reloading it.
+          _processingState = ProcessingStateMessage.ready;
         }
         _errorCode = null;
         _errorMessage = null;

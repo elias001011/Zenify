@@ -249,6 +249,8 @@ class NavigationManager {
                         ? const OfflineSearchPlaceholder()
                         : SearchPage(
                             initialQuery: state.uri.queryParameters['q'],
+                            autofocus:
+                                state.uri.queryParameters['focus'] == '1',
                           );
                   },
                 ),

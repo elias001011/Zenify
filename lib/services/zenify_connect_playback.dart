@@ -1,14 +1,23 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/zenify_connect_service.dart';
 
 /// Translates authenticated Connect requests into local player operations.
-class ZenifyConnectPlayback implements ZenifyConnectReceiver {
-  ZenifyConnectPlayback(this._handler);
+class ZenifyConnectPlayback
+    implements
+        ZenifyConnectOptionsReceiver,
+        ZenifyConnectSleepReceiver,
+        ZenifyConnectQueueReceiver {
+  ZenifyConnectPlayback(this._handler, {ZenifyConnectService? service})
+    : _service = service ?? ZenifyConnectService.instance {
+    _handler.zenifyConnectOwnsQueue = _ownsQueue;
+  }
 
   final MusifyAudioHandler _handler;
+  final ZenifyConnectService _service;
   static final _videoId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
   List<MediaItem>? _acceptedQueue;
 
@@ -23,22 +32,26 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
     }
   }
 
-  void _checkQueue() {
+  bool _ownsQueue() => _service.hasIncomingSession && _matchesQueue();
+
+  bool _matchesQueue() {
     final accepted = _acceptedQueue;
     final current = _handler.queue.value;
-    if (identical(accepted, current)) return;
-    if (accepted != null && accepted.length == current.length) {
-      var i = 0;
-      while (i < accepted.length && accepted[i].id == current[i].id) {
-        i++;
+    if (accepted == null || accepted.length != current.length) return false;
+    if (!identical(accepted, current)) {
+      for (var i = 0; i < accepted.length; i++) {
+        if (accepted[i].id != current[i].id) return false;
       }
-      if (i == accepted.length) {
-        _acceptedQueue = current;
-        return;
-      }
+      _acceptedQueue = current;
     }
+    return _handler.mediaItem.value?.id ==
+        current.elementAtOrNull(_handler.currentQueueIndex)?.id;
+  }
+
+  void _checkQueue() {
+    if (_matchesQueue()) return;
     _acceptedQueue = null;
-    ZenifyConnectService.instance.releaseReceiverSession();
+    _service.releaseReceiverSession();
     throw StateError('The receiver queue changed locally');
   }
 
@@ -72,6 +85,7 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
     required bool playing,
     required bool updating,
     required bool Function() stillValid,
+    ZenifyConnectPlaybackOptions? options,
   }) async {
     _checkAvailable(stillValid);
     if (updating) _checkQueue();
@@ -79,12 +93,19 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
       queue.map(_track).toList(),
       index: index,
       position: position,
-      playing: playing,
+      playing: playing && options == null,
       stillValid: stillValid,
     );
     if (!loaded) throw StateError('The receiver could not load this queue');
     _checkAvailable(stillValid);
+    if (!updating) _handler.zenifyConnectSleepAtTrackEnd = false;
     _acceptedQueue = _handler.queue.value;
+    if (options != null) {
+      await setPlaybackOptions(options, stillValid: stillValid);
+      _checkAvailable(stillValid);
+      _checkQueue();
+      if (playing) await _handler.play();
+    }
     return state();
   }
 
@@ -101,10 +122,10 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
         if (_handler.playbackState.value.playing) {
           await _handler.pause();
         } else {
-          await _handler.play();
+          await _play();
         }
       case ZenifyConnectCommand.play:
-        await _handler.play();
+        await _play();
       case ZenifyConnectCommand.pause:
         await _handler.pause();
       case ZenifyConnectCommand.skipNext:
@@ -130,10 +151,67 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
   }
 
   @override
+  Future<ZenifyConnectState> setPlaybackOptions(
+    ZenifyConnectPlaybackOptions options, {
+    required bool Function() stillValid,
+  }) async {
+    _checkAvailable(stillValid);
+    _checkQueue();
+    await _handler.setZenifyConnectPlaybackOptions(
+      speed: options.speed,
+      repeat: options.repeat,
+    );
+    _checkAvailable(stillValid);
+    return state();
+  }
+
+  @override
+  void releasePlaybackOptions() =>
+      _handler.releaseZenifyConnectPlaybackOptions();
+
+  @override
+  ZenifyConnectState setSleepAtTrackEnd(
+    bool enabled, {
+    required bool Function() stillValid,
+  }) {
+    _checkAvailable(stillValid);
+    _checkQueue();
+    _handler.zenifyConnectSleepAtTrackEnd = enabled;
+    return _snapshot();
+  }
+
+  @override
+  ZenifyConnectState syncQueue({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required int previousIndex,
+    required bool Function() stillValid,
+  }) {
+    _checkAvailable(stillValid);
+    _checkQueue();
+    if (!_handler.syncZenifyConnectQueue(
+      queue.map(_track).toList(),
+      index: index,
+      previousIndex: previousIndex,
+    )) {
+      throw const ZenifyConnectException('queue_moved');
+    }
+    _acceptedQueue = _handler.queue.value;
+    return state();
+  }
+
+  @override
   ZenifyConnectState state() {
     _checkAvailable();
     _checkQueue();
     return _snapshot();
+  }
+
+  Future<void> _play() async {
+    if (_handler.audioPlayer.processingState == ProcessingState.completed) {
+      await _handler.seek(Duration.zero);
+    }
+    await _handler.play();
   }
 
   ZenifyConnectState _snapshot() {
@@ -143,7 +221,12 @@ class ZenifyConnectPlayback implements ZenifyConnectReceiver {
       position: _handler.audioPlayer.position,
       duration:
           _handler.audioPlayer.duration ?? item?.duration ?? Duration.zero,
-      playing: _handler.playbackState.value.playing,
+      playing:
+          !_handler.zenifyConnectQueueEnded &&
+          _handler.playbackState.value.playing,
+      completedTracks: _handler.zenifyConnectCompletedTracks,
+      queueEnded: _handler.zenifyConnectQueueEnded,
+      speed: _handler.audioPlayer.speed,
       ytid: item?.extras?['ytid']?.toString(),
     );
   }

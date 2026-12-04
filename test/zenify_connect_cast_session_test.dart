@@ -27,6 +27,7 @@ class _Transport implements ZenifyConnectService {
     required int index,
     required Duration position,
     required bool playing,
+    ZenifyConnectPlaybackOptions? options,
   }) async {
     tracks = queue;
     handoffPaused = !playing;

@@ -12,7 +12,11 @@ class LyricsTranslator {
   static const _timeout = Duration(seconds: 12);
 
   static final _cache = <String, List<String?>>{};
-  static final _inFlight = <String, Future<List<String?>?>>{};
+  static final _inFlight =
+      <
+        String,
+        ({Future<List<String?>?> result, List<bool Function()?> callers})
+      >{};
 
   /// Returns a cached translation synchronously if already available.
   static List<String?>? cached(String cacheKey, String targetLanguage) =>
@@ -29,34 +33,42 @@ class LyricsTranslator {
     required String cacheKey,
     http.Client? client,
     bool Function()? shouldContinue,
-  }) {
+  }) async {
     final lang = _languageCode(targetLanguage);
     if (lang.isEmpty || lines.isEmpty || shouldContinue?.call() == false) {
-      return Future.value();
+      return null;
     }
     final key = '$lang::$cacheKey';
-    if (_cache[key] case final hit?) return Future.value(hit);
-    if (_inFlight[key] case final pending?) return pending;
+    if (_cache[key] case final hit?) return hit;
 
-    final future =
-        _translateAll(
-              List.of(lines),
-              lang,
-              client: client,
-              shouldContinue: shouldContinue,
-            )
-            .then((result) {
-              if (result == null) return null;
-              if (_cache.length >= _maxCacheEntries) {
-                _cache.remove(_cache.keys.first);
-              }
-              return _cache[key] = List.unmodifiable(result);
-            })
-            .whenComplete(() {
-              _inFlight.remove(key);
-            });
-    _inFlight[key] = future;
-    return future;
+    var flight = _inFlight[key];
+    if (flight == null) {
+      final callers = [shouldContinue];
+      final future =
+          _translateAll(
+                List.of(lines),
+                lang,
+                client: client,
+                // A reopened panel can still use a request already on the wire.
+                shouldContinue: () =>
+                    callers.any((check) => check?.call() != false),
+              )
+              .then((result) {
+                if (result == null) return null;
+                if (_cache.length >= _maxCacheEntries) {
+                  _cache.remove(_cache.keys.first);
+                }
+                return _cache[key] = List.unmodifiable(result);
+              })
+              .whenComplete(() {
+                _inFlight.remove(key);
+              });
+      flight = _inFlight[key] = (result: future, callers: callers);
+    } else {
+      flight.callers.add(shouldContinue);
+    }
+    final result = await flight.result;
+    return shouldContinue?.call() == false ? null : result;
   }
 
   static Future<List<String?>?> _translateAll(

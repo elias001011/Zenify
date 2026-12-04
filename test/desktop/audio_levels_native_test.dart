@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
@@ -24,13 +25,16 @@ class _Playing extends MusifyAudioHandler {
       BehaviorSubject.seeded(PlaybackState(playing: true));
 }
 
-class _TrackedPlayer extends MediaKitPlayer {
-  _TrackedPlayer(super.id);
-  final filterEdits = <List<String>>[];
-  @override
-  Future<void> mpvCommand(List<String> args) {
-    if (args.first == 'af') filterEdits.add(args);
-    return super.mpvCommand(args);
+Future<void> _waitForFilter(
+  MediaKitPlayer player, {
+  required bool present,
+}) async {
+  final deadline = Stopwatch()..start();
+  while ((await player.getMpvProperty('af')).contains('amerge') != present) {
+    if (deadline.elapsed > const Duration(seconds: 3)) {
+      fail('Wave analysis filter did not reach the requested state');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
   }
 }
 
@@ -53,31 +57,33 @@ void main() {
       final previousMode = NativePlayer.test;
       NativePlayer.test = true;
       addTearDown(() => NativePlayer.test = previousMode);
-      MediaKit.ensureInitialized(libmpv: library);
-      final previousFilters = JustAudioMediaKit.audioFilters;
+      final previousPlatform = JustAudioPlatform.instance;
+      JustAudioMediaKit.ensureInitialized(libmpv: library);
+      final platform = JustAudioPlatform.instance;
       final previousPitch = JustAudioMediaKit.pitch;
-      addTearDown(() {
-        JustAudioMediaKit.audioFilters = previousFilters;
+      addTearDown(() async {
+        await JustAudioMediaKit.setNamedAudioFilter('zviz', null);
+        await platform.disposeAllPlayers(DisposeAllPlayersRequest());
+        JustAudioPlatform.instance = previousPlatform;
         JustAudioMediaKit.pitch = previousPitch;
       });
       showPlayerVisualizer.value = true;
+      waveReading.value = WaveReading.precise;
       addTearDown(() => showPlayerVisualizer.value = false);
       AudioLevels.configureDesktop();
 
       final wav = File('${dir.path}/beats.wav')..writeAsBytesSync(beatsWav());
-      final player = _TrackedPlayer('levels');
-      var released = false;
-      addTearDown(() async {
-        if (!released) await player.release();
-      });
-      await player.ready();
+      final player =
+          await platform.init(InitRequest(id: 'levels')) as MediaKitPlayer;
       await player.setMpvProperty('ao', 'null');
       expect(await AudioLevels.available, isTrue);
 
-      final preparedChain = await player.getMpvProperty('af');
-      expect(preparedChain, contains('amerge'));
+      expect(await player.getMpvProperty('af'), isEmpty);
       final levels = <AudioLevel>[];
       final subscription = AudioLevels.listen().listen(levels.add);
+      addTearDown(subscription.cancel);
+      await _waitForFilter(player, present: true);
+      final preparedChain = await player.getMpvProperty('af');
       await player.load(
         LoadRequest(
           audioSourceMessage: ProgressiveAudioSourceMessage(
@@ -92,7 +98,6 @@ void main() {
       await player.play(PlayRequest());
       await Future<void>.delayed(const Duration(milliseconds: 1500));
       expect(levels.length, greaterThan(10));
-      expect(player.filterEdits, isEmpty);
       expect(levels.map((level) => level.onset), contains(greaterThan(0.3)));
       expect(levels.map((level) => level.loud), contains(lessThan(0.6)));
       // The bass hits come and go; the 3 kHz tone in the mids stays put.
@@ -137,11 +142,9 @@ void main() {
 
       // just_audio can replace its native player during a source change.
       // Both visualizers must keep receiving levels through that replacement.
-      await player.release();
-      released = true;
-      final replacement = _TrackedPlayer('replacement');
-      addTearDown(replacement.release);
-      await replacement.ready();
+      await platform.disposePlayer(DisposePlayerRequest(id: 'levels'));
+      final replacement =
+          await platform.init(InitRequest(id: 'replacement')) as MediaKitPlayer;
       await replacement.setMpvProperty('ao', 'null');
       await replacement.load(
         LoadRequest(
@@ -157,14 +160,13 @@ void main() {
       expect(levels.length, greaterThan(beforeReplacement + 10));
 
       await subscription.cancel();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      final chainAfterCancel = await replacement.getMpvProperty('af');
-      expect(chainAfterCancel, preparedChain);
+      await _waitForFilter(replacement, present: false);
       final again = AudioLevels.listen().listen((_) {});
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(await replacement.getMpvProperty('af'), chainAfterCancel);
+      addTearDown(again.cancel);
+      await _waitForFilter(replacement, present: true);
+      expect(await replacement.getMpvProperty('af'), preparedChain);
       await again.cancel();
-      expect(replacement.filterEdits, isEmpty);
+      await _waitForFilter(replacement, present: false);
     },
     skip: library == null
         ? 'Set MUSIFY_TEST_LIBMPV to run the native level reader check'
@@ -173,11 +175,15 @@ void main() {
   );
 
   test(
-    'the analysis is in the chain only while the waves are on',
+    'the analysis requires a visible reader and precise waves',
     () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
+      final binding = TestWidgetsFlutterBinding.ensureInitialized()
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
       final dir = await Directory.systemTemp.createTemp('musify_levels_toggle');
       addTearDown(() => dir.delete(recursive: true));
       Hive.init(dir.path);
@@ -188,11 +194,14 @@ void main() {
       final previousMode = NativePlayer.test;
       NativePlayer.test = true;
       addTearDown(() => NativePlayer.test = previousMode);
-      MediaKit.ensureInitialized(libmpv: library);
-      final previousFilters = JustAudioMediaKit.audioFilters;
+      final previousPlatform = JustAudioPlatform.instance;
+      JustAudioMediaKit.ensureInitialized(libmpv: library);
+      final platform = JustAudioPlatform.instance;
       final previousPitch = JustAudioMediaKit.pitch;
-      addTearDown(() {
-        JustAudioMediaKit.audioFilters = previousFilters;
+      addTearDown(() async {
+        await JustAudioMediaKit.setNamedAudioFilter('zviz', null);
+        await platform.disposeAllPlayers(DisposeAllPlayersRequest());
+        JustAudioPlatform.instance = previousPlatform;
         JustAudioMediaKit.pitch = previousPitch;
       });
       showPlayerVisualizer.value = false;
@@ -200,9 +209,9 @@ void main() {
       AudioLevels.configureDesktop();
 
       final wav = File('${dir.path}/beats.wav')..writeAsBytesSync(beatsWav());
-      final player = _TrackedPlayer('toggle');
-      addTearDown(player.release);
-      await player.ready();
+      audioHandler = _Playing();
+      final player =
+          await platform.init(InitRequest(id: 'toggle')) as MediaKitPlayer;
       await player.setMpvProperty('ao', 'null');
       await player.load(
         LoadRequest(
@@ -215,21 +224,31 @@ void main() {
       await player.play(PlayRequest());
       expect(await player.getMpvProperty('af'), isEmpty);
 
-      Future<String> chainAfter(bool on) async {
-        showPlayerVisualizer.value = on;
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        return player.getMpvProperty('af');
-      }
-
-      expect(await chainAfter(true), contains('amerge'));
-      expect(await chainAfter(false), isEmpty);
-      // The simple reading needs no analysis either.
-      expect(await chainAfter(true), contains('amerge'));
-      waveReading.value = WaveReading.simple;
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      showPlayerVisualizer.value = true;
       expect(await player.getMpvProperty('af'), isEmpty);
-      waveReading.value = WaveReading.precise;
+      final subscription = AudioLevels.listen().listen((_) {});
+      addTearDown(subscription.cancel);
+      await _waitForFilter(player, present: true);
+
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await _waitForFilter(player, present: false);
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _waitForFilter(player, present: true);
+
       showPlayerVisualizer.value = false;
+      await _waitForFilter(player, present: false);
+      showPlayerVisualizer.value = true;
+      await _waitForFilter(player, present: true);
+      waveReading.value = WaveReading.simple;
+      await _waitForFilter(player, present: false);
+      waveReading.value = WaveReading.precise;
+      await _waitForFilter(player, present: true);
+      await subscription.cancel();
+      await _waitForFilter(player, present: false);
     },
     skip: library == null
         ? 'Set MUSIFY_TEST_LIBMPV to run the native level reader check'

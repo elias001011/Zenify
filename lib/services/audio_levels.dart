@@ -29,7 +29,7 @@ import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_media_kit/mediakit_player.dart';
-import 'package:musify/main.dart';
+import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:rxdart/rxdart.dart';
@@ -59,8 +59,7 @@ class AudioLevels {
   static const _frames = MethodChannel('zenify/audio_levels/frames');
 
   /// mpv's label for the filters; their numbers land in `af-metadata/zviz`.
-  /// They are in the chain only while the waves are on; the widgets only poll
-  /// their metadata while visible.
+  /// They are in the chain only while a visible reader is polling.
   static const _label = 'zviz';
   static const _mono = 'pan=mono|c0=0.5*c0+0.5*c1';
 
@@ -69,7 +68,7 @@ class AudioLevels {
   /// drops them again, so what plays is unchanged. Simple filters, cheaper
   /// than an FFT.
   static const _bandsFilter =
-      '@$_label:lavfi=[aformat=channel_layouts=stereo,'
+      'lavfi=[aformat=channel_layouts=stereo,'
       'asplit=6[o][a][b][c][d][e];'
       '[a]$_mono,lowpass=f=90[A];'
       '[b]$_mono,bandpass=f=180:width_type=o:w=1.2[B];'
@@ -81,50 +80,9 @@ class AudioLevels {
       'measure_perchannel=RMS_level,'
       'pan=stereo|c0=c0|c1=c1]';
 
-  /// The analysis is only in the libmpv chain while the waves read it.
-  static bool get _bandsWanted =>
-      showPlayerVisualizer.value && waveReading.value == WaveReading.precise;
-
-  /// Prepares the analysis for the players opened from now on and keeps the
-  /// open one in line when the waves are turned on or off.
+  /// Use native speed control so changing speed preserves the filter chain.
   static void configureDesktop() {
-    JustAudioMediaKit.audioFilters = [if (_bandsWanted) _bandsFilter];
-    showPlayerVisualizer.removeListener(_onWavesChanged);
-    waveReading.removeListener(_onWavesChanged);
-    showPlayerVisualizer.addListener(_onWavesChanged);
-    waveReading.addListener(_onWavesChanged);
-    // Zenify uses speed, not independent pitch control. Native mpv speed
-    // preserves the analysis chain; media_kit's pitch mode replaces `af`.
     JustAudioMediaKit.pitch = false;
-  }
-
-  static Future<void> _syncing = Future.value();
-
-  static void _onWavesChanged() {
-    JustAudioMediaKit.audioFilters = [if (_bandsWanted) _bandsFilter];
-    final player = MediaKitPlayer.latest;
-    if (player == null) return;
-    _syncing = _syncing.then((_) => syncBands(player)).catchError((
-      Object e,
-      StackTrace stackTrace,
-    ) {
-      logger.log(
-        'Wave analysis filter failed',
-        error: e,
-        stackTrace: stackTrace,
-      );
-    });
-  }
-
-  /// Puts the analysis in or out of [player]'s chain as the waves ask; the
-  /// sound passes through unchanged either way.
-  @visibleForTesting
-  static Future<void> syncBands(MediaKitPlayer player) async {
-    final has = (await player.getMpvProperty('af')).contains('@$_label');
-    if (has == _bandsWanted) return;
-    await player.mpvCommand(
-      has ? ['af', 'remove', '@$_label'] : ['af', 'add', _bandsFilter],
-    );
   }
 
   /// Whether levels can be read now: the precise reading is chosen and, on
@@ -171,6 +129,9 @@ class AudioLevels {
   /// Levels while listened to and [available]. Every listener shares one
   /// reader, which stops with the last one and while the app is out of view.
   static Stream<AudioLevel> listen() {
+    if (_levels case final existing?) return existing.stream;
+
+    late final StreamController<AudioLevel> shared;
     StreamSubscription<_Frame>? source;
     AppLifecycleListener? lifecycle;
 
@@ -184,16 +145,23 @@ class AudioLevels {
         state != AppLifecycleState.paused &&
         state != AppLifecycleState.detached;
 
+    bool wanted() =>
+        listening &&
+        visible &&
+        showPlayerVisualizer.value &&
+        waveReading.value == WaveReading.precise;
+
     // EventChannel cancellation is asynchronous. Finish releasing the old
     // reader before attaching another, including after a surface remount.
     void update() {
       // A failed release must not break the chain: later changes still run.
       transition = transition
           .then((_) async {
-            if (!listening || !visible || !await available) {
-              await source?.cancel();
-              source = null;
-            } else {
+            // A desktop reader can wait for a replacement player without
+            // going away. Android needs permission before attaching.
+            if (wanted() &&
+                (isDesktopPlatform || await available) &&
+                wanted()) {
               source ??= (isDesktopPlatform ? _mpvFrames() : _androidFrames())
                   .listen((frame) {
                     // The song's peaks outlive a pause: starting them afresh
@@ -203,16 +171,24 @@ class AudioLevels {
                       _normalizedTrack = current;
                       _normalizer = _Normalizer();
                     }
-                    _levels?.add(_normalizer(frame));
+                    if (!shared.isClosed) shared.add(_normalizer(frame));
                   });
+            } else {
+              try {
+                await source?.cancel();
+              } finally {
+                source = null;
+              }
             }
           })
           .catchError((Object _) {});
     }
 
-    return (_levels ??= StreamController.broadcast(
+    shared = StreamController.broadcast(
       onListen: () {
         listening = true;
+        showPlayerVisualizer.addListener(update);
+        waveReading.addListener(update);
         visible = inView(WidgetsBinding.instance.lifecycleState);
         lifecycle = AppLifecycleListener(
           onStateChange: (state) {
@@ -223,12 +199,16 @@ class AudioLevels {
         update();
       },
       onCancel: () {
+        showPlayerVisualizer.removeListener(update);
+        waveReading.removeListener(update);
         lifecycle?.dispose();
         lifecycle = null;
         listening = false;
         update();
       },
-    )).stream;
+    );
+    _levels = shared;
+    return shared.stream;
   }
 
   /// Readings from Android's Visualizer: the overall level, then each band.
@@ -303,8 +283,8 @@ class AudioLevels {
     return controller.stream;
   }
 
-  /// Read only: filter ownership belongs to the engine, not either widget.
-  /// Rebinding on every poll also follows native player replacements.
+  /// The shared reader owns the named filter. The engine carries it to
+  /// replacement players until the reader stops.
   static Stream<_Frame> _mpvFrames() {
     Timer? timer;
     late final StreamController<_Frame> controller;
@@ -337,8 +317,8 @@ class AudioLevels {
           ],
         ));
       } catch (_) {
-        // A source may release its engine while a read is pending. Retry
-        // the current engine next time; never repair filters during playback.
+        // A source may release its engine while a read is pending. The
+        // next poll reads from the current engine.
       } finally {
         polling = false;
       }
@@ -346,6 +326,7 @@ class AudioLevels {
 
     controller = StreamController(
       onListen: () {
+        unawaited(JustAudioMediaKit.setNamedAudioFilter(_label, _bandsFilter));
         timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
           unawaited(poll());
         });
@@ -353,6 +334,7 @@ class AudioLevels {
       onCancel: () {
         cancelled = true;
         timer?.cancel();
+        return JustAudioMediaKit.setNamedAudioFilter(_label, null);
       },
     );
     return controller.stream;

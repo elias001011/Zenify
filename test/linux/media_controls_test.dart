@@ -184,12 +184,12 @@ void main() {
       handler.playbackState.add(
         handler.playbackState.value.copyWith(playing: false),
       );
-      await flush();
+      await property('PlaybackStatus');
       final signal = remote.propertiesChanged.firstWhere(
         (signal) =>
             signal.changedProperties['CanGoNext'] == const DBusBoolean(false),
       );
-      await flush();
+      await observer.ping();
       canNext = false;
       canPrevious = false;
       handler.queue.add([]);
@@ -215,11 +215,11 @@ void main() {
         handler.playbackState.add(
           handler.playbackState.value.copyWith(playing: false),
         );
-        await flush();
+        await property('PlaybackStatus');
         final signal = remote.propertiesChanged.firstWhere(
           (signal) => signal.changedProperties.containsKey('CanGoNext'),
         );
-        await flush();
+        await observer.ping();
         canNext = false;
         navigationChanges.notifyListeners();
         expect(

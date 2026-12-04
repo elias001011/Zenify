@@ -61,7 +61,7 @@ void main() {
       await audioHandler.pause();
       final native = MediaKitPlayer.latest!;
       await native.setMpvProperty('ao', 'null');
-      final chain = await native.getMpvProperty('af');
+      expect(await native.getMpvProperty('af'), isEmpty);
       int total() =>
           listeningStatsService.monthStats(
                 listeningStatsMonthKey(DateTime.now()),
@@ -75,10 +75,12 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 400));
         final subscription = AudioLevels.listen().listen((_) {});
         await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(await native.getMpvProperty('af'), contains('amerge'));
         await subscription.cancel();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
         expect(audioHandler.audioPlayer.playing, isTrue);
         expect(audioHandler.audioPlayer.processingState, ProcessingState.ready);
-        expect(await native.getMpvProperty('af'), chain);
+        expect(await native.getMpvProperty('af'), isEmpty);
       }
       await audioHandler.pause();
       final heard = total() - before;

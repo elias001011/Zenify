@@ -36,22 +36,26 @@ import 'package:musify/utilities/formatter.dart';
 /// Opens the dialog to cast the song that is playing to a TV or a speaker on
 /// the network: the devices it finds, and the controls of the one that has
 /// the song.
-Future<void> showCastDialog(BuildContext context) {
-  if (offlineMode.value) return Future.value();
+Future<void> showCastDialog(BuildContext context) async {
+  if (offlineMode.value) return;
   if (!CastManager.hasActiveSession && audioHandler.mediaItem.value == null) {
     showToast(context, context.l10n!.castNothingPlaying);
-    return Future.value();
+    return;
   }
   final cast = CastManager.instance;
   // Looking costs a few seconds of network: only when none has the song.
   if (!cast.isCasting) unawaited(cast.scan());
-  return showDialog<void>(
-    context: context,
-    builder: (_) => const _CastDialog(),
-  ).whenComplete(() {
+  final closeDiscovery = ZenifyConnectService.instance.openDiscoveryView();
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const _CastDialog(),
+    );
+  } finally {
     unawaited(cast.stopScan());
     cast.cancelConnect();
-  });
+    closeDiscovery();
+  }
 }
 
 class _CastDialog extends StatefulWidget {

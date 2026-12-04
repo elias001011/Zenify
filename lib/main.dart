@@ -153,6 +153,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
       await ZenifyConnectService.instance.configure(
         discover: enabled,
         receive: enabled,
+        discoverOnDemand: true,
         name: isAndroidPlatform ? 'Android' : Platform.localHostname,
         receiver: enabled ? playback : null,
         canReceive: enabled ? () => playback.canReceive : null,

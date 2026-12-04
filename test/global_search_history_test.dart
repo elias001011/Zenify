@@ -1,10 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/library_search.dart';
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 
 import 'support/app_harness.dart';
@@ -23,23 +27,59 @@ void main() {
     ]);
   });
 
-  testWidgets('the global island shows matching history while typing', (
+  testWidgets('global search uses the regular search page and its history', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      localizedApp(const IslandScaffold(title: 'Home', body: SizedBox())),
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, state) =>
+              const IslandScaffold(title: 'Home', body: SizedBox()),
+        ),
+        GoRoute(
+          path: NavigationManager.searchPath,
+          builder: (context, state) => SearchPage(
+            initialQuery: state.uri.queryParameters['q'],
+            autofocus: state.uri.queryParameters['focus'] == '1',
+          ),
+        ),
+      ],
     );
+    NavigationManager.router = router;
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: router,
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+      ),
+    );
+
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
-    expect(find.text('Night drive'), findsOneWidget);
-    expect(find.text('Jazz piano'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'piano');
+    expect(find.byType(SearchPage), findsOneWidget);
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    expect(find.widgetWithText(CustomBar, 'Night drive'), findsOneWidget);
+    expect(find.widgetWithText(CustomBar, 'Jazz piano'), findsOneWidget);
+
+    searchHistoryNotifier.value = [];
     await tester.pump();
-    expect(find.text('Night drive'), findsNothing);
-    expect(find.text('Jazz piano'), findsOneWidget);
-    offlineMode.value = true;
+    expect(find.byType(CustomBar), findsNothing);
+    expect(field, findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Jazz piano'), findsNothing);
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget);
+    expect(find.byType(CustomBar), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('the island with a local filter keeps global history hidden', (

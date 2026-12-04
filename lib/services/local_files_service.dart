@@ -60,6 +60,21 @@ Directory _storageDirectory() =>
 /// Whether [path] is one of our copies, which are ours to delete.
 bool _isKeptCopy(String path) => FilePaths.isLocalFileCopy(path);
 
+final _copyName = RegExp(r'^[a-f0-9]{40}\.[a-z0-9]+$');
+
+String? _audioPath(Map entry) {
+  final path = entry['audioPath'];
+  if (path is! String || path.isEmpty) return null;
+  if (_isKeptCopy(path)) return path;
+  final parts = path.split(RegExp(r'[\\/]'));
+  if (parts.length >= 2 &&
+      parts[parts.length - 2] == localFilesDirName &&
+      _copyName.hasMatch(parts.last)) {
+    return '${_storageDirectory().path}/${parts.last}';
+  }
+  return path;
+}
+
 String? _audioExtensionOf(String path) {
   final name = _baseName(path);
   final dot = name.lastIndexOf('.');
@@ -72,43 +87,58 @@ String? _audioExtensionOf(String path) {
 /// with. Entries from earlier builds have none, so their id stands in.
 String _digestKey(Map file) => (file['digest'] ?? file['ytid']).toString();
 
-/// The SHA-1 of the file's content, or null when it cannot be read.
-Future<Digest?> _digestOrNull(String source) async {
-  try {
-    return await sha1.bind(File(source).openRead()).first;
-  } catch (_) {
-    return null;
+typedef _StagedCopy = ({String path, String digest});
+
+/// Hash the same chunks written to disk, away from the UI isolate.
+Future<_StagedCopy> _stageCopy(({String source, String directory}) job) async {
+  final source = File(job.source);
+  final before = await source.stat();
+  if (before.type != FileSystemEntityType.file) {
+    throw const FileSystemException('Selected audio is unavailable');
   }
-}
-
-/// Copies [source] into the app's own storage under its content's [digest],
-/// and returns the copy's path. An existing copy is reused. The copy is checked
-/// against the digest, so a source that changed meanwhile is never kept. The
-/// original is never changed.
-Future<String> _copyTo(String source, Digest digest) async {
-  final extension =
-      _audioExtensionOf(source) ?? source.split('.').last.toLowerCase();
-  final directory = _storageDirectory();
-  await directory.create(recursive: true);
-  final target = File('${directory.path}/$digest.$extension');
-  if (await target.exists()) return target.path;
-
-  // A name of its own, so two copies of the same song never share a file.
   final partial = File(
-    '${target.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+    '${job.directory}/import-$pid-${DateTime.now().microsecondsSinceEpoch}.part',
   );
   try {
-    await File(source).copy(partial.path);
-    final copied = await sha1.bind(partial.openRead()).first;
-    if (copied.toString() != digest.toString()) {
-      throw StateError('The file changed while it was copied');
+    final output = partial.openSync(mode: FileMode.write);
+    var length = 0;
+    final Digest digest;
+    try {
+      digest = await sha1
+          .bind(
+            source.openRead().map((bytes) {
+              output.writeFromSync(bytes);
+              length += bytes.length;
+              return bytes;
+            }),
+          )
+          .first;
+      output.flushSync();
+    } finally {
+      output.closeSync();
     }
-    await partial.rename(target.path);
+    final after = await source.stat();
+    if (length != before.size ||
+        length != after.size ||
+        before.modified != after.modified) {
+      throw const FileSystemException('Selected audio changed during import');
+    }
+    return (path: partial.path, digest: digest.toString());
   } catch (_) {
     await _deleteQuietly(partial);
     rethrow;
   }
-  return target.path;
+}
+
+Future<_StagedCopy> _stageLocalCopy(String source) async {
+  final directory = await _storageDirectory().create(recursive: true);
+  return compute(_stageCopy, (source: source, directory: directory.path));
+}
+
+Future<String> _finishCopy(_StagedCopy copy, String extension) async {
+  final target = '${_storageDirectory().path}/${copy.digest}.$extension';
+  await File(copy.path).rename(target);
+  return target;
 }
 
 /// Adds the audio files at [paths] that are not in the list yet. A file is
@@ -118,8 +148,12 @@ Future<String> _copyTo(String source, Digest digest) async {
 /// copied, are counted as failed.
 Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
     _serialized(() async {
-      final known = {for (final file in localFiles.value) _digestKey(file)};
-      final added = <Map>[];
+      final updated = List<Map>.of(localFiles.value);
+      final known = {
+        for (var index = 0; index < updated.length; index++)
+          _digestKey(updated[index]): index,
+      };
+      var added = 0;
       var failed = 0;
       for (final path in paths) {
         final extension = _audioExtensionOf(path);
@@ -127,42 +161,49 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
           failed++;
           continue;
         }
-        final digest = await _digestOrNull(path);
-        if (digest == null) {
-          failed++;
-          continue;
-        }
-        final key = digest.toString();
-        if (known.contains(key)) continue;
-        final String copy;
+        _StagedCopy? staged;
         try {
-          copy = await _copyTo(path, digest);
+          staged = await _stageLocalCopy(path);
+          final key = staged.digest;
+          final index = known[key];
+          final existing = index == null ? null : updated[index];
+          final previousPath = existing == null ? null : _audioPath(existing);
+          if (previousPath != null && await File(previousPath).exists()) {
+            continue;
+          }
+
+          final copy = await _finishCopy(staged, extension);
+          final name = _baseName(path);
+          final entry = {
+            'ytid': '$localSongPrefix$key',
+            'digest': key,
+            'title': name.substring(0, name.lastIndexOf('.')),
+            'artist': '',
+            ...?existing,
+            'audioPath': copy,
+          };
+          if (index == null) {
+            known[key] = updated.length;
+            updated.add(entry);
+          } else {
+            updated[index] = entry;
+          }
+          added++;
         } catch (_) {
           failed++;
-          continue;
+        } finally {
+          if (staged != null) await _deleteQuietly(File(staged.path));
         }
-        known.add(key);
-        final name = _baseName(path);
-        final dot = name.lastIndexOf('.');
-        added.add({
-          'ytid': '$localSongPrefix$key',
-          'digest': key,
-          'title': dot > 0 ? name.substring(0, dot) : name,
-          'artist': '',
-          'audioPath': copy,
-        });
       }
-      if (added.isNotEmpty) {
-        final updated = [...localFiles.value, ...added];
+      if (added > 0) {
         try {
           await Hive.box('userNoBackup').put(_storageKey, updated);
           localFiles.value = updated;
         } catch (_) {
-          // Not listed, so not added: their copies are swept at the next start.
-          return (added: 0, failed: failed + added.length);
+          return (added: 0, failed: failed + added);
         }
       }
-      return (added: added.length, failed: failed);
+      return (added: added, failed: failed);
     });
 
 /// Where the copy of the local file [id] is now, or null if it is not listed.
@@ -172,7 +213,7 @@ String? localFileCopyPath(String id) {
   for (final file in localFiles.value) {
     final aliases = file['aliases'];
     if (file['ytid'] == id || (aliases is List && aliases.contains(id))) {
-      return file['audioPath']?.toString();
+      return _audioPath(file);
     }
   }
   return null;
@@ -185,12 +226,18 @@ String? localFileCopyPath(String id) {
 /// whose file is gone stays in the list as it is, so the user can see it and
 /// remove it.
 Future<void> keepLocalFileCopies() => _serialized(() async {
+  final stored = _storedFiles();
+  if (localFiles.value.isEmpty && stored != null && stored.isNotEmpty) {
+    localFiles.value = stored;
+  }
   final snapshot = List<Map>.of(localFiles.value);
   final needsCopy = <bool>[];
   for (final file in snapshot) {
-    final path = file['audioPath']?.toString() ?? '';
+    final path = _audioPath(file) ?? '';
     needsCopy.add(
-      path.isNotEmpty && !_isKeptCopy(path) && await File(path).exists(),
+      _audioExtensionOf(path) != null &&
+          !_isKeptCopy(path) &&
+          await File(path).exists(),
     );
   }
   if (!needsCopy.contains(true)) return;
@@ -211,23 +258,23 @@ Future<void> keepLocalFileCopies() => _serialized(() async {
       outcome.add(file);
       continue;
     }
-    final digest = await _digestOrNull(file['audioPath'].toString());
-    if (digest == null) {
-      outcome.add(file);
-      continue;
-    }
-    final key = digest.toString();
-    if (taken.contains(key)) {
-      dropped.putIfAbsent(key, () => []).add(file['ytid'].toString());
-      outcome.add(null);
-      continue;
-    }
+    final path = file['audioPath'] as String;
+    _StagedCopy? staged;
     try {
-      final copy = await _copyTo(file['audioPath'].toString(), digest);
+      staged = await _stageLocalCopy(path);
+      final key = staged.digest;
+      if (taken.contains(key)) {
+        dropped.putIfAbsent(key, () => []).add(file['ytid'].toString());
+        outcome.add(null);
+        continue;
+      }
+      final copy = await _finishCopy(staged, _audioExtensionOf(path)!);
       taken.add(key);
       outcome.add({...file, 'digest': key, 'audioPath': copy});
     } catch (_) {
       outcome.add(file);
+    } finally {
+      if (staged != null) await _deleteQuietly(File(staged.path));
     }
   }
 
@@ -251,16 +298,31 @@ Future<void> keepLocalFileCopies() => _serialized(() async {
   }
 });
 
+List<Map>? _storedFiles() {
+  try {
+    final raw = Hive.box('userNoBackup').get(_storageKey);
+    if (raw == null) return [];
+    if (raw is List && raw.every((entry) => entry is Map)) {
+      return List<Map>.from(raw);
+    }
+  } catch (_) {
+    // An unreadable list must never trigger deletion.
+  }
+  return null;
+}
+
 /// Deletes the copies in the app's storage that no entry points to: what a
 /// removal could not delete (Windows keeps a playing file open) and what an
 /// interrupted copy left behind. A list that could not be read deletes
 /// nothing.
 Future<void> removeUnlistedLocalCopies() => _serialized(() async {
-  final raw = Hive.box('userNoBackup').get(_storageKey);
-  if (raw != null && raw is! List) return;
+  final stored = _storedFiles();
+  if (stored == null || stored.any((entry) => _audioPath(entry) == null)) {
+    return;
+  }
   final directory = _storageDirectory();
   if (!await directory.exists()) return;
-  final listed = _ownedCopyKeys(localFiles.value);
+  final listed = _ownedCopyKeys(stored);
   await for (final entity in directory.list(followLinks: false)) {
     if (entity is File && !listed.contains(FilePaths.pathKey(entity.path))) {
       await _deleteQuietly(entity);
@@ -272,7 +334,7 @@ String _baseName(String path) => path.split(RegExp(r'[\\/]')).last;
 
 Set<String> _ownedCopyKeys(Iterable<Map> files) => {
   for (final file in files)
-    if (file['audioPath'] case final String path when _isKeptCopy(path))
+    if (_audioPath(file) case final String path when _isKeptCopy(path))
       FilePaths.pathKey(path),
 };
 
@@ -296,8 +358,10 @@ Future<void> removeLocalFile(String id) => _serialized(() async {
   }
   final kept = _ownedCopyKeys(updated);
   for (final file in removed) {
-    final path = file['audioPath']?.toString() ?? '';
-    if (_isKeptCopy(path) && !kept.contains(FilePaths.pathKey(path))) {
+    final path = _audioPath(file);
+    if (path != null &&
+        _isKeptCopy(path) &&
+        !kept.contains(FilePaths.pathKey(path))) {
       await _deleteQuietly(File(path));
     }
   }

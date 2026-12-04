@@ -122,12 +122,22 @@ class CastManager {
 
   bool get isZenifyConnect => _session is ZenifyConnectCastSession;
 
+  double get playbackSpeed {
+    final session = _session;
+    return session is ZenifyConnectCastSession ? session.playbackSpeed : 1.0;
+  }
+
   /// Stop also cancels a device that has yet to finish connecting.
   static Future<void>? stopIfPresent() => _instance?._stopFromSystem();
 
   /// Whether the active receiver reached the end of the current track.
-  static bool get activeTrackEnded =>
-      hasActiveSession && _instance?._endedNaturally == true;
+  static bool get activeTrackEnded {
+    final manager = activeSession;
+    final session = manager?._session;
+    return session is ZenifyConnectCastSession
+        ? session.queueEnded
+        : manager?._endedNaturally == true;
+  }
 
   /// Devices found by the last [scan].
   final ValueNotifier<List<CastDevice>> devices = ValueNotifier(const []);
@@ -378,6 +388,9 @@ class CastManager {
         peer,
         ZenifyConnectService.instance,
         onEntryChanged: _onConnectEntry,
+        onTrackCompleted: _onConnectTrackCompleted,
+        speed: audioHandler.audioPlayer.speed,
+        repeat: repeatNotifier.value,
       ),
     );
   }
@@ -583,6 +596,9 @@ class CastManager {
           return false;
         }
         _loadedItemId = item.id;
+        if (connect != null && audioHandler.sleepTimerEndOfSong) {
+          await setConnectSleepAtTrackEnd(true);
+        }
         // Loading starts playback. If the user changes their mind while the
         // receiver is answering a command, apply their latest choice too.
         var requested = _playWhenLoaded;
@@ -619,6 +635,7 @@ class CastManager {
         _playWhenLoaded = null;
         if (_loadedItemId != item.id) _requestedItemId = null;
         audioHandler.notifyCastPlaybackChanged();
+        _scheduleConnectQueueSync();
       }
     }
   }
@@ -673,6 +690,29 @@ class CastManager {
     return getOfflineSongByYtid(id)['audioPath']?.toString();
   }
 
+  Timer? _connectQueueSync;
+
+  void _scheduleConnectQueueSync() {
+    final session = _session;
+    if (session is! ZenifyConnectCastSession) return;
+    _connectQueueSync?.cancel();
+    _connectQueueSync = Timer(const Duration(milliseconds: 120), () async {
+      _connectQueueSync = null;
+      if (!identical(_session, session) || _loadingMedia) return;
+      final current = audioHandler.mediaItem.value;
+      if (current == null) return;
+      try {
+        await session.syncQueue(audioHandler.queue.value, current);
+      } catch (error, stackTrace) {
+        logger.log(
+          'Cast queue update failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    });
+  }
+
   void _listen(CastSession session) {
     _sessionSubscriptions = [
       session.stateStream.listen(_onState),
@@ -691,6 +731,8 @@ class CastManager {
       audioHandler.mediaItem.skip(1).listen((_) {
         _onItem(audioHandler.mediaItem.value);
       }),
+      if (session is ZenifyConnectCastSession)
+        audioHandler.queue.skip(1).listen((_) => _scheduleConnectQueueSync()),
     ];
   }
 
@@ -753,6 +795,19 @@ class CastManager {
     );
   }
 
+  void _onConnectTrackCompleted(
+    ZenifyConnectCastSession session, {
+    required bool queueEnded,
+  }) {
+    if (!identical(_session, session) || _loadingMedia) return;
+    if (audioHandler.sleepTimerEndOfSong) {
+      unawaited(audioHandler.cancelSleepTimer());
+      unawaited(disconnect());
+      return;
+    }
+    if (queueEnded) unawaited(audioHandler.skipToNext());
+  }
+
   void _onConnectEntry(ZenifyConnectCastSession session, String id) {
     if (!identical(_session, session) ||
         (_loadingMedia && id != _requestedItemId)) {
@@ -760,6 +815,7 @@ class CastManager {
     }
     _requestedItemId = _loadedItemId = id;
     audioHandler.showZenifyConnectEntry(id);
+    _scheduleConnectQueueSync();
   }
 
   /// Stops remote playback and releases the cast session in response to an
@@ -784,8 +840,9 @@ class CastManager {
     if (playing == isPlaying) return;
     try {
       if (playing) {
-        if (state.value == SessionState.idle) {
-          await castCurrent(from: Duration.zero);
+        if (state.value == SessionState.idle ||
+            (session is ZenifyConnectCastSession && session.queueEnded)) {
+          await castCurrent(from: Duration.zero, playWhenReady: true);
         } else {
           await session.play();
         }
@@ -794,6 +851,40 @@ class CastManager {
       }
     } catch (e, stackTrace) {
       logger.log('Cast play/pause failed', error: e, stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> setConnectPlaybackOptions({
+    double? speed,
+    AudioServiceRepeatMode? repeat,
+  }) async {
+    final session = _session;
+    if (session is! ZenifyConnectCastSession) return;
+    try {
+      await session.setPlaybackOptions(speed: speed, repeat: repeat);
+      if (identical(session, _session)) {
+        audioHandler.notifyCastPlaybackChanged();
+      }
+    } catch (error, stackTrace) {
+      logger.log(
+        'Cast playback options update failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> setConnectSleepAtTrackEnd(bool enabled) async {
+    final session = _session;
+    if (session is! ZenifyConnectCastSession) return;
+    try {
+      await session.setSleepAtTrackEnd(enabled);
+    } catch (error, stackTrace) {
+      logger.log(
+        'Cast sleep timer update failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -825,6 +916,8 @@ class CastManager {
     final loading = _loadMediaTail;
     _dlnaClients[session]?.stopping = true;
     _session = null;
+    _connectQueueSync?.cancel();
+    _connectQueueSync = null;
     _sessionSubscriptions = [];
     _latestCast = null;
     _loadMediaTail = null;

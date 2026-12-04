@@ -83,15 +83,11 @@ class _FlipCardState extends State<FlipCard>
       animation: _controller,
       builder: (context, child) {
         final angle = _controller.value * math.pi;
-        // Compensate for 3D perspective expansion at the 90° midpoint so large
-        // desktop covers never protrude over the song title below them.
-        final scale = 1.0 - 0.14 * math.sin(angle);
         // Only the side in view is built.
         return Transform(
           alignment: Alignment.center,
           transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.0007)
-            ..scaleByDouble(scale, scale, 1, 1)
+            ..setEntry(3, 2, 0.001)
             ..rotateY(-angle),
           child: angle <= math.pi / 2
               ? widget.frontWidget

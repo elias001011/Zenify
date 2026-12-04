@@ -56,9 +56,10 @@ import 'package:musify/widgets/section_title.dart';
 import 'package:musify/widgets/song_bar.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, this.initialQuery});
+  const SearchPage({super.key, this.initialQuery, this.autofocus = false});
 
   final String? initialQuery;
+  final bool autofocus;
 
   @override
   _SearchPageState createState() => _SearchPageState();
@@ -88,12 +89,12 @@ int _handledSearchFocusRequest = 0;
 void requestSearchFocus() => searchFocusRequest.value++;
 
 /// The destination owns its query, including when another search page is cached.
-void openSearch(String query) {
+void openSearch([String query = '']) {
+  if (offlineMode.value) return;
   final trimmed = query.trim();
-  if (trimmed.isEmpty || offlineMode.value) return;
   final location = Uri(
     path: NavigationManager.searchPath,
-    queryParameters: {'q': trimmed},
+    queryParameters: trimmed.isEmpty ? {'focus': '1'} : {'q': trimmed},
   );
   unawaited(NavigationManager.router.push<void>(location.toString()));
 }
@@ -549,6 +550,7 @@ class _SearchPageState extends State<SearchPage> {
       pageSearch: IslandPageSearch(
         controller: _searchBar,
         focusNode: _inputNode,
+        autofocus: widget.autofocus,
         loading: _fetchingSongs,
         onChanged: _onQueryChanged,
         onSubmitted: (_) => unawaited(_submitSearch()),

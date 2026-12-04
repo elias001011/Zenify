@@ -32,7 +32,6 @@ import 'package:musify/widgets/spinner.dart';
 
 const double _islandHeight = 44;
 const double _islandMargin = FloatingSurface.edgeMargin;
-const double _historyGap = 6;
 
 /// The search field of a page that is, above all, a search: the island shows
 /// it all the time, bound to the page's own [controller] and [focusNode], in
@@ -43,6 +42,7 @@ class IslandPageSearch {
     required this.controller,
     required this.focusNode,
     required this.onSubmitted,
+    this.autofocus = false,
     this.onChanged,
     this.loading,
   });
@@ -50,6 +50,7 @@ class IslandPageSearch {
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onSubmitted;
+  final bool autofocus;
   final ValueChanged<String>? onChanged;
 
   /// While true, the field's search icon turns into a spinner.
@@ -162,9 +163,6 @@ class _IslandScaffoldState extends State<IslandScaffold> {
     final media = MediaQuery.of(context);
     // Room for the desktop rail, which floats over the page's background.
     final left = media.padding.left;
-    final availableHeight =
-        media.size.height - media.viewInsets.bottom - media.viewPadding.top;
-    final historyLimit = (media.size.height * 0.4).clamp(0.0, 220.0);
 
     return Scaffold(
       body: Stack(
@@ -205,11 +203,6 @@ class _IslandScaffoldState extends State<IslandScaffold> {
               globalSearch: widget.globalSearch,
               pageSearch: widget.pageSearch,
               maxWidth: media.size.width - left - _islandMargin * 2,
-              maxHistoryHeight:
-                  (availableHeight - IslandScaffold.inset - _historyGap).clamp(
-                    0.0,
-                    historyLimit,
-                  ),
             ),
           ),
         ],
@@ -228,7 +221,6 @@ class _Island extends StatefulWidget {
     required this.globalSearch,
     required this.pageSearch,
     required this.maxWidth,
-    required this.maxHistoryHeight,
   });
 
   final String title;
@@ -239,7 +231,6 @@ class _Island extends StatefulWidget {
   final bool globalSearch;
   final IslandPageSearch? pageSearch;
   final double maxWidth;
-  final double maxHistoryHeight;
 
   @override
   State<_Island> createState() => _IslandState();
@@ -250,12 +241,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
 
   final _ownController = TextEditingController();
   final _ownFocusNode = FocusNode();
-  final _historyQuery = ValueNotifier('');
-  final _backdropKey = BackdropKey();
-  late final _historyChanges = Listenable.merge([
-    _historyQuery,
-    searchHistoryNotifier,
-  ]);
   bool _searching = false;
 
   static bool _usesOnlineSearch(_Island island) =>
@@ -310,12 +295,14 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     _field.dispose();
     _ownController.dispose();
     _ownFocusNode.dispose();
-    _historyQuery.dispose();
     super.dispose();
   }
 
   void _openSearch() {
-    _historyQuery.value = _ownController.text;
+    if (_usesOnlineSearch(widget)) {
+      openSearch();
+      return;
+    }
     setState(() => _searching = true);
     _field.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -325,7 +312,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
 
   void _closeSearch() {
     _controller.clear();
-    _historyQuery.value = '';
     widget.onFilter?.call('');
     setState(() => _searching = false);
     if (widget.pageSearch == null) {
@@ -341,11 +327,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     _focusNode.requestFocus();
   }
 
-  void _onSearchChanged(String query) {
-    _historyQuery.value = query;
-    widget.onFilter?.call(query);
-  }
-
   void _submit(String query) {
     _focusNode.unfocus();
     if (widget.pageSearch case final page?) {
@@ -355,8 +336,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     final trimmed = query.trim();
     if (trimmed.isEmpty || offlineMode.value) return;
     if (widget.onFilter != null && !globalSearchOnEnter.value) return;
-    // Keep a page filter (and its text) intact for Back from global search.
-    if (widget.onFilter == null) _closeSearch();
+    // Keep the page filter and its text intact for Back from global search.
     openSearch(trimmed);
   }
 
@@ -421,13 +401,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     );
 
     // Its own layer: with blur on, resizing would repaint the page each frame.
-    final showGlobalHistory =
-        _searching &&
-        _field.isCompleted &&
-        _usesOnlineSearch(widget) &&
-        widget.maxHistoryHeight > 0 &&
-        !offlineMode.value;
-
     return PopScope(
       // Back closes an open search before it leaves the page (a page search
       // never closes).
@@ -435,89 +408,32 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _searching) _closeSearch();
       },
-      child: BackdropGroup(
-        backdropKey: _backdropKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            RepaintBoundary(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: widget.maxWidth),
-                child: FloatingSurface(
-                  grouped: true,
-                  strongerTranslucentTint: true,
-                  borderRadius: const BorderRadius.all(
-                    Radius.circular(_islandHeight / 2),
-                  ),
-                  child: SizedBox(
-                    height: _islandHeight,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      // The part coming in first, so it stays put as the edge
-                      // reveals it; the one leaving empties at once.
-                      children: [
-                        if (fieldShown) field() else bar(),
-                        if (_field.isAnimating)
-                          if (fieldShown) bar() else field(),
-                      ],
-                    ),
-                  ),
-                ),
+      child: RepaintBoundary(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: widget.maxWidth),
+          child: FloatingSurface(
+            strongerTranslucentTint: true,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(_islandHeight / 2),
+            ),
+            child: SizedBox(
+              height: _islandHeight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                // The part coming in first, so it stays put as the edge
+                // reveals it; the one leaving empties at once.
+                children: [
+                  if (fieldShown) field() else bar(),
+                  if (_field.isAnimating)
+                    if (fieldShown) bar() else field(),
+                ],
               ),
             ),
-            if (showGlobalHistory) _buildSearchHistory(context, fieldWidth),
-          ],
+          ),
         ),
       ),
     );
   }
-
-  Widget _buildSearchHistory(BuildContext context, double width) =>
-      ListenableBuilder(
-        listenable: _historyChanges,
-        builder: (context, _) {
-          final entries = matchingRecentSearches(
-            searchHistoryNotifier.value,
-            _historyQuery.value,
-          ).take(5).toList();
-          if (entries.isEmpty) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.only(top: _historyGap),
-            child: RepaintBoundary(
-              child: SizedBox(
-                width: width,
-                child: FloatingSurface(
-                  grouped: true,
-                  borderRadius: BorderRadius.circular(18),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: widget.maxHistoryHeight,
-                    ),
-                    child: ListView(
-                      padding: EdgeInsets.zero,
-                      shrinkWrap: true,
-                      children: [
-                        for (final entry in entries)
-                          ListTile(
-                            dense: true,
-                            leading: const Icon(FluentIcons.history_24_regular),
-                            title: Text(
-                              entry,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onTap: () => _submit(entry),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      );
 
   /// The bar or the field, at [factor] of its width; the one leaving is
   /// blank and takes no focus or taps.
@@ -642,8 +558,9 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
             child: TextField(
               controller: _controller,
               focusNode: _focusNode,
+              autofocus: page?.autofocus ?? false,
               textInputAction: TextInputAction.search,
-              onChanged: page == null ? _onSearchChanged : page.onChanged,
+              onChanged: page == null ? widget.onFilter : page.onChanged,
               onSubmitted: _submit,
               style: TextStyle(fontSize: 16, color: colorScheme.onSurface),
               decoration: InputDecoration(

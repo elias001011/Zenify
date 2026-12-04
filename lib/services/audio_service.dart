@@ -108,6 +108,27 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   int _currentLoadingIndex = -1;
   int _currentLoadingTransitionId = -1;
   Completer<void>? _stagedConnectSource;
+  bool Function()? zenifyConnectOwnsQueue;
+  int zenifyConnectCompletedTracks = 0;
+  bool zenifyConnectSleepAtTrackEnd = false;
+  double? _speedBeforeConnect;
+  AudioServiceRepeatMode? _connectRepeatMode;
+  Future<void> _speedChange = Future.value();
+
+  AudioServiceRepeatMode get _playbackRepeatMode {
+    if (_connectRepeatMode case final repeat? when _receivingConnectQueue) {
+      return repeat;
+    }
+    return repeatNotifier.value;
+  }
+
+  bool get _receivingConnectQueue => zenifyConnectOwnsQueue?.call() ?? false;
+
+  bool get zenifyConnectQueueEnded =>
+      _receivingConnectQueue &&
+      !hasNext &&
+      _playbackRepeatMode == AudioServiceRepeatMode.none &&
+      audioPlayer.processingState == ProcessingState.completed;
   double _volumeBeforeMute = 1;
 
   // Volume. The user's choice is kept here (the sleep timer's fade moves it
@@ -265,7 +286,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool get _advancesByItself =>
       !_playsRadio &&
       !sleepTimerEndOfSong &&
-      switch (repeatNotifier.value) {
+      switch (_playbackRepeatMode) {
         AudioServiceRepeatMode.one => false,
         AudioServiceRepeatMode.all => _queueList.isNotEmpty,
         _ => hasNext,
@@ -382,7 +403,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// Whether the picker adds a song when the queue runs out: when the user
   /// chose it, and always for a queue the Moods started.
   bool get _continuesQueue =>
-      playNextSongAutomatically.value || _queueKeepsGoing;
+      !_receivingConnectQueue &&
+      (playNextSongAutomatically.value || _queueKeepsGoing);
   bool _queueKeepsGoing = false;
 
   bool get hasPrevious => _playsRadio
@@ -393,11 +415,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       ? _canSkipRadio
       : _hasCurrentQueueIndex &&
             (hasNext ||
-                repeatNotifier.value == AudioServiceRepeatMode.all ||
+                _playbackRepeatMode == AudioServiceRepeatMode.all ||
                 (_continuesQueue &&
                     audioPlayer.playing &&
                     !offlineMode.value &&
-                    repeatNotifier.value == AudioServiceRepeatMode.none &&
+                    _playbackRepeatMode == AudioServiceRepeatMode.none &&
                     _currentLoadingIndex == -1));
 
   List<MediaControl> _controls(bool playing) {
@@ -1159,7 +1181,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           AudioProcessingState.idle;
       final bufferedPosition =
           cast?.position.value ?? audioPlayer.bufferedPosition;
-      final speed = cast == null ? audioPlayer.speed : 1.0;
+      final speed = cast?.playbackSpeed ?? audioPlayer.speed;
 
       final shouldEmitProgressTick =
           currentState != null &&
@@ -1256,6 +1278,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           Future.microtask(() async {
             try {
               if (!sleepTimerExpired && _completionEventPending) {
+                if (_receivingConnectQueue) {
+                  zenifyConnectCompletedTracks++;
+                  if (zenifyConnectSleepAtTrackEnd) {
+                    zenifyConnectSleepAtTrackEnd = false;
+                    await pause();
+                    return;
+                  }
+                }
                 await _handleSongCompletion();
               }
             } finally {
@@ -1289,7 +1319,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   bool _canRetryPlayback() =>
       hasNext ||
-      (repeatNotifier.value == AudioServiceRepeatMode.all &&
+      (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) ||
       _continuesQueue;
 
@@ -1348,7 +1378,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       }
 
       // Determine what to play next based on queue position and repeat mode
-      if (repeatNotifier.value == AudioServiceRepeatMode.one) {
+      if (_playbackRepeatMode == AudioServiceRepeatMode.one) {
         // Repeat single song - play current song again
         await _repeatCurrentSong();
       } else {
@@ -1372,9 +1402,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// Queues one similar song when the current song is the last of the queue.
   Future<void> _backgroundAddSongsToQueue() async {
     // Repeat modes keep the queue cycling, so extending it would corrupt it.
-    if (offlineMode.value ||
+    if (!_continuesQueue ||
+        offlineMode.value ||
         hasNext ||
-        repeatNotifier.value != AudioServiceRepeatMode.none) {
+        _playbackRepeatMode != AudioServiceRepeatMode.none) {
       return;
     }
 
@@ -1411,7 +1442,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           (audioPlayer.playing || CastManager.hasActiveSession) &&
           _continuesQueue &&
           !offlineMode.value &&
-          repeatNotifier.value == AudioServiceRepeatMode.none &&
+          _playbackRepeatMode == AudioServiceRepeatMode.none &&
           !hasNext;
       if (recommended == null || !isStillRelevant) return;
 
@@ -1499,7 +1530,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       if (shouldPlayInsertedSong) {
         await _playFromQueue(
           insertIndex,
-          playWhenReady: !CastManager.hasActiveSession,
+          playWhenReady:
+              !CastManager.hasActiveSession ||
+              CastManager.activeSession?.isZenifyConnect == true,
         );
       } else if (isFirstSong) {
         await _playFromQueue(0, playWhenReady: !CastManager.hasActiveSession);
@@ -1577,6 +1610,34 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     replaceQueue: true,
   );
 
+  /// Refreshes a handed-off queue without reopening the current audio source.
+  bool syncZenifyConnectQueue(
+    List<Map<String, dynamic>> tracks, {
+    required int index,
+    required int previousIndex,
+  }) {
+    if (!_hasCurrentQueueIndex ||
+        _currentQueueIndex != previousIndex ||
+        _currentLoadingIndex >= 0 ||
+        _completionEventPending) {
+      return false;
+    }
+    final current = _queueList[previousIndex];
+    if (current['ytid'] != tracks[index]['ytid']) return false;
+    final updated = <Map>[
+      for (final track in tracks) _queueEntryIds.createSong(track),
+    ];
+    updated[index] = current;
+    _queueList
+      ..clear()
+      ..addAll(updated);
+    _currentQueueIndex = index;
+    _resetPreloadingState();
+    _updateQueueMediaItems();
+    _updatePlaybackState(force: true);
+    return true;
+  }
+
   /// Applies receiver-side Next/Previous under the same authorization as
   /// the initial handoff, without recreating the queue's entry identities.
   Future<bool> stepZenifyConnectQueue(
@@ -1586,7 +1647,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     if (!_hasCurrentQueueIndex || !stillValid()) return false;
     var next = _currentQueueIndex + step;
     if (next < 0 || next >= _queueList.length) {
-      if (repeatNotifier.value != AudioServiceRepeatMode.all) return true;
+      if (_playbackRepeatMode != AudioServiceRepeatMode.all) return true;
       next %= _queueList.length;
     }
     return _loadZenifyConnectEntry(
@@ -2671,10 +2732,61 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _preloadedYtIds.clear();
   }
 
+  Future<void> _setPlayerSpeed(double speed) {
+    final result = _speedChange.then((_) async {
+      if (audioPlayer.speed != speed) await audioPlayer.setSpeed(speed);
+    });
+    _speedChange = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   @override
   Future<void> setSpeed(double speed) async {
-    await audioPlayer.setSpeed(speed);
+    if (_speedBeforeConnect != null && _receivingConnectQueue) {
+      _speedBeforeConnect = speed;
+      return;
+    }
+    _speedBeforeConnect = null;
+    await _setPlayerSpeed(speed);
+    await CastManager.activeSession?.setConnectPlaybackOptions(speed: speed);
     _updatePlaybackState();
+  }
+
+  Future<void> setZenifyConnectPlaybackOptions({
+    double? speed,
+    AudioServiceRepeatMode? repeat,
+  }) async {
+    if (repeat != null) _connectRepeatMode = repeat;
+    if (speed != null) {
+      _speedBeforeConnect ??= audioPlayer.speed;
+      await _setPlayerSpeed(speed);
+    }
+    _updatePlaybackState();
+    _updateSongFade();
+  }
+
+  void releaseZenifyConnectPlaybackOptions() {
+    final speed = _speedBeforeConnect;
+    final hadOverride = speed != null || _connectRepeatMode != null;
+    _connectRepeatMode = null;
+    _speedBeforeConnect = null;
+    if (!hadOverride) return;
+    if (speed != null) {
+      unawaited(
+        _setPlayerSpeed(speed)
+            .then((_) => _updatePlaybackState())
+            .catchError((Object error, StackTrace stackTrace) {
+              logger.log(
+                'Could not restore the playback speed after Zenify Connect',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }),
+      );
+    } else {
+      _updatePlaybackState();
+    }
+    _updateSongFade();
   }
 
   @override
@@ -3495,9 +3607,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     try {
       if (index < _queueList.length - 1) {
         await _playFromQueue(index + 1, playWhenReady: playWhenReady);
-      } else if (repeatNotifier.value == AudioServiceRepeatMode.all &&
+      } else if (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) {
         await _playFromQueue(0, playWhenReady: playWhenReady);
+      } else if (_receivingConnectQueue) {
+        if (audioPlayer.processingState == ProcessingState.completed) {
+          await pause();
+        }
       } else if (_continuesQueue && _currentLoadingIndex == -1) {
         // At end of queue with auto-play enabled - trigger background fetch
         unawaited(_backgroundAddSongsToQueue());
@@ -3551,7 +3667,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// What Next does in the players: with repeat one the song plays again, as
   /// when it ends; otherwise the next one starts. A radio has no repeat.
   Future<void> skipOrRepeat() =>
-      !_playsRadio && repeatNotifier.value == AudioServiceRepeatMode.one
+      !_playsRadio && _playbackRepeatMode == AudioServiceRepeatMode.one
       ? playAgain()
       : skipToNext();
 
@@ -3724,6 +3840,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // Always set loop mode to off - we handle all repeating through _handleSongCompletion
       // This ensures ProcessingState.completed is always fired for proper song transitions
       await audioPlayer.setLoopMode(LoopMode.off);
+      await CastManager.activeSession?.setConnectPlaybackOptions(
+        repeat: repeatMode,
+      );
     } catch (e, stackTrace) {
       logger.log('Error setting repeat mode', error: e, stackTrace: stackTrace);
     }
@@ -3736,6 +3855,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     sleepTimerExpired = false;
     sleepTimerEndOfSong = false;
     sleepTimerNotifier.value = duration;
+    await CastManager.activeSession?.setConnectSleepAtTrackEnd(false);
   }
 
   Future<void> cancelSleepTimer() async {
@@ -3745,6 +3865,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     sleepTimerExpired = false;
     sleepTimerEndOfSong = false;
     sleepTimerNotifier.value = null;
+    await CastManager.activeSession?.setConnectSleepAtTrackEnd(false);
   }
 
   Future<void> setSleepTimerEndOfSong() async {
@@ -3754,6 +3875,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     sleepTimerExpired = false;
     sleepTimerEndOfSong = true;
     sleepTimerNotifier.value = const Duration(milliseconds: -1);
+    await CastManager.activeSession?.setConnectSleepAtTrackEnd(true);
   }
 
   @override
