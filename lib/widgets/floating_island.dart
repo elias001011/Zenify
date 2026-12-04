@@ -446,6 +446,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
                 constraints: BoxConstraints(maxWidth: widget.maxWidth),
                 child: FloatingSurface(
                   grouped: true,
+                  strongerTranslucentTint: true,
                   borderRadius: const BorderRadius.all(
                     Radius.circular(_islandHeight / 2),
                   ),

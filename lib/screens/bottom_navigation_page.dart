@@ -189,6 +189,7 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
           child: RepaintBoundary(
             child: FloatingSurface(
               grouped: true,
+              strongerTranslucentTint: playing,
               padding: const EdgeInsets.all(_dockPadding),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -280,6 +281,7 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
             child: RepaintBoundary(
               child: FloatingSurface(
                 grouped: true,
+                strongerTranslucentTint: true,
                 borderRadius: BorderRadius.all(Radius.circular(24)),
                 child: MiniPlayer(wide: true),
               ),
