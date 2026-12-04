@@ -72,6 +72,33 @@ void main() {
     ]);
   });
 
+  test('undoing a removal puts each track back in its place', () async {
+    final snapshot = playlist('source', ids: ['a', 'b', 'c', 'd', 'e']);
+    userCustomPlaylists.value = [snapshot];
+    final picked = <Map>[snapshot['list'][1], snapshot['list'][3]];
+
+    final places = playlistSongPlaces(snapshot, picked);
+    expect(places.map((entry) => entry.index), [1, 3]);
+    expect(removeSongsFromPlaylist(snapshot, picked), 2);
+    // Edited meanwhile: the restore works on what is stored now.
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'c', 'e', 'new']),
+    ];
+
+    expect(restoreSongsInPlaylist(snapshot, places), 2);
+    await Hive.box('user').flush();
+    final stored = (Hive.box('user').get('customPlaylists') as List).single;
+    expect((stored['list'] as List).map((song) => song['ytid']), [
+      'a',
+      'b',
+      'c',
+      'd',
+      'e',
+      'new',
+    ]);
+    expect(restoreSongsInPlaylist(snapshot, places), 0);
+  });
+
   test('reorder preserves the canonical list and latest metadata in root and folder', () async {
     final root = userCustomPlaylists.value.single;
     final songs = root['list'] as List;

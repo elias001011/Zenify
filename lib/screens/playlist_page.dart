@@ -637,10 +637,20 @@ class _PlaylistPageState extends State<PlaylistPage> {
   Future<void> _removeSongs(List<Map> songs) async {
     // One write for the whole selection, not one per song.
     final playlist = _storedPlaylist;
+    final places = playlistSongPlaces(playlist, songs);
     final removed = removeSongsFromPlaylist(playlist, songs);
-    if (mounted) {
-      showToast(context, context.l10n!.songsRemoved(removed));
+    if (!mounted) return;
+    final l10n = context.l10n!;
+    if (removed == 0) {
+      showToast(context, l10n.songsRemoved(0));
+      return;
     }
+    showUndoToast(
+      context,
+      l10n.songsRemoved(removed),
+      l10n.undo.toUpperCase(),
+      onUndo: () => restoreSongsInPlaylist(_storedPlaylist, places),
+    );
   }
 
   void _reorderSongs(int from, int to) {

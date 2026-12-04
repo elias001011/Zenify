@@ -647,12 +647,17 @@ class _PlaylistItem extends StatelessWidget {
       onTap: () {
         if (held != null) {
           final l10n = context.l10n!;
-          showToast(
-            context,
-            removeSongFromPlaylist(playlist, held)
-                ? l10n.songRemoved
-                : l10n.error,
-          );
+          final places = playlistSongPlaces(playlist, [held]);
+          if (removeSongFromPlaylist(playlist, held)) {
+            showUndoToast(
+              context,
+              l10n.songRemoved,
+              l10n.undo.toUpperCase(),
+              onUndo: () => restoreSongsInPlaylist(playlist, places),
+            );
+          } else {
+            showToast(context, l10n.error);
+          }
         } else if (song != null) {
           showToast(
             context,

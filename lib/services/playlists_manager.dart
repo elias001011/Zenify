@@ -611,6 +611,54 @@ int removeSongsFromPlaylist(Map playlist, Iterable<Map> songs) {
   return removed;
 }
 
+/// A song taken out of a playlist and the place it had in it.
+typedef RemovedPlaylistSong = ({int index, Map song});
+
+/// Where each of [songs] stands in [playlist]'s songs, to put them back with
+/// [restoreSongsInPlaylist] after [removeSongsFromPlaylist].
+List<RemovedPlaylistSong> playlistSongPlaces(
+  Map playlist,
+  Iterable<Map> songs,
+) {
+  final remaining = List<dynamic>.from(playlist['list'] as List? ?? const []);
+  final places = List<int>.generate(remaining.length, (i) => i);
+  final found = <RemovedPlaylistSong>[];
+  for (final song in songs) {
+    final index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+    if (index < 0) continue;
+    found.add((index: places[index], song: remaining[index] as Map));
+    remaining.removeAt(index);
+    places.removeAt(index);
+  }
+  return found;
+}
+
+/// Puts [removed] back in [playlist], each where it was, in one write; songs
+/// that are in it again are left alone. Returns how many came back.
+int restoreSongsInPlaylist(
+  Map playlist,
+  Iterable<RemovedPlaylistSong> removed,
+) {
+  final Map current;
+  if (playlist['source'] == 'user-created') {
+    final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
+    if (stored == null) return 0;
+    current = stored.playlist;
+  } else {
+    current = playlist;
+  }
+  final songs = List<dynamic>.from(current['list'] as List? ?? const []);
+  final present = {for (final song in songs) song['ytid']};
+  var restored = 0;
+  for (final entry in [...removed]..sort((a, b) => a.index - b.index)) {
+    if (!present.add(entry.song['ytid'])) continue;
+    songs.insert(entry.index.clamp(0, songs.length), entry.song);
+    restored++;
+  }
+  if (restored == 0 || !_storePlaylistSongs(playlist, songs)) return 0;
+  return restored;
+}
+
 /// Swaps songs of [playlist] for others, each in its own place: the keys of
 /// [replacements] are the ytids to leave, the values the songs to take over.
 /// A replacement already in the playlist just removes the old song. Returns
