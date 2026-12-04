@@ -168,7 +168,6 @@
   "dynamicBackgroundDescription": "Album colours softly paint the page background.",
   "dynamicBackgroundV2": "Enhanced player gradients",
   "dynamicBackgroundV2Description": "Richer, slowly moving ambient glow in the player.",
-  "dynamicBackgroundV2StaticDescription": "Richer colours from the album cover fill the player background.",
   "dynamicColor": "Dynamic accent color (Android 12+)",
   "dynamicColorDescription": "Use the accent colors from your Android system theme.",
   "editFolder": "Edit folder",

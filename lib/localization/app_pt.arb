@@ -158,7 +158,6 @@
   "dynamicBackgroundDescription": "As cores dos álbuns pintam suavemente o fundo da página.",
   "dynamicBackgroundV2": "Gradientes aprimorados no player",
   "dynamicBackgroundV2Description": "Brilho ambiente mais forte e animado apenas no player.",
-  "dynamicBackgroundV2StaticDescription": "Tons mais intensos da capa do álbum preenchem o fundo do player.",
   "dynamicColor": "Cor de destaque dinâmica (Android 12+)",
   "dynamicColorDescription": "Use as cores de destaque do tema do seu sistema Android.",
   "editFolder": "Editar pasta",

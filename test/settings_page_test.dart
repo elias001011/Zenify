@@ -129,9 +129,7 @@ void main() {
         }
         expect(
           bar(tester, l10n.dynamicBackgroundV2).description,
-          platform == TargetPlatform.linux
-              ? l10n.dynamicBackgroundV2Description
-              : l10n.dynamicBackgroundV2StaticDescription,
+          l10n.dynamicBackgroundV2Description,
         );
       },
     );

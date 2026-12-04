@@ -26,7 +26,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/artwork_colors.dart';
 import 'package:musify/services/settings_manager.dart';
-import 'package:musify/utilities/platform_utils.dart';
 
 /// Glow strength at the centre, by theme.
 double artworkGlowStrength(BuildContext context) =>
@@ -296,7 +295,7 @@ class PageGlow extends StatefulWidget {
   /// Holds the glow back until false, so it expands once its page is in view.
   final bool waiting;
 
-  /// Lets the player use the richer gradient, which drifts on desktop.
+  /// Lets the player use the richer, slowly moving gradient.
   final bool allowEnhanced;
 
   @override
@@ -334,11 +333,7 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   }
 
   void _syncDrift() {
-    final shouldAnimate =
-        isDesktopPlatform &&
-        _enhancedActive &&
-        !widget.waiting &&
-        !_reduceMotion;
+    final shouldAnimate = _enhancedActive && !widget.waiting && !_reduceMotion;
     if (shouldAnimate) {
       final controller = _drift ??= AnimationController(
         vsync: this,

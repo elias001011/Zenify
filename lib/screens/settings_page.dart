@@ -220,9 +220,7 @@ class SettingsPage extends StatelessWidget {
           builder: (context, _) => CustomBar(
             context.l10n!.dynamicBackgroundV2,
             FluentIcons.sparkle_24_regular,
-            description: isDesktopPlatform
-                ? context.l10n!.dynamicBackgroundV2Description
-                : context.l10n!.dynamicBackgroundV2StaticDescription,
+            description: context.l10n!.dynamicBackgroundV2Description,
             trailing: Switch(
               value: dynamicBackgroundV2.value,
               onChanged: dynamicBackground.value

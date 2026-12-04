@@ -72,60 +72,66 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
   });
 
-  testWidgets('enhanced desktop glow only ticks when it can show motion', (
-    tester,
-  ) async {
-    final wasDynamic = dynamicBackground.value;
-    final wasEnhanced = dynamicBackgroundV2.value;
-    addTearDown(() {
-      dynamicBackground.value = wasDynamic;
-      dynamicBackgroundV2.value = wasEnhanced;
-    });
-    dynamicBackground.value = true;
-    dynamicBackgroundV2.value = true;
+  testWidgets(
+    'enhanced glow only ticks when it can show motion',
+    (tester) async {
+      final wasDynamic = dynamicBackground.value;
+      final wasEnhanced = dynamicBackgroundV2.value;
+      addTearDown(() {
+        dynamicBackground.value = wasDynamic;
+        dynamicBackgroundV2.value = wasEnhanced;
+      });
+      dynamicBackground.value = true;
+      dynamicBackgroundV2.value = true;
 
-    Widget glow({
-      required bool waiting,
-      bool reduceMotion = false,
-      bool allowEnhanced = true,
-    }) => MaterialApp(
-      home: MediaQuery(
-        data: MediaQueryData(disableAnimations: reduceMotion),
-        child: Scaffold(
-          body: PageGlow(
-            source: null,
-            waiting: waiting,
-            allowEnhanced: allowEnhanced,
-            cacheKey: 'motion-test',
+      Widget glow({
+        required bool waiting,
+        bool reduceMotion = false,
+        bool allowEnhanced = true,
+      }) => MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: Scaffold(
+            body: PageGlow(
+              source: null,
+              waiting: waiting,
+              allowEnhanced: allowEnhanced,
+              cacheKey: 'motion-test-${defaultTargetPlatform.name}',
+            ),
           ),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpWidget(glow(waiting: true));
-    expect(tester.hasRunningAnimations, isFalse);
+      await tester.pumpWidget(glow(waiting: true));
+      expect(tester.hasRunningAnimations, isFalse);
 
-    await tester.pumpWidget(glow(waiting: false));
-    expect(tester.hasRunningAnimations, isTrue);
-    await tester.pump(const Duration(seconds: 2));
-    expect(tester.hasRunningAnimations, isTrue);
+      await tester.pumpWidget(glow(waiting: false));
+      expect(tester.hasRunningAnimations, isTrue);
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.hasRunningAnimations, isTrue);
 
-    await tester.pumpWidget(glow(waiting: false, reduceMotion: true));
-    expect(tester.hasRunningAnimations, isFalse);
+      await tester.pumpWidget(glow(waiting: false, reduceMotion: true));
+      expect(tester.hasRunningAnimations, isFalse);
 
-    await tester.pumpWidget(glow(waiting: false, allowEnhanced: false));
-    expect(tester.hasRunningAnimations, isFalse);
+      await tester.pumpWidget(glow(waiting: false, allowEnhanced: false));
+      expect(tester.hasRunningAnimations, isFalse);
 
-    await tester.pumpWidget(glow(waiting: false));
-    expect(tester.hasRunningAnimations, isTrue);
-    dynamicBackground.value = false;
-    await tester.pump();
-    expect(tester.hasRunningAnimations, isFalse);
-    await tester.pumpWidget(const SizedBox());
-  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+      await tester.pumpWidget(glow(waiting: false));
+      expect(tester.hasRunningAnimations, isTrue);
+      dynamicBackground.value = false;
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets(
-    'mobile keeps the richer glow without continuous repaints',
+    'the enhanced gradient moves on mobile',
     (tester) async {
       final wasDynamic = dynamicBackground.value;
       final wasEnhanced = dynamicBackgroundV2.value;
@@ -165,12 +171,13 @@ void main() {
 
       final classic = await paintGlow();
       dynamicBackgroundV2.value = true;
-      await tester.pumpAndSettle();
+      await tester.pump();
       final enhanced = await paintGlow();
       expect(enhanced, isNot(orderedEquals(classic)));
       await tester.pump(const Duration(seconds: 5));
-      expect(tester.hasRunningAnimations, isFalse);
-      expect(await paintGlow(), orderedEquals(enhanced));
+      expect(tester.hasRunningAnimations, isTrue);
+      expect(await paintGlow(), isNot(orderedEquals(enhanced)));
+      await tester.pumpWidget(const SizedBox());
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.android,
