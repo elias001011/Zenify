@@ -9,6 +9,10 @@ on:
         description: "Release tag, e.g. v0.1.0. Defaults to v<release version>."
         required: false
         type: string
+      stage_refresh:
+        description: "Stage replacement assets on an existing pre-release for review."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -174,6 +178,7 @@ jobs:
 
   release:
     name: Publish draft release
+    if: ${{ !inputs.stage_refresh }}
     needs: [preflight, build-android, build-linux, build-windows]
     runs-on: ubuntu-latest
     permissions:
@@ -195,3 +200,36 @@ jobs:
             --title "Zenify ${TAG#v}" \
             --draft \
             --generate-notes
+
+  stage-refresh:
+    name: Stage verified preview assets
+    if: ${{ inputs.stage_refresh }}
+    needs: [preflight, build-android, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload replacement assets with temporary names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft --jq '.isPrerelease and (.isDraft | not)')" = true
+          (
+            cd dist
+            sha256sum \
+              Zenify-arm64-v8a.apk Zenify.apk \
+              Zenify-linux-x64.deb Zenify-linux-x64.tar.gz \
+              Zenify-windows-x64-portable.zip Zenify-windows-x64-setup.exe \
+              > SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
+          )
+          mkdir staged
+          for asset in dist/*; do
+            mv "$asset" "staged/refresh-${GITHUB_RUN_ID}-${asset##*/}"
+          done
+          gh release upload "$TAG" staged/* --repo "$GITHUB_REPOSITORY"
