@@ -623,12 +623,7 @@ class _PlaylistItem extends StatelessWidget {
         leading = Container(
           width: 44,
           height: 44,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-            ),
-          ),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
           clipBehavior: Clip.antiAlias,
           child: Image(
             image: ArtworkProvider.thumbnail(image, 44, context),
