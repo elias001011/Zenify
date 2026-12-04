@@ -270,6 +270,14 @@ class _ShortcutCaptureDialogState extends State<_ShortcutCaptureDialog> {
     LogicalKeyboardKey.metaRight,
   };
 
+  static final _navigationKeys = {
+    LogicalKeyboardKey.tab,
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+  };
+
   @override
   void dispose() {
     _focusNode.dispose();
@@ -286,6 +294,14 @@ class _ShortcutCaptureDialogState extends State<_ShortcutCaptureDialog> {
     if (_modifierKeys.contains(event.logicalKey)) return KeyEventResult.handled;
 
     final keyboard = HardwareKeyboard.instance;
+    // Alone, these move the focus; bound to an action they would stop doing it.
+    if (_navigationKeys.contains(event.logicalKey) &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed) {
+      return KeyEventResult.handled;
+    }
     final activator = SingleActivator(
       event.logicalKey,
       control: keyboard.isControlPressed,

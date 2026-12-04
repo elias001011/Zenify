@@ -38,6 +38,8 @@ class MarqueeTextWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MarqueeWidget(
+      // A new title starts from its beginning, not where the last one stopped.
+      key: ValueKey(text),
       backDuration: const Duration(seconds: 1),
       child: Text(
         text,

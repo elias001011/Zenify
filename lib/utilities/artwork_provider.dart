@@ -27,13 +27,16 @@ import 'package:flutter/widgets.dart';
 class ArtworkProvider {
   ArtworkProvider._();
 
+  /// The providers last asked for, oldest first. A provider made from a data
+  /// URI keeps its bytes, so the cache stays small.
   static final Map<String, ImageProvider> _cache = {};
+  static const _maxCached = 128;
 
   static ImageProvider get(String artwork) {
     if (artwork.isEmpty) throw ArgumentError('artwork must not be empty');
 
-    final cached = _cache[artwork];
-    if (cached != null) return cached;
+    final cached = _cache.remove(artwork);
+    if (cached != null) return _cache[artwork] = cached;
 
     late ImageProvider provider;
     try {
@@ -55,6 +58,7 @@ class ArtworkProvider {
     }
 
     _cache[artwork] = provider;
+    if (_cache.length > _maxCached) _cache.remove(_cache.keys.first);
     return provider;
   }
 

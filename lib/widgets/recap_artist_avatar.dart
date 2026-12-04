@@ -116,7 +116,12 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
 
     _loading = true;
     _enqueueFetch(() async {
-      if (!mounted || gen != _generation || _effectiveOffline) return;
+      if (!mounted || gen != _generation) return;
+      if (_effectiveOffline) {
+        // The connection went away while this waited in line.
+        setState(() => _loading = false);
+        return;
+      }
       // Re-check cache right before network: an earlier queued item for the
       // same artist may have just populated it.
       final lateCached = getCachedArtistImageSync(
