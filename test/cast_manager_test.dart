@@ -95,6 +95,93 @@ void main() {
     expect(CastManager.hasActiveSession, isFalse);
   });
 
+  test('system Stop prevents a pending DLNA load from playing', () async {
+    offlineMode.value = false;
+    final handler = audioHandler = MusifyAudioHandler();
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_stop');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    const trackId = 'dQw4w9WgXcQ';
+    handler.mediaItem.add(
+      const MediaItem(id: 'entry', title: 'Track', extras: {'ytid': trackId}),
+    );
+    userOfflineSongs.value = [
+      {'ytid': trackId, 'audioPath': track.path},
+    ];
+    final uriReceived = Completer<void>();
+    final releaseUri = Completer<void>();
+    final stopReceived = Completer<void>();
+    final releaseStop = Completer<void>();
+    final playReceived = Completer<void>();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final action = request.headers
+          .value('soapaction')
+          ?.split('#')
+          .last
+          .replaceAll('"', '');
+      await request.drain<void>();
+      switch (action) {
+        case 'SetAVTransportURI':
+          uriReceived.complete();
+          await releaseUri.future;
+        case 'Play':
+          playReceived.complete();
+        case 'Stop':
+          stopReceived.complete();
+          await releaseStop.future;
+      }
+      request.response.headers.contentType = ContentType('text', 'xml');
+      request.response.write('<Envelope><Body></Body></Envelope>');
+      await request.response.close();
+    });
+    addTearDown(() async {
+      if (!releaseUri.isCompleted) releaseUri.complete();
+      if (!releaseStop.isCompleted) releaseStop.complete();
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    final connecting = cast.connect(
+      CastDevice(
+        id: 'dlna',
+        name: 'DLNA receiver',
+        protocol: CastProtocol.dlna,
+        address: server.address,
+        port: server.port,
+        metadata: {
+          'avTransportControlUrl':
+              'http://${server.address.address}:${server.port}/control',
+        },
+      ),
+    );
+    const timeout = Duration(seconds: 3);
+    await uriReceived.future.timeout(timeout);
+    final stopping = handler.stop();
+    expect(CastManager.hasActiveSession, isFalse);
+    expect(await connecting.timeout(timeout), CastConnectResult.cancelled);
+
+    // An older sender sends Stop before SetAVTransportURI resolves, then
+    // sends Play while Stop is still awaiting a reply.
+    await stopReceived.future.timeout(
+      const Duration(milliseconds: 100),
+      onTimeout: () {},
+    );
+    releaseUri.complete();
+    await stopReceived.future.timeout(timeout);
+    await playReceived.future.timeout(
+      const Duration(milliseconds: 100),
+      onTimeout: () {},
+    );
+    releaseStop.complete();
+    await stopping.timeout(timeout);
+    expect(playReceived.isCompleted, isFalse);
+  });
+
   test('system transport commands drive the active DLNA receiver', () async {
     offlineMode.value = false;
     final handler = _TrackingAudioHandler();
@@ -117,6 +204,10 @@ void main() {
     ];
     final requests = <String>[];
     final loads = <String>[];
+    final initialLoad = Completer<void>();
+    final releaseInitial = Completer<void>();
+    final initialPause = Completer<void>();
+    final releaseInitialPause = Completer<void>();
     final intermediateLoad = Completer<void>();
     final releaseIntermediate = Completer<void>();
     final latestLoad = Completer<void>();
@@ -132,11 +223,19 @@ void main() {
       final body = await utf8.decoder.bind(request).join();
       if (action == 'SetAVTransportURI') {
         loads.add(body);
+        if (loads.length == 1) {
+          initialLoad.complete();
+          await releaseInitial.future;
+        }
         if (loads.length == 2) {
           intermediateLoad.complete();
           await releaseIntermediate.future;
         }
         if (loads.length == 3) latestLoad.complete();
+      }
+      if (action == 'Pause' && !initialPause.isCompleted) {
+        initialPause.complete();
+        await releaseInitialPause.future;
       }
       request.response.headers.contentType = ContentType('text', 'xml');
       final reply = switch (action) {
@@ -150,6 +249,8 @@ void main() {
       await request.response.close();
     });
     addTearDown(() async {
+      if (!releaseInitial.isCompleted) releaseInitial.complete();
+      if (!releaseInitialPause.isCompleted) releaseInitialPause.complete();
       if (!releaseIntermediate.isCompleted) releaseIntermediate.complete();
       await cast.disconnect();
       await server.close(force: true);
@@ -172,7 +273,15 @@ void main() {
     Future<void> waitUntilPlaying() => handler.playbackState
         .firstWhere((state) => state.playing)
         .timeout(const Duration(seconds: 3));
-    expect(await cast.connect(device), CastConnectResult.connected);
+    final connecting = cast.connect(device);
+    await initialLoad.future.timeout(const Duration(seconds: 3));
+    await handler.pause();
+    releaseInitial.complete();
+    await initialPause.future.timeout(const Duration(seconds: 3));
+    // A Play arriving before the receiver has acknowledged Pause must win.
+    await handler.play();
+    releaseInitialPause.complete();
+    expect(await connecting, CastConnectResult.connected);
     await waitUntilPlaying();
     expect(handler.audioPlayer.playing, isFalse);
 
@@ -215,6 +324,8 @@ void main() {
 
     expect(requests.where((request) => !request.startsWith('Get')), [
       'SetAVTransportURI',
+      'Play',
+      'Pause',
       'Play',
       'Pause',
       'Seek',

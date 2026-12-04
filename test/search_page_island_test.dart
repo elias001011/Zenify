@@ -75,6 +75,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a completed search with no matches shows an empty state', (
+    tester,
+  ) async {
+    await openPage(tester, initialQuery: 'No matching song');
+    expect(songs, findsNothing);
+    expect(find.text('No results found'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('No results found'), findsNothing);
+    expect(find.widgetWithText(CustomBar, 'The Sea'), findsOneWidget);
+  });
+
   testWidgets('a history entry fills the island field and searches it', (
     tester,
   ) async {

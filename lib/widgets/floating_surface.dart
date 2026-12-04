@@ -96,7 +96,7 @@ class _FloatingSurfaceState extends State<FloatingSurface> {
     final color = colorScheme.surfaceContainer.withValues(
       alpha:
           widget.strongerTranslucentTint && effect == FloatingEffect.translucent
-          ? (dark ? 0.95 : 0.96)
+          ? (dark ? 0.94 : 0.95)
           : floatingOpacity(effect, dark: dark),
     );
     final borderRadius = widget.borderRadius;

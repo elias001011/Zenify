@@ -182,7 +182,13 @@ SearchMix? resolveSearchMix({
   // hijacked by a song title containing that word.
   final asksForCollection = queryTokens.any(_collectionWords.contains);
   if (!asksForCollection && onlineSongs.isNotEmpty) {
-    final top = onlineSongs.first;
+    // The search lists library matches first. Check for an exact title (with
+    // or without the artist) before letting the first result match loosely.
+    final top =
+        onlineSongs
+            .where((song) => _matchesExactSong(song, queryTokens))
+            .firstOrNull ??
+        onlineSongs.first;
     final songTitle = _cleanText(top['title']);
     final songArtist = _cleanText(top['artist']);
     if (songTitle != null) {
@@ -314,6 +320,20 @@ List<String> _stripFillers(List<String> tokens) {
       if (!_fillers.contains(token)) token,
   ];
   return kept.isNotEmpty ? kept : tokens;
+}
+
+bool _matchesExactSong(Map song, List<String> queryTokens) {
+  final titleTokens = _tokens(_cleanText(song['title']) ?? '');
+  if (titleTokens.isEmpty || titleTokens.length > queryTokens.length) {
+    return false;
+  }
+  if (titleTokens.length == queryTokens.length) {
+    return _sameTokenBag(queryTokens, titleTokens);
+  }
+  return _sameTokenBag(queryTokens, [
+    ...titleTokens,
+    ..._tokens(_cleanText(song['artist']) ?? ''),
+  ]);
 }
 
 bool _sameTokenBag(List<String> a, List<String> b) {

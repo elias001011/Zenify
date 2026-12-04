@@ -45,6 +45,7 @@ import 'package:musify/services/queue_persistence_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/sleep_timer.dart';
 import 'package:musify/services/song_fade.dart';
+import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/utilities/map_utils.dart';
 import 'package:musify/utilities/media_duration.dart';
 import 'package:musify/utilities/mediaitem.dart';
@@ -106,6 +107,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   int _currentQueueIndex = 0;
   int _currentLoadingIndex = -1;
   int _currentLoadingTransitionId = -1;
+  Completer<void>? _stagedConnectSource;
   double _volumeBeforeMute = 1;
 
   // Volume. The user's choice is kept here (the sleep timer's fade moves it
@@ -320,6 +322,38 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Map? get currentSong =>
       _hasCurrentQueueIndex ? _queueList[_currentQueueIndex] : null;
+
+  /// Reflects receiver-initiated track changes without opening a local source.
+  void showZenifyConnectEntry(String id) {
+    final index = _queueList.indexWhere((song) => song['queueEntryId'] == id);
+    if (index < 0 || index == _currentQueueIndex) return;
+    _currentQueueIndex = index;
+    mediaItem.add(_getMediaItemForQueue(_queueList[index]));
+    _queueMemory.saveQueue(
+      _queueList,
+      _originalQueueList,
+      index,
+      keepGoing: _queueKeepsGoing,
+    );
+    _updatePlaybackState(force: true);
+  }
+
+  /// The local player remains paused on disconnect; Play reloads this entry
+  /// at the last receiver position even if another source remains attached.
+  Future<void> saveZenifyConnectPosition(
+    String entryId,
+    Duration position,
+  ) async {
+    if (currentSong?['queueEntryId'] != entryId) {
+      // A directly played song has no queue entry to reload.
+      if (mediaItem.value?.id == entryId) await seek(position);
+      return;
+    }
+    _resumeEntryId = entryId;
+    _resumePosition = position;
+    _queueMemory.savePosition(entryId, position);
+    _resumeSeeks.add(null);
+  }
 
   /// A radio station plays, not a song of the queue (which a station leaves
   /// untouched, so it may still hold the songs that played before it). A live
@@ -1041,7 +1075,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     if (equalizer == null) {
       if (!isDesktopPlatform) return;
       try {
-        final gains = List<double>.filled(desktopEqualizerFrequencies.length, 0);
+        final gains = List<double>.filled(
+          desktopEqualizerFrequencies.length,
+          0,
+        );
         equalizerBandGains.value = gains;
         unawaited(
           addOrUpdateData<List<double>>(
@@ -1120,7 +1157,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           cast?.processingState ??
           _processingStateMap[playerProcessingState] ??
           AudioProcessingState.idle;
-      final bufferedPosition = cast?.position.value ?? audioPlayer.bufferedPosition;
+      final bufferedPosition =
+          cast?.position.value ?? audioPlayer.bufferedPosition;
       final speed = cast == null ? audioPlayer.speed : 1.0;
 
       final shouldEmitProgressTick =
@@ -1521,6 +1559,195 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   bool isCurrentPlaybackRequest(int request) => request == _playbackRequest;
 
+  /// Opens the receiver's candidate while leaving the old queue intact.
+  /// Commit only after the source has loaded and the remote session still owns
+  /// the request. Using an initial position avoids an audible start at zero.
+  Future<bool> loadZenifyConnectQueue(
+    List<Map<String, dynamic>> tracks, {
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool Function() stillValid,
+  }) => _loadZenifyConnectEntry(
+    tracks.map(_queueEntryIds.createSong).toList(),
+    index: index,
+    position: position,
+    playing: playing,
+    stillValid: stillValid,
+    replaceQueue: true,
+  );
+
+  /// Applies receiver-side Next/Previous under the same authorization as
+  /// the initial handoff, without recreating the queue's entry identities.
+  Future<bool> stepZenifyConnectQueue(
+    int step, {
+    required bool Function() stillValid,
+  }) async {
+    if (!_hasCurrentQueueIndex || !stillValid()) return false;
+    var next = _currentQueueIndex + step;
+    if (next < 0 || next >= _queueList.length) {
+      if (repeatNotifier.value != AudioServiceRepeatMode.all) return true;
+      next %= _queueList.length;
+    }
+    return _loadZenifyConnectEntry(
+      List.of(_queueList),
+      index: next,
+      position: Duration.zero,
+      playing: true,
+      stillValid: stillValid,
+      replaceQueue: false,
+    );
+  }
+
+  Future<bool> _loadZenifyConnectEntry(
+    List<Map> tracks, {
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool Function() stillValid,
+    required bool replaceQueue,
+  }) async {
+    if (index < 0 ||
+        index >= tracks.length ||
+        offlineMode.value ||
+        CastManager.hasOutgoingConnection ||
+        !stillValid()) {
+      return false;
+    }
+    final request = beginPlaybackRequest();
+    final transition = _startDirectTransition();
+    bool ownsTransition() => !_isStaleTransition(transition);
+    bool ownsRequest() => isCurrentPlaybackRequest(request) && ownsTransition();
+    bool canLoad() =>
+        ownsRequest() &&
+        !offlineMode.value &&
+        !CastManager.hasOutgoingConnection &&
+        (replaceQueue ||
+            (index < _queueList.length &&
+                identical(_queueList[index], tracks[index]))) &&
+        stillValid();
+
+    final entry = cloneMap(tracks[index]);
+    AudioSource? previousSource;
+    var previousPosition = Duration.zero;
+    var wasPlaying = false;
+    Completer<void>? stagedSource;
+    var committed = false;
+    try {
+      final playback = await _resolvePlaybackSource(entry);
+      if (playback == null || !canLoad()) return false;
+      final source = await buildAudioSource(
+        entry,
+        playback.songUrl,
+        playback.isOffline,
+      );
+      if (source == null || !canLoad()) return false;
+
+      previousSource = audioPlayer.audioSource;
+      previousPosition = audioPlayer.position;
+      wasPlaying = audioPlayer.playing;
+      stagedSource = _stagedConnectSource = Completer<void>();
+      if (wasPlaying) {
+        listeningStatsService.recordListeningSessionProgress(wasPlaying: true);
+        await audioPlayer.pause();
+        if (!canLoad()) return false;
+      }
+      final loadedDuration = await audioPlayer
+          .setAudioSource(source, initialPosition: position)
+          .timeout(_songTransitionTimeout);
+      if (!canLoad()) return false;
+
+      if (replaceQueue) {
+        _queueList
+          ..clear()
+          ..addAll(tracks);
+        _originalQueueList.clear();
+        _originalQueueEntriesById.clear();
+        _queueKeepsGoing = false;
+        _resetPreloadingState();
+      }
+      _queueList[index] = entry;
+      _currentQueueIndex = index;
+      _resumeEntryId = null;
+      _resumePosition = null;
+      _lastError = null;
+      _consecutiveErrors = 0;
+      if (loadedDuration != null) entry['duration'] = loadedDuration.inSeconds;
+      _updateQueueMediaItems();
+      committed = true;
+      listeningStatsService
+        ..finishListeningSession()
+        ..startListeningSession(
+          entry,
+          duration: loadedDuration,
+          isPlaying: false,
+        );
+      if (playing &&
+          ownsRequest() &&
+          !offlineMode.value &&
+          !CastManager.hasOutgoingConnection &&
+          stillValid()) {
+        unawaited(_startConnectPlayback());
+      }
+      _updatePlaybackState(force: true);
+      return true;
+    } catch (error, stackTrace) {
+      if (ownsRequest()) {
+        logger.log(
+          'Could not load a Zenify Connect track',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+      return false;
+    } finally {
+      if (!committed && stagedSource != null && ownsTransition()) {
+        try {
+          if (!identical(previousSource, audioPlayer.audioSource)) {
+            if (previousSource == null) {
+              await audioPlayer.clearAudioSources();
+            } else {
+              await audioPlayer
+                  .setAudioSource(
+                    previousSource,
+                    initialPosition: previousPosition,
+                  )
+                  .timeout(_songTransitionTimeout);
+            }
+          }
+          if (wasPlaying &&
+              ownsRequest() &&
+              !offlineMode.value &&
+              previousSource != null) {
+            unawaited(_startConnectPlayback());
+          }
+        } catch (error, stackTrace) {
+          logger.log(
+            'Could not restore playback after Zenify Connect',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
+      if (identical(_stagedConnectSource, stagedSource)) {
+        _stagedConnectSource = null;
+      }
+      stagedSource?.complete();
+    }
+  }
+
+  Future<void> _startConnectPlayback() async {
+    try {
+      await audioPlayer.play();
+    } catch (error, stackTrace) {
+      logger.log(
+        'Could not start Zenify Connect playback',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   Future<bool> playRequestedPlaylist(int request, Map playlist) async {
     final songs = playlist['list'];
     if (songs is! List || songs.isEmpty || !isCurrentPlaybackRequest(request)) {
@@ -1908,12 +2135,25 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         mediaId: uniqueId,
       );
 
-      final success = await playSong(
-        currentSong,
-        mediaId: uniqueId,
-        transitionId: currentTransitionId,
-        playWhenReady: playWhenReady,
-      );
+      final session = CastManager.activeSession;
+      final connected = session != null && session.isZenifyConnect;
+      final remote =
+          connected && ZenifyConnectCastSession.supports(currentMediaItem);
+      if (connected && !remote) {
+        await session.disconnect();
+        if (_isStaleTransition(currentTransitionId)) return;
+      }
+      final success = remote
+          ? await session.castCurrent(
+              from: Duration.zero,
+              playWhenReady: playWhenReady,
+            )
+          : await playSong(
+              currentSong,
+              mediaId: uniqueId,
+              transitionId: currentTransitionId,
+              playWhenReady: playWhenReady,
+            );
 
       // Only process result if this is still the current transition
       if (currentTransitionId == _currentLoadingTransitionId) {
@@ -1925,9 +2165,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             _currentQueueIndex,
             keepGoing: _queueKeepsGoing,
           );
-          _preloadUpcomingSongs();
+          if (!remote) _preloadUpcomingSongs();
           // Trigger background song addition if auto-play is enabled
-          if (_continuesQueue) {
+          if (!remote && _continuesQueue) {
             unawaited(_backgroundAddSongsToQueue());
           }
         } else {
@@ -1936,7 +2176,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             mediaItem.add(previousMediaItem);
           }
           _updatePlaybackState();
-          _handlePlaybackError(failedIndex: index);
+          if (!remote) {
+            _handlePlaybackError(failedIndex: index);
+          }
         }
       }
     } catch (e, stackTrace) {
@@ -2227,10 +2469,20 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> play() async {
-    beginPlaybackRequest();
+    final request = beginPlaybackRequest();
     if (CastManager.activeSession case final cast?) {
       await cast.setPlaying(true);
       return;
+    }
+    if (CastManager.pendingConnectCleanup case final cleanup?) {
+      await cleanup;
+      if (!isCurrentPlaybackRequest(request) || CastManager.hasActiveSession) {
+        return;
+      }
+    }
+    if (_stagedConnectSource case final staged?) {
+      await staged.future;
+      if (!isCurrentPlaybackRequest(request)) return;
     }
     if (_currentLoadingIndex >= 0) {
       _queuePlayWhenReady = true;
@@ -2238,7 +2490,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return;
     }
     try {
-      if (audioPlayer.audioSource == null) {
+      if (_resumeEntryId != null || audioPlayer.audioSource == null) {
         if (_hasCurrentQueueIndex) {
           await _playFromQueue(_currentQueueIndex);
           return;
@@ -2371,6 +2623,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       await stopCast;
       if (request != _playbackRequest) return;
     }
+    if (_stagedConnectSource case final staged?) {
+      await staged.future;
+      if (!isCurrentPlaybackRequest(request)) return;
+    }
     await _stop();
   }
 
@@ -2431,7 +2687,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       listeningStatsService.recordListeningSessionProgress(
         wasPlaying: audioPlayer.playing,
       );
-      if (audioPlayer.audioSource == null && _resumeEntryId != null) {
+      if (_resumeEntryId != null) {
         _resumePosition = position < Duration.zero ? Duration.zero : position;
         _queueMemory.savePosition(_resumeEntryId!, _resumePosition!);
         _resumeSeeks.add(null);
@@ -2523,9 +2779,23 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     bool playWhenReady = true,
   }) async {
     if (transitionId == null) {
-      beginPlaybackRequest();
+      final request = beginPlaybackRequest();
+      if (CastManager.activeSession case final cast?
+          when cast.isZenifyConnect) {
+        await _addPlaylistToQueue(
+          [song],
+          playbackRequest: request,
+          replace: true,
+          startIndex: 0,
+          shuffle: false,
+          keepGoing: false,
+        );
+        return isCurrentPlaybackRequest(request) &&
+            currentSong?['ytid'] == song['ytid'];
+      }
       transitionId = _startDirectTransition();
     }
+    if (CastManager.pendingConnectCleanup case final cleanup?) await cleanup;
     if (_isStaleTransition(transitionId)) return false;
     try {
       final songData = cloneMap(song);
@@ -2949,9 +3219,19 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     List<RadioStation>? stations,
   }) async {
     if (offlineMode.value) return false;
-    beginPlaybackRequest();
+    final request = beginPlaybackRequest();
     final transition = _startDirectTransition();
     try {
+      if (CastManager.activeSession case final cast?
+          when cast.isZenifyConnect) {
+        await cast.disconnect();
+      } else if (CastManager.pendingConnectCleanup case final cleanup?) {
+        await cleanup;
+      }
+      if (!isCurrentPlaybackRequest(request) ||
+          _isStaleTransition(transition)) {
+        return true;
+      }
       _radioStations = stations != null && stations.any((s) => s.id == id)
           ? List.of(stations)
           : const [];
@@ -3278,7 +3558,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Future<void> playAgain() {
     beginPlaybackRequest();
     if (CastManager.activeSession case final cast?) {
-      return cast.castCurrent(from: Duration.zero);
+      return cast.castCurrent(from: Duration.zero, playWhenReady: true);
     }
     return _repeatCurrentSong();
   }

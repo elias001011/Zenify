@@ -28,6 +28,8 @@ import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/settings_manager.dart' show offlineMode;
+import 'package:musify/services/zenify_connect_cast_session.dart';
+import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/formatter.dart';
 
@@ -82,6 +84,7 @@ class _CastDialogState extends State<_CastDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n!;
     final cast = CastManager.instance;
+    final connect = ZenifyConnectService.instance;
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       title: Row(
@@ -108,6 +111,8 @@ class _CastDialogState extends State<_CastDialog> {
             cast.scanning,
             cast.connecting,
             cast.active,
+            connect.peers,
+            connect.outgoingPairing,
           ]),
           builder: (context, _) => SingleChildScrollView(
             child: Column(
@@ -116,6 +121,17 @@ class _CastDialogState extends State<_CastDialog> {
               children: [
                 if (cast.active.value case final device?)
                   _ActiveDevice(device: device),
+                if (connect.outgoingPairing.value case final pairing?)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      l10n.zenifyConnectPairOnOtherDevice(pairing.code),
+                    ),
+                  ),
+                for (final peer in connect.peers.value)
+                  if (ZenifyConnectCastSession.deviceId(peer) !=
+                      cast.active.value?.id)
+                    _ZenifyDeviceTile(peer: peer),
                 if (cast.scanning.value)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -139,6 +155,7 @@ class _CastDialogState extends State<_CastDialog> {
                   if (device.id != cast.active.value?.id)
                     _DeviceTile(device: device),
                 if (cast.devices.value.isEmpty &&
+                    connect.peers.value.isEmpty &&
                     !cast.scanning.value &&
                     cast.active.value == null)
                   Padding(
@@ -178,6 +195,47 @@ class _CastDialogState extends State<_CastDialog> {
           child: Text(MaterialLocalizations.of(context).closeButtonLabel),
         ),
       ],
+    );
+  }
+}
+
+class _ZenifyDeviceTile extends StatelessWidget {
+  const _ZenifyDeviceTile({required this.peer});
+
+  final ZenifyConnectPeer peer;
+
+  @override
+  Widget build(BuildContext context) {
+    final cast = CastManager.instance;
+    final l10n = context.l10n!;
+    final connecting =
+        cast.connecting.value?.id == ZenifyConnectCastSession.deviceId(peer);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      horizontalTitleGap: 12,
+      minLeadingWidth: 24,
+      visualDensity: VisualDensity.compact,
+      mouseCursor: WidgetStateMouseCursor.clickable,
+      leading: Icon(
+        FluentIcons.desktop_24_regular,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+      title: Text(peer.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(l10n.zenifyConnect),
+      trailing: connecting
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      onTap: cast.connecting.value != null
+          ? null
+          : () async {
+              final result = await cast.connectZenify(peer);
+              if (result == CastConnectResult.failed && context.mounted) {
+                showToast(context, l10n.castFailed);
+              }
+            },
     );
   }
 }

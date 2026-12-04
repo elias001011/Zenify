@@ -3,10 +3,14 @@ import 'dart:io';
 
 import 'package:html/parser.dart' show parseFragment;
 import 'package:http/http.dart' as http;
+import 'package:musify/services/artist_service.dart' show ytMusicClient;
 import 'package:musify/services/proxy_manager.dart' show ytClient;
 import 'package:musify/utilities/formatter.dart' show returnSongLayout;
 import 'package:musify/utilities/playlist_csv_import.dart';
 import 'package:rxdart/rxdart.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart' show Video;
+import 'package:youtube_music_explode_dart/youtube_music_explode_dart.dart'
+    show MusicReleasePage;
 
 /// Streaming platforms supported by [importPlaylistFromUrl].
 enum PlaylistImportPlatform { youtube, spotify, deezer, appleMusic, soundCloud }
@@ -61,6 +65,7 @@ final _spotifyPath = RegExp(
   r'^/(?:intl-[a-z-]+/)?(?:embed/)?(playlist|album)/([A-Za-z0-9]+)/?$',
 );
 final _deezerPath = RegExp(r'/(playlist|album)/(\d+)(?:/|$)');
+final _youtubeMusicAlbumPath = RegExp(r'^/browse/(MPREb_[A-Za-z0-9_-]+)/?$');
 const _browserHeaders = <String, String>{
   'User-Agent':
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
@@ -105,6 +110,7 @@ Future<ImportedUrlPlaylist> importPlaylistFromUrl(
   String rawUrl, {
   http.Client? client,
   Future<ImportedUrlPlaylist> Function(String listId)? fetchYoutube,
+  Future<MusicReleasePage> Function(String albumId)? fetchYoutubeAlbum,
   Future<void>? abortTrigger,
 }) async {
   final trimmed = rawUrl.trim();
@@ -130,6 +136,7 @@ Future<ImportedUrlPlaylist> importPlaylistFromUrl(
       PlaylistImportPlatform.youtube => _importYoutube(
         secureUri,
         fetchYoutube: fetchYoutube,
+        fetchYoutubeAlbum: fetchYoutubeAlbum,
         abortTrigger: abortTrigger,
       ),
       PlaylistImportPlatform.spotify => _importSpotify(secureUri, httpClient),
@@ -163,27 +170,35 @@ Future<ImportedUrlPlaylist> importPlaylistFromUrl(
 Future<ImportedUrlPlaylist> _importYoutube(
   Uri uri, {
   Future<ImportedUrlPlaylist> Function(String listId)? fetchYoutube,
+  Future<MusicReleasePage> Function(String albumId)? fetchYoutubeAlbum,
   Future<void>? abortTrigger,
 }) async {
   final listId = uri.queryParameters['list']?.trim() ?? '';
   if (listId.isEmpty) {
-    throw const PlaylistUrlImportException(
-      PlaylistUrlImportErrorCode.invalidUrl,
+    final albumId = uri.host == 'music.youtube.com'
+        ? _youtubeMusicAlbumPath.firstMatch(uri.path)?.group(1)
+        : null;
+    if (albumId == null) {
+      throw const PlaylistUrlImportException(
+        PlaylistUrlImportErrorCode.invalidUrl,
+      );
+    }
+    final album = await _awaitYoutubeResponse(
+      (fetchYoutubeAlbum ?? ytMusicClient.music.getAlbum)(albumId),
+      abortTrigger,
+    );
+    return _youtubeTracks(
+      title: album.title,
+      artwork: album.thumbnailUrl,
+      videos: album.tracks,
     );
   }
   if (fetchYoutube != null) return fetchYoutube(listId);
 
-  final metadata = ytClient.playlists.get(listId);
-  final playlist =
-      await (abortTrigger == null
-              ? metadata
-              : Future.any([
-                  metadata,
-                  abortTrigger.then<Never>(
-                    (_) => throw http.RequestAbortedException(),
-                  ),
-                ]))
-          .timeout(_requestTimeout);
+  final playlist = await _awaitYoutubeResponse(
+    ytClient.playlists.get(listId),
+    abortTrigger,
+  );
   var timedOut = false;
   final stop = Rx.merge([
     TimerStream(true, _requestTimeout),
@@ -195,6 +210,36 @@ Future<ImportedUrlPlaylist> _importYoutube(
       .takeUntil(stop)
       .take(_maxTracks + 1)
       .toList();
+  return _youtubeTracks(
+    title: playlist.title,
+    artwork: playlist.thumbnails.highResUrl,
+    videos: videos,
+    timedOut: timedOut,
+    expectedTracks: playlist.videoCount,
+  );
+}
+
+Future<T> _awaitYoutubeResponse<T>(
+  Future<T> response,
+  Future<void>? abortTrigger,
+) =>
+    (abortTrigger == null
+            ? response
+            : Future.any([
+                response,
+                abortTrigger.then<Never>(
+                  (_) => throw http.RequestAbortedException(),
+                ),
+              ]))
+        .timeout(_requestTimeout);
+
+ImportedUrlPlaylist _youtubeTracks({
+  required String title,
+  required String? artwork,
+  required List<Video> videos,
+  bool timedOut = false,
+  int? expectedTracks,
+}) {
   final songsById = <String, Map<String, dynamic>>{};
   final rows = <PlaylistCsvRow>[];
   for (final (index, video) in videos.take(_maxTracks).indexed) {
@@ -218,13 +263,13 @@ Future<ImportedUrlPlaylist> _importYoutube(
   }
   return ImportedUrlPlaylist(
     platform: PlaylistImportPlatform.youtube,
-    title: playlist.title.trim(),
-    artwork: playlist.thumbnails.highResUrl,
+    title: title.trim(),
+    artwork: artwork,
     rows: rows,
     truncated:
         timedOut ||
         videos.length > _maxTracks ||
-        (playlist.videoCount ?? 0) > rows.length,
+        (expectedTracks ?? 0) > rows.length,
     songsById: songsById,
   );
 }

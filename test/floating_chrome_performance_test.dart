@@ -129,7 +129,7 @@ void main() {
       final dark =
           Theme.of(tester.element(surfaces.first)).brightness ==
           Brightness.dark;
-      expect(opacity(surfaces.first), closeTo(dark ? 0.95 : 0.96, 0.001));
+      expect(opacity(surfaces.first), closeTo(dark ? 0.94 : 0.95, 0.001));
       expect(opacity(surfaces.last), closeTo(dark ? 0.90 : 0.92, 0.001));
     },
   );

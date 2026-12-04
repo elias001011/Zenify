@@ -1,0 +1,1693 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
+import 'package:hive_ce/hive_ce.dart';
+import 'package:musify/services/lan_multicast_lock.dart';
+import 'package:musify/utilities/platform_utils.dart';
+
+part 'zenify_connect_protocol.dart';
+
+class ZenifyConnectPeer {
+  const ZenifyConnectPeer({
+    required this.id,
+    required this.name,
+    required this.host,
+    required this.port,
+    this.paired = false,
+    this.epoch = '',
+  });
+
+  final String id;
+  final String name;
+  final String host;
+  final int port;
+  final bool paired;
+
+  /// Changes whenever the receiver restarts, invalidating earlier commands.
+  final String epoch;
+}
+
+class ZenifyConnectPairing {
+  const ZenifyConnectPairing({
+    required this.id,
+    required this.name,
+    required this.incoming,
+    required this.outgoing,
+  });
+
+  final String id;
+  final String name;
+  final bool incoming;
+  final bool outgoing;
+}
+
+class ZenifyConnectPairingRequest {
+  const ZenifyConnectPairingRequest({
+    required this.deviceName,
+    required this.code,
+    required this.ended,
+  });
+
+  final String deviceName;
+  final String code;
+  final Future<void> ended;
+}
+
+enum ZenifyConnectCommand {
+  togglePlay('togglePlay'),
+  play('play'),
+  pause('pause'),
+  seek('seek'),
+  skipNext('next'),
+  skipPrevious('previous'),
+  stop('stop');
+
+  const ZenifyConnectCommand(this._wireName);
+  final String _wireName;
+}
+
+class ZenifyConnectState {
+  const ZenifyConnectState({
+    required this.index,
+    required this.position,
+    required this.duration,
+    required this.playing,
+    this.ytid,
+  });
+
+  final int index;
+  final Duration position;
+  final Duration duration;
+  final bool playing;
+  final String? ytid;
+
+  Map<String, dynamic> _toMap() => {
+    'index': index,
+    'position': position.inMilliseconds,
+    'duration': duration.inMilliseconds,
+    'playing': playing,
+    'ytid': ytid,
+  };
+
+  static ZenifyConnectState _fromMap(Map<String, dynamic> value) {
+    final index = value['index'];
+    final id = value['ytid'];
+    final playing = value['playing'];
+    if (index is! int ||
+        index < -1 ||
+        index >= ZenifyConnectService.maxQueueItems ||
+        playing is! bool ||
+        (id != null && (id is! String || !_youtubeIdPattern.hasMatch(id)))) {
+      throw const FormatException('Invalid Zenify Connect playback state');
+    }
+    return ZenifyConnectState(
+      index: index,
+      position: Duration(milliseconds: _milliseconds(value['position'])),
+      duration: Duration(milliseconds: _milliseconds(value['duration'])),
+      playing: playing,
+      ytid: id as String?,
+    );
+  }
+}
+
+abstract interface class ZenifyConnectReceiver {
+  Future<ZenifyConnectState> play({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool updating,
+    required bool Function() stillValid,
+  });
+
+  Future<ZenifyConnectState> control(
+    ZenifyConnectCommand command, {
+    Duration? position,
+    required bool Function() stillValid,
+  });
+
+  FutureOr<ZenifyConnectState> state();
+}
+
+class ZenifyConnectException implements Exception {
+  const ZenifyConnectException(this.code);
+  final String code;
+
+  @override
+  String toString() => 'Zenify Connect: $code';
+}
+
+typedef _ApprovePairing = Future<bool> Function(
+  ZenifyConnectPairingRequest request,
+);
+
+class _PairingKeys {
+  const _PairingKeys({required this.name, this.incoming, this.outgoing});
+
+  final String name;
+  final String? incoming;
+  final String? outgoing;
+
+  Map<String, String> _toMap() => {
+    'name': name,
+    if (incoming != null) 'incoming': incoming!,
+    if (outgoing != null) 'outgoing': outgoing!,
+  };
+}
+
+class _PairingChallenge {
+  const _PairingChallenge({
+    required this.deviceId,
+    required this.name,
+    required this.host,
+    required this.key,
+    required this.code,
+    required this.context,
+    required this.expires,
+    this.previousKey,
+  });
+
+  final String deviceId;
+  final String name;
+  final String host;
+  final String key;
+  final String code;
+  final String context;
+  final DateTime expires;
+  final String? previousKey;
+
+  _PairingChallenge _withExpiry(DateTime expires) => _PairingChallenge(
+    deviceId: deviceId,
+    name: name,
+    host: host,
+    key: key,
+    code: code,
+    context: context,
+    expires: expires,
+    previousKey: previousKey,
+  );
+}
+
+typedef _OutgoingProof = ({
+  ZenifyConnectPeer peer,
+  String challenge,
+  String key,
+  String context,
+});
+
+class ZenifyConnectService {
+  ZenifyConnectService._({
+    required this._storage,
+    this._discoveryPort = discoveryPortNumber,
+    this._testAddress,
+  });
+
+  @visibleForTesting
+  factory ZenifyConnectService.testing({
+    required Box<dynamic> Function() storage,
+    required int discoveryPort,
+  }) => ZenifyConnectService._(
+    storage: storage,
+    discoveryPort: discoveryPort,
+    testAddress: InternetAddress.loopbackIPv4,
+  );
+
+  static final instance = ZenifyConnectService._(
+    storage: () => Hive.box('userNoBackup'),
+  );
+
+  static const discoveryPortNumber = 53532;
+  static const maxQueueItems = 500;
+  static const _identityKey = 'zenifyConnectV1Identity';
+  static const _pairingsKey = 'zenifyConnectV1Pairings';
+  static final _mobileInterface = RegExp(
+    '^(rmnet|ccmni|pdp|wwan|v4-rmnet)',
+    caseSensitive: false,
+  );
+
+  final Box<dynamic> Function() _storage;
+  final int _discoveryPort;
+  final InternetAddress? _testAddress;
+  final _peers = ValueNotifier<List<ZenifyConnectPeer>>([]);
+  final _pairedDevices = ValueNotifier<List<ZenifyConnectPairing>>([]);
+  final _outgoingPairing = ValueNotifier<ZenifyConnectPairingRequest?>(null);
+  final _discovered = <String, ({ZenifyConnectPeer peer, DateTime expires})>{};
+  final _keys = <String, _PairingKeys>{};
+  final _challenges = <String, _PairingChallenge>{};
+  final _approvedChallenges = <String, _PairingChallenge>{};
+  final _seenNonces = <String, Map<String, int>>{};
+  final _cancelledHandoffs = <String, Map<String, int>>{};
+  final _revoked = <String>{};
+  final _lastPairStart = <String, DateTime>{};
+
+  ValueListenable<List<ZenifyConnectPeer>> get peers => _peers;
+  ValueListenable<List<ZenifyConnectPairing>> get pairedDevices =>
+      _pairedDevices;
+  ValueListenable<ZenifyConnectPairingRequest?> get outgoingPairing =>
+      _outgoingPairing;
+  bool get isSupportedPlatform =>
+      _testAddress != null || isAndroidPlatform || isDesktopPlatform;
+  bool get hasIncomingSession => _incomingOwner != null;
+  bool get hasOutgoingSession => _outgoingOwner != null;
+
+  String? _localId;
+  bool _loadedStorage = false;
+  String _name = 'Zenify';
+  String? _epoch;
+  String? _scanNonce;
+  bool _discover = false;
+  bool _receive = false;
+  bool _configured = false;
+  int _generation = 0;
+  int _inFlightRequests = 0;
+  String? _incomingOwner;
+  String? _incomingHandoff;
+  int _incomingGeneration = 0;
+  String? _outgoingOwner;
+  ({ZenifyConnectPeer peer, String requestId})? _outgoingHandoff;
+  int _outgoingGeneration = 0;
+  String? _incomingApprovalId;
+  String? _incomingChallengeId;
+  _PairingChallenge? _incomingChallenge;
+  Timer? _incomingLease;
+  Completer<void>? _incomingApproval;
+  Completer<void>? _outgoingApproval;
+  String? _outgoingApprovalId;
+  _OutgoingProof? _outgoingProof;
+  _ApprovePairing? _approvePairing;
+  _ApprovePairing? _approveOutgoing;
+  bool Function()? _canReceive;
+  ZenifyConnectReceiver? _receiver;
+  Future<void> _lifecycle = Future.value();
+  Future<void> _storageOperations = Future.value();
+  Future<void> _receiverOperations = Future.value();
+  HttpServer? _server;
+  HttpClient? _client;
+  RawDatagramSocket? _receiverSocket;
+  RawDatagramSocket? _senderSocket;
+  LanMulticastLock? _multicast;
+  Timer? _discoveryTimer;
+
+  @visibleForTesting
+  int? get receiverPort => _server?.port;
+
+  /// Configure once after Hive opens and whenever the feature or Offline Mode
+  /// changes. Await disabling both sides before closing the Hive boxes.
+  Future<void> configure({
+    required bool discover,
+    required bool receive,
+    required String name,
+    ZenifyConnectReceiver? receiver,
+    _ApprovePairing? approvePairing,
+    _ApprovePairing? approveOutgoing,
+    bool Function()? canReceive,
+  }) {
+    _name = _deviceName(name);
+    _receiver = receiver;
+    _approvePairing = approvePairing;
+    _approveOutgoing = approveOutgoing;
+    _canReceive = canReceive;
+    final wantDiscover = discover && isSupportedPlatform;
+    final wantReceive = receive && isSupportedPlatform && receiver != null;
+    if (_configured && _discover == wantDiscover && _receive == wantReceive) {
+      return _lifecycle;
+    }
+
+    _configured = true;
+    _discover = wantDiscover;
+    _receive = wantReceive;
+    final generation = ++_generation;
+    final closing = _stopNetwork();
+    final result = _lifecycle.then((_) async {
+      await closing;
+      if (generation != _generation || !isSupportedPlatform) return;
+      await _loadStorage(createIdentity: _discover || _receive);
+      if (generation != _generation || (!_discover && !_receive)) return;
+      try {
+        await _startNetwork(generation);
+      } on Object {
+        await _stopNetwork();
+        if (generation == _generation) _configured = false;
+        rethrow;
+      }
+    });
+    _lifecycle = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _loadStorage({required bool createIdentity}) async {
+    if (!_loadedStorage) {
+      final box = _storage();
+      final id = box.get(_identityKey);
+      if (_isId(id)) _localId = id as String;
+      final saved = box.get(_pairingsKey);
+      if (saved is Map) {
+        for (final entry in saved.entries.take(_maxPairings)) {
+          final record = entry.value;
+          if (!_isId(entry.key) || record is! Map) continue;
+          final incoming = _storedKey(record['incoming']);
+          final outgoing = _storedKey(record['outgoing']);
+          if (incoming == null && outgoing == null) continue;
+          _keys[entry.key as String] = _PairingKeys(
+            name: _deviceName(record['name']),
+            incoming: incoming,
+            outgoing: outgoing,
+          );
+        }
+      }
+      _loadedStorage = true;
+      _publishKeys();
+    }
+    if (createIdentity && _localId == null) {
+      final id = _newId();
+      await _storage().put(_identityKey, id);
+      _localId = id;
+    }
+  }
+
+  String? _storedKey(Object? value) {
+    try {
+      _binary(value, maxLength: 32, exactLength: 32);
+      return value as String;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> _startNetwork(int generation) async {
+    final address = _testAddress ?? InternetAddress.anyIPv4;
+    if (isAndroidPlatform && _testAddress == null) {
+      try {
+        final lock = await LanMulticastLock.acquire();
+        if (generation != _generation) {
+          await lock.release();
+          return;
+        }
+        _multicast = lock;
+      } on Object {
+        // Some devices let broadcasts through without this Android lock.
+      }
+    }
+
+    if (_receive && generation == _generation) {
+      final server = await HttpServer.bind(address, 0);
+      if (generation != _generation) {
+        await server.close(force: true);
+        return;
+      }
+      server.idleTimeout = _ioTimeout;
+      _server = server;
+      _epoch = _newId();
+      server.listen((request) => unawaited(_handle(request, generation)));
+      final socket = await RawDatagramSocket.bind(address, _discoveryPort);
+      if (generation != _generation) {
+        socket.close();
+        return;
+      }
+      _receiverSocket = socket;
+      socket.listen(_answerDiscovery);
+    }
+
+    if (_discover && generation == _generation) {
+      final socket = await RawDatagramSocket.bind(address, 0);
+      if (generation != _generation) {
+        socket.close();
+        return;
+      }
+      _senderSocket = socket..broadcastEnabled = true;
+      _client = HttpClient()
+        ..connectionTimeout = _ioTimeout
+        ..idleTimeout = _ioTimeout
+        ..findProxy = (_) => 'DIRECT';
+      socket.listen(_receiveDiscovery);
+      _discoveryTimer = Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => unawaited(_broadcast(socket)),
+      );
+      await _broadcast(socket);
+    }
+  }
+
+  Future<void> _stopNetwork() async {
+    final server = _server;
+    final client = _client;
+    final multicast = _multicast;
+    final proof = _outgoingProof;
+    final handoff = _outgoingHandoff;
+    _server = null;
+    _multicast = null;
+    _epoch = null;
+    _scanNonce = null;
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
+    _receiverSocket?.close();
+    _receiverSocket = null;
+    _senderSocket?.close();
+    _senderSocket = null;
+    _client = null;
+    _outgoingProof = null;
+    _challenges.clear();
+    _approvedChallenges.clear();
+    _lastPairStart.clear();
+    _seenNonces.clear();
+    _cancelledHandoffs.clear();
+    _discovered.clear();
+    if (_peers.value.isNotEmpty) _peers.value = [];
+    _end(_incomingApproval);
+    _end(_outgoingApproval);
+    releaseReceiverSession();
+    _outgoingOwner = null;
+    _outgoingHandoff = null;
+    _outgoingGeneration++;
+    final closingServer = server?.close(force: true);
+    if (client != null) {
+      try {
+        await Future.wait([
+          if (proof != null) _postPairProof(proof, 'cancel', client: client),
+          if (handoff != null) _notifyHandoffCancelled(handoff, client: client),
+        ]).timeout(const Duration(seconds: 3));
+      } on Object {
+        // No network request may keep Zenify online after it is disabled.
+      } finally {
+        client.close(force: true);
+      }
+    }
+    await closingServer;
+    try {
+      await multicast?.release();
+    } on Object {
+      // A detached engine has already lost its native multicast lock.
+    }
+    await _receiverOperations;
+    await _storageOperations;
+  }
+
+  void _end(Completer<void>? signal) {
+    if (signal != null && !signal.isCompleted) signal.complete();
+  }
+
+  bool _isLan(InternetAddress address) =>
+      _isLanAddress(address, allowLoopback: _testAddress != null);
+
+  Future<void> _broadcast(RawDatagramSocket socket) async {
+    _discovered.removeWhere(
+      (_, device) => !device.expires.isAfter(DateTime.now()),
+    );
+    _publishPeers();
+    final destinations = <String>{};
+    if (_testAddress case final address?) {
+      destinations.add(address.address);
+    } else {
+      try {
+        final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+        );
+        for (final interface in interfaces) {
+          if (_mobileInterface.hasMatch(interface.name)) {
+            continue;
+          }
+          for (final address in interface.addresses.where(_isLan)) {
+            final bytes = address.rawAddress;
+            destinations.add('${bytes[0]}.${bytes[1]}.${bytes[2]}.255');
+          }
+        }
+      } on SocketException {
+        return;
+      }
+      if (destinations.isNotEmpty) destinations.add('255.255.255.255');
+    }
+    if (!identical(socket, _senderSocket)) return;
+    final nonce = _scanNonce = _newId();
+    final query = utf8.encode('$_protocol;find;$nonce');
+    for (final host in destinations) {
+      try {
+        socket.send(query, InternetAddress(host), _discoveryPort);
+      } on SocketException {
+        // Interfaces may disappear between listing and broadcast.
+      }
+    }
+  }
+
+  void _answerDiscovery(RawSocketEvent event) {
+    if (event != RawSocketEvent.read) return;
+    final socket = _receiverSocket;
+    final datagram = socket?.receive();
+    final server = _server;
+    final epoch = _epoch;
+    if (socket == null ||
+        server == null ||
+        epoch == null ||
+        datagram == null ||
+        datagram.data.length > _maxDiscoveryBytes ||
+        !_isLan(datagram.address)) {
+      return;
+    }
+    try {
+      final fields = utf8.decode(datagram.data).split(';');
+      if (fields.length != 3 ||
+          fields[0] != _protocol ||
+          fields[1] != 'find' ||
+          !_isId(fields[2])) {
+        return;
+      }
+      final reply = utf8.encode(
+        jsonEncode({
+          'protocol': _protocol,
+          'nonce': fields[2],
+          'id': _localId,
+          'name': _advertisedName,
+          'port': server.port,
+          'epoch': epoch,
+        }),
+      );
+      socket.send(reply, datagram.address, datagram.port);
+    } on FormatException {
+      return;
+    } on SocketException {
+      return;
+    }
+  }
+
+  void _receiveDiscovery(RawSocketEvent event) {
+    if (event != RawSocketEvent.read) return;
+    final datagram = _senderSocket?.receive();
+    if (datagram == null ||
+        datagram.port != _discoveryPort ||
+        datagram.data.length > _maxDiscoveryBytes ||
+        !_isLan(datagram.address)) {
+      return;
+    }
+    try {
+      final found = _jsonObject(jsonDecode(utf8.decode(datagram.data)));
+      final id = found['id'];
+      final port = found['port'];
+      final epoch = found['epoch'];
+      if (found['protocol'] != _protocol ||
+          _scanNonce == null ||
+          found['nonce'] != _scanNonce ||
+          !_isId(id) ||
+          id == _localId ||
+          !_isId(epoch) ||
+          port is! int ||
+          port < 1024 ||
+          port > 65535) {
+        return;
+      }
+      final stringId = id as String;
+      final existing = _discovered[stringId];
+      if (existing == null && _discovered.length >= 48) {
+        if (_keys[stringId]?.outgoing == null) return;
+        final unpaired = _discovered.keys
+            .where((id) => _keys[id]?.outgoing == null)
+            .firstOrNull;
+        if (unpaired == null) return;
+        _discovered.remove(unpaired);
+      }
+      if (existing != null && existing.peer.host != datagram.address.address) {
+        return; // Keep the first address for this ID until that announcement expires.
+      }
+      _discovered[stringId] = (
+        peer: ZenifyConnectPeer(
+          id: stringId,
+          name: _deviceName(found['name']),
+          host: datagram.address.address,
+          port: port,
+          epoch: epoch as String,
+        ),
+        expires: DateTime.now().add(_peerLifetime),
+      );
+      _publishPeers();
+    } on FormatException {
+      return;
+    }
+  }
+
+  void _publishPeers() {
+    final peers = [
+      for (final (:peer, expires: _) in _discovered.values)
+        ZenifyConnectPeer(
+          id: peer.id,
+          name: peer.name,
+          host: peer.host,
+          port: peer.port,
+          epoch: peer.epoch,
+          paired: _keys[peer.id]?.outgoing != null,
+        ),
+    ];
+    final previous = _peers.value;
+    if (peers.length == previous.length &&
+        peers.indexed.every((entry) {
+          final (index, peer) = entry;
+          final old = previous[index];
+          return peer.id == old.id &&
+              peer.name == old.name &&
+              peer.host == old.host &&
+              peer.port == old.port &&
+              peer.epoch == old.epoch &&
+              peer.paired == old.paired;
+        })) {
+      return;
+    }
+    _peers.value = List.unmodifiable(peers);
+  }
+
+  void _publishKeys() {
+    _pairedDevices.value = List.unmodifiable(
+      _keys.entries.map(
+        (entry) => ZenifyConnectPairing(
+          id: entry.key,
+          name: entry.value.name,
+          incoming: entry.value.incoming != null,
+          outgoing: entry.value.outgoing != null,
+        ),
+      ),
+    );
+    _publishPeers();
+  }
+
+  Future<void> _savePairing(
+    String id,
+    _PairingKeys? Function(_PairingKeys?) update, {
+    int? generation,
+    bool Function()? stillValid,
+  }) {
+    final result = _storageOperations.then((_) async {
+      if ((generation != null && generation != _generation) ||
+          stillValid?.call() == false) {
+        throw const ZenifyConnectException('disabled');
+      }
+      if (!_loadedStorage) await _loadStorage(createIdentity: false);
+      final next = Map.of(_keys);
+      final updated = update(next[id]);
+      if (updated == null) {
+        next.remove(id);
+      } else {
+        if (!next.containsKey(id) && next.length >= _maxPairings) {
+          throw const ZenifyConnectException('pairing_limit');
+        }
+        next[id] = updated;
+      }
+      await _storage().put(
+        _pairingsKey,
+        next.map((key, value) => MapEntry(key, value._toMap())),
+      );
+      if ((generation != null && generation != _generation) ||
+          stillValid?.call() == false) {
+        await _storage().put(
+          _pairingsKey,
+          _keys.map((key, value) => MapEntry(key, value._toMap())),
+        );
+        throw const ZenifyConnectException('disabled');
+      }
+      _keys
+        ..clear()
+        ..addAll(next);
+      _publishKeys();
+    });
+    _storageOperations = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> forgetPeer(ZenifyConnectPeer peer) => forgetPairing(peer.id);
+
+  Future<void> forgetPairing(String id) async {
+    _revoked.add(id);
+    try {
+      if (_incomingOwner == id) releaseReceiverSession();
+      if (_outgoingOwner == id) {
+        _outgoingOwner = null;
+        _outgoingHandoff = null;
+        _outgoingGeneration++;
+      }
+      _challenges.removeWhere((_, challenge) => challenge.deviceId == id);
+      _approvedChallenges.removeWhere(
+        (_, challenge) => challenge.deviceId == id,
+      );
+      _seenNonces.remove(id);
+      _cancelledHandoffs.remove(id);
+      if (_incomingApprovalId == id) _end(_incomingApproval);
+      if (_outgoingApprovalId == id) _end(_outgoingApproval);
+      await _savePairing(id, (_) => null);
+    } finally {
+      _revoked.remove(id);
+    }
+  }
+
+  ZenifyConnectPeer _currentPeer(ZenifyConnectPeer requested) {
+    if (!_discover || _client == null) {
+      throw const ZenifyConnectException('disabled');
+    }
+    final discovered = _discovered[requested.id];
+    if (discovered == null || !discovered.expires.isAfter(DateTime.now())) {
+      throw const ZenifyConnectException('peer_unavailable');
+    }
+    return discovered.peer;
+  }
+
+  String _pairContext({
+    required String client,
+    required String receiver,
+    required String epoch,
+    required String challenge,
+    required String clientKey,
+    required String receiverKey,
+  }) =>
+      '$_protocol|pair|$client|$receiver|$epoch|$challenge|$clientKey|$receiverKey';
+
+  Future<void> pair(ZenifyConnectPeer requested, {bool replace = false}) async {
+    final peer = _currentPeer(requested);
+    if (!replace && _keys[peer.id]?.outgoing != null) return;
+    if (hasIncomingSession ||
+        _outgoingApproval != null ||
+        _incomingApproval != null) {
+      throw const ZenifyConnectException('busy');
+    }
+    final approver = _approveOutgoing;
+    if (approver == null)
+      throw const ZenifyConnectException('confirmation_required');
+    final generation = _generation;
+    final ended = _outgoingApproval = Completer<void>();
+    _outgoingApprovalId = peer.id;
+    try {
+      final client = _localId!;
+      final local = await _exchange.newKeyPair();
+      final clientKey = base64UrlEncode((await local.extractPublicKey()).bytes);
+      Future<Map<String, dynamic>> begin({required bool replace}) =>
+          _request(peer, '/remote/pair', {
+            'step': 'begin',
+            'sender': client,
+            'name': _advertisedName,
+            'receiver': peer.id,
+            'epoch': peer.epoch,
+            'publicKey': clientKey,
+            'replace': replace,
+          });
+      Map<String, dynamic> challenge;
+      try {
+        challenge = await begin(replace: replace);
+      } on ZenifyConnectException catch (error) {
+        if (error.code != 'already_paired' || replace || ended.isCompleted)
+          rethrow;
+        // The local side forgot this earlier pairing. Both people still
+        // consent to the new key before the receiver replaces its old key.
+        challenge = await begin(replace: true);
+      }
+      final nonce = challenge['challenge'];
+      final receiverKey = challenge['publicKey'];
+      if (!_isId(nonce) || receiverKey is! String) {
+        throw const ZenifyConnectException('invalid_reply');
+      }
+      final context = _pairContext(
+        client: client,
+        receiver: peer.id,
+        epoch: peer.epoch,
+        challenge: nonce as String,
+        clientKey: clientKey,
+        receiverKey: receiverKey,
+      );
+      final derived = await _pairingKey(local, receiverKey, context);
+      if (ended.isCompleted ||
+          generation != _generation ||
+          hasIncomingSession) {
+        throw const ZenifyConnectException('pairing_cancelled');
+      }
+      final proof = _outgoingProof = (
+        peer: peer,
+        challenge: nonce,
+        key: derived.key,
+        context: context,
+      );
+      final request = ZenifyConnectPairingRequest(
+        deviceName: peer.name,
+        code: derived.code,
+        ended: ended.future,
+      );
+      _outgoingPairing.value = request;
+      final timeout = Timer(_approvalTimeout, () => _end(ended));
+      try {
+        final acceptedHere =
+            Future.any([
+              Future<bool>.sync(() => approver(request)),
+              ended.future.then((_) => false),
+            ]).then<void>((accepted) {
+              if (!accepted || ended.isCompleted) {
+                throw const ZenifyConnectException('pairing_declined');
+              }
+            });
+        final acceptedThere = _postPairProof(
+          proof,
+          'confirm',
+          timeout: _approvalTimeout + _ioTimeout,
+        ).then<void>((reply) => _checkPairProof(proof, reply, 'accepted'));
+        await Future.wait([acceptedHere, acceptedThere], eagerError: true);
+      } finally {
+        timeout.cancel();
+      }
+      if (ended.isCompleted ||
+          generation != _generation ||
+          hasIncomingSession) {
+        throw const ZenifyConnectException('pairing_cancelled');
+      }
+      final confirmed = await _postPairProof(proof, 'finalize');
+      await _checkPairProof(proof, confirmed, 'approved');
+      if (ended.isCompleted ||
+          generation != _generation ||
+          hasIncomingSession) {
+        throw const ZenifyConnectException('pairing_cancelled');
+      }
+      await _savePairing(
+        peer.id,
+        (previous) => _PairingKeys(
+          name: peer.name,
+          incoming: previous?.incoming,
+          outgoing: derived.key,
+        ),
+        generation: generation,
+        stillValid: () => !ended.isCompleted,
+      );
+    } on Object {
+      await cancelPairing(peer);
+      rethrow;
+    } finally {
+      _end(ended);
+      if (identical(_outgoingApproval, ended)) {
+        _outgoingApproval = null;
+        _outgoingApprovalId = null;
+        _outgoingProof = null;
+        _outgoingPairing.value = null;
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _postPairProof(
+    _OutgoingProof proof,
+    String step, {
+    Duration timeout = _ioTimeout,
+    HttpClient? client,
+  }) async => _request(
+    proof.peer,
+    '/remote/pair',
+    {
+      'step': step,
+      'challenge': proof.challenge,
+      'proof': await _seal(proof.key, {
+        'challenge': proof.challenge,
+      }, '${proof.context}|$step'),
+    },
+    timeout: timeout,
+    client: client,
+  );
+
+  Future<void> _checkPairProof(
+    _OutgoingProof proof,
+    Map<String, dynamic> reply,
+    String stage,
+  ) async {
+    final ack = await _open(
+      proof.key,
+      reply['proof'],
+      '${proof.context}|$stage',
+    );
+    if (ack['challenge'] != proof.challenge) {
+      throw const ZenifyConnectException('invalid_reply');
+    }
+  }
+
+  Future<void> cancelPairing(ZenifyConnectPeer peer) async {
+    if (_outgoingApprovalId != peer.id) return;
+    _end(_outgoingApproval);
+    final proof = _outgoingProof;
+    _outgoingProof = null;
+    if (proof != null) {
+      try {
+        await _postPairProof(proof, 'cancel');
+      } on Object {
+        // The remote challenge expires even if it cannot receive this notice.
+      }
+    }
+  }
+
+  bool get _receivingAllowed =>
+      _receive &&
+      !hasOutgoingSession &&
+      _outgoingApproval == null &&
+      (_canReceive?.call() ?? true);
+
+  Future<Map<String, dynamic>> _receivePair(
+    Map<String, dynamic> message,
+    String host,
+    int generation,
+  ) async {
+    final now = DateTime.now();
+    _challenges.removeWhere((_, value) => !value.expires.isAfter(now));
+    _approvedChallenges.removeWhere((_, value) => !value.expires.isAfter(now));
+    final step = message['step'];
+    if (step != 'cancel' && (!_receivingAllowed || _approvePairing == null)) {
+      throw const ZenifyConnectException('busy');
+    }
+
+    switch (step) {
+      case 'begin':
+        final deviceId = message['sender'];
+        final clientKey = message['publicKey'];
+        if (!_isId(deviceId) ||
+            deviceId == _localId ||
+            clientKey is! String ||
+            message['receiver'] != _localId ||
+            message['epoch'] != _epoch) {
+          throw const ZenifyConnectException('invalid_pairing');
+        }
+        final id = deviceId as String;
+        final previousKey = _keys[id]?.incoming;
+        if (previousKey != null && message['replace'] != true) {
+          throw const ZenifyConnectException('already_paired');
+        }
+        _lastPairStart.removeWhere((_, limit) => !limit.isAfter(now));
+        if (_incomingApproval != null ||
+            _incomingOwner == id ||
+            _revoked.contains(id) ||
+            _challenges.length >= 8 ||
+            _approvedChallenges.length >= 8 ||
+            _lastPairStart.length >= 24 ||
+            _lastPairStart.containsKey(host)) {
+          throw const ZenifyConnectException('busy');
+        }
+        _lastPairStart[host] = now.add(const Duration(seconds: 3));
+        final local = await _exchange.newKeyPair();
+        final receiverKey = base64UrlEncode(
+          (await local.extractPublicKey()).bytes,
+        );
+        final nonce = _newId();
+        final context = _pairContext(
+          client: id,
+          receiver: _localId!,
+          epoch: _epoch ?? '',
+          challenge: nonce,
+          clientKey: clientKey,
+          receiverKey: receiverKey,
+        );
+        final derived = await _pairingKey(local, clientKey, context);
+        if (generation != _generation || !_receivingAllowed) {
+          throw const ZenifyConnectException('disabled');
+        }
+        _challenges[nonce] = _PairingChallenge(
+          deviceId: id,
+          name: _deviceName(message['name']),
+          host: host,
+          key: derived.key,
+          code: derived.code,
+          context: context,
+          expires: now.add(_peerLifetime),
+          previousKey: previousKey,
+        );
+        return {'challenge': nonce, 'publicKey': receiverKey};
+      case 'confirm':
+        final nonce = message['challenge'];
+        final challenge = _challenges[nonce];
+        if (nonce is! String || challenge == null || challenge.host != host) {
+          throw const ZenifyConnectException('invalid_pairing');
+        }
+        await _verifyPairProof(challenge, nonce, message['proof'], 'confirm');
+        if (generation != _generation ||
+            !_receivingAllowed ||
+            _incomingApproval != null ||
+            !identical(_challenges.remove(nonce), challenge)) {
+          throw const ZenifyConnectException('busy');
+        }
+        final approver = _approvePairing;
+        if (approver == null) throw const ZenifyConnectException('disabled');
+        final ended = _incomingApproval = Completer<void>();
+        _incomingApprovalId = challenge.deviceId;
+        _incomingChallengeId = nonce;
+        _incomingChallenge = challenge;
+        final timeout = Timer(_approvalTimeout, () => _end(ended));
+        try {
+          final approved = await Future.any([
+            approver(
+              ZenifyConnectPairingRequest(
+                deviceName: challenge.name,
+                code: challenge.code,
+                ended: ended.future,
+              ),
+            ),
+            ended.future.then((_) => false),
+          ]);
+          if (!approved ||
+              ended.isCompleted ||
+              generation != _generation ||
+              !_receivingAllowed) {
+            throw const ZenifyConnectException('pairing_declined');
+          }
+          _approvedChallenges[nonce] = challenge._withExpiry(
+            DateTime.now().add(_approvalTimeout + _ioTimeout),
+          );
+          return await _pairProof(challenge, nonce, 'accepted');
+        } finally {
+          timeout.cancel();
+          _end(ended);
+          if (identical(_incomingApproval, ended)) {
+            _incomingApproval = null;
+            _incomingApprovalId = null;
+            _incomingChallengeId = null;
+            _incomingChallenge = null;
+          }
+        }
+      case 'finalize':
+        final nonce = message['challenge'];
+        final challenge = _approvedChallenges[nonce];
+        if (nonce is! String || challenge == null || challenge.host != host) {
+          throw const ZenifyConnectException('invalid_pairing');
+        }
+        await _verifyPairProof(challenge, nonce, message['proof'], 'finalize');
+        if (generation != _generation ||
+            !_receivingAllowed ||
+            _revoked.contains(challenge.deviceId) ||
+            _incomingOwner == challenge.deviceId) {
+          throw const ZenifyConnectException('pairing_declined');
+        }
+        await _savePairing(
+          challenge.deviceId,
+          (previous) {
+            if (previous?.incoming != challenge.previousKey &&
+                previous?.incoming != challenge.key) {
+              throw const ZenifyConnectException('already_paired');
+            }
+            return _PairingKeys(
+              name: challenge.name,
+              incoming: challenge.key,
+              outgoing: previous?.outgoing,
+            );
+          },
+          generation: generation,
+          stillValid: () => identical(_approvedChallenges[nonce], challenge),
+        );
+        return _pairProof(challenge, nonce, 'approved');
+      case 'cancel':
+        final nonce = message['challenge'];
+        final challenge =
+            _challenges[nonce] ??
+            _approvedChallenges[nonce] ??
+            (_incomingChallengeId == nonce ? _incomingChallenge : null);
+        if (nonce is! String || challenge == null || challenge.host != host) {
+          throw const ZenifyConnectException('invalid_pairing');
+        }
+        await _verifyPairProof(challenge, nonce, message['proof'], 'cancel');
+        _challenges.remove(nonce);
+        _approvedChallenges.remove(nonce);
+        if (_incomingChallengeId == nonce) _end(_incomingApproval);
+        if (_keys[challenge.deviceId]?.incoming == challenge.key &&
+            _incomingOwner != challenge.deviceId) {
+          await _savePairing(challenge.deviceId, (previous) {
+            if (previous?.incoming != challenge.key) return previous;
+            final outgoing = previous?.outgoing;
+            if (challenge.previousKey == null && outgoing == null) return null;
+            return _PairingKeys(
+              name: previous!.name,
+              incoming: challenge.previousKey,
+              outgoing: outgoing,
+            );
+          }, generation: generation);
+        }
+        return const {};
+      default:
+        throw const ZenifyConnectException('invalid_pairing');
+    }
+  }
+
+  Future<void> _verifyPairProof(
+    _PairingChallenge challenge,
+    String nonce,
+    Object? proof,
+    String step,
+  ) async {
+    final clear = await _open(
+      challenge.key,
+      proof,
+      '${challenge.context}|$step',
+    );
+    if (clear['challenge'] != nonce) {
+      throw const ZenifyConnectException('invalid_pairing');
+    }
+  }
+
+  Future<Map<String, dynamic>> _pairProof(
+    _PairingChallenge challenge,
+    String nonce,
+    String step,
+  ) async => {
+    'proof': await _seal(challenge.key, {
+      'challenge': nonce,
+    }, '${challenge.context}|$step'),
+  };
+
+  /// May be called from Settings without enabling either direction.
+  Future<void> loadPairings() => _loadStorage(createIdentity: false);
+
+  String get _advertisedName {
+    final id = _localId;
+    return _name == 'Android' && id != null
+        ? 'Android (${id.substring(0, 4)})'
+        : _name;
+  }
+
+  void releaseOutgoingSession(ZenifyConnectPeer peer) {
+    if (_outgoingOwner != peer.id) return;
+    _outgoingOwner = null;
+    _outgoingHandoff = null;
+    _outgoingGeneration++;
+  }
+
+  void releaseReceiverSession() {
+    _incomingLease?.cancel();
+    _incomingLease = null;
+    _incomingOwner = null;
+    _incomingHandoff = null;
+    _incomingGeneration++;
+  }
+
+  Future<ZenifyConnectState> play(
+    ZenifyConnectPeer requested, {
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required Duration position,
+    required bool playing,
+  }) async {
+    final peer = _currentPeer(requested);
+    final tracks = _queue(queue);
+    if (index < 0 || index >= tracks.length) {
+      throw const ZenifyConnectException('invalid_queue');
+    }
+    if (hasIncomingSession ||
+        _incomingApproval != null ||
+        _outgoingApproval != null ||
+        (_outgoingOwner != null && _outgoingOwner != peer.id)) {
+      throw const ZenifyConnectException('busy');
+    }
+    final updating = _outgoingOwner == peer.id;
+    _outgoingOwner = peer.id;
+    final commandGeneration = ++_outgoingGeneration;
+    final requestId = _newId();
+    _outgoingHandoff = (peer: peer, requestId: requestId);
+    try {
+      return await _sendCommand(peer, '/remote/play', {
+        'queue': tracks,
+        'index': index,
+        'position': _milliseconds(position.inMilliseconds),
+        'playing': playing,
+        'updating': updating,
+      }, id: requestId);
+    } on Object {
+      if (commandGeneration == _outgoingGeneration) await cancelHandoff(peer);
+      rethrow;
+    }
+  }
+
+  Future<void> cancelHandoff(ZenifyConnectPeer peer) async {
+    final handoff = _outgoingHandoff;
+    if (handoff == null || handoff.peer.id != peer.id) return;
+    releaseOutgoingSession(peer);
+    try {
+      await _notifyHandoffCancelled(handoff);
+    } on Object {
+      // The receiver's independent deadline still bounds a disconnected load.
+    }
+  }
+
+  Future<Map<String, dynamic>> _notifyHandoffCancelled(
+    ({ZenifyConnectPeer peer, String requestId}) handoff, {
+    HttpClient? client,
+  }) => _sendSigned(
+    handoff.peer,
+    '/remote/control',
+    {'command': 'cancelHandoff', 'handoff': handoff.requestId},
+    requireOwner: false,
+    client: client,
+  );
+
+  Future<ZenifyConnectState> control(
+    ZenifyConnectPeer requested,
+    ZenifyConnectCommand command, {
+    Duration? position,
+  }) async {
+    final peer = _ownedPeer(requested);
+    try {
+      return await _sendCommand(peer, '/remote/control', {
+        'command': command._wireName,
+        if (position != null)
+          'position': _milliseconds(position.inMilliseconds),
+      });
+    } finally {
+      if (command == ZenifyConnectCommand.stop) releaseOutgoingSession(peer);
+    }
+  }
+
+  Future<ZenifyConnectState> state(ZenifyConnectPeer requested) =>
+      _sendCommand(_ownedPeer(requested), '/remote/state', const {});
+
+  ZenifyConnectPeer _ownedPeer(ZenifyConnectPeer peer) {
+    if (_outgoingOwner != peer.id) {
+      throw const ZenifyConnectException('not_controlling');
+    }
+    return _currentPeer(peer);
+  }
+
+  String _requestContext(
+    String path,
+    String sender,
+    String receiver,
+    String epoch,
+  ) => '$_protocol|$path|$sender|$receiver|$epoch';
+
+  Future<ZenifyConnectState> _sendCommand(
+    ZenifyConnectPeer peer,
+    String path,
+    Map<String, dynamic> payload, {
+    String? id,
+  }) async {
+    final clear = await _sendSigned(peer, path, payload, id: id);
+    return ZenifyConnectState._fromMap(_jsonObject(clear['state']));
+  }
+
+  Future<Map<String, dynamic>> _sendSigned(
+    ZenifyConnectPeer peer,
+    String path,
+    Map<String, dynamic> payload, {
+    String? id,
+    bool requireOwner = true,
+    HttpClient? client,
+  }) async {
+    final key = _keys[peer.id]?.outgoing;
+    if (key == null) throw const ZenifyConnectException('not_paired');
+    final generation = _generation;
+    final ownerGeneration = _outgoingGeneration;
+    final nonce = id ?? _newId();
+    final sender = _localId!;
+    final context = _requestContext(path, sender, peer.id, peer.epoch);
+    final payloadBox = await _seal(key, {
+      'id': nonce,
+      'issued': DateTime.now().millisecondsSinceEpoch,
+      'payload': payload,
+    }, '$context|request');
+    if (generation != _generation ||
+        (requireOwner && ownerGeneration != _outgoingGeneration)) {
+      throw const ZenifyConnectException('disabled');
+    }
+    final reply = await _request(
+      peer,
+      path,
+      {
+        'sender': sender,
+        'receiver': peer.id,
+        'epoch': peer.epoch,
+        'payload': payloadBox,
+      },
+      timeout: switch (path) {
+        '/remote/play' => _handoffTimeout,
+        '/remote/control' when requireOwner => const Duration(seconds: 15),
+        _ => _ioTimeout,
+      },
+      client: client,
+    );
+    final clear = await _open(key, reply['payload'], '$context|response');
+    if (clear['id'] != nonce)
+      throw const ZenifyConnectException('invalid_reply');
+    if (generation != _generation ||
+        (requireOwner && ownerGeneration != _outgoingGeneration)) {
+      throw const ZenifyConnectException('disabled');
+    }
+    return clear;
+  }
+
+  Future<Map<String, dynamic>> _request(
+    ZenifyConnectPeer peer,
+    String path,
+    Map<String, dynamic> payload, {
+    Duration timeout = _ioTimeout,
+    HttpClient? client,
+  }) async {
+    client ??= _client;
+    final address = InternetAddress.tryParse(peer.host);
+    if (client == null ||
+        address == null ||
+        !_isLan(address) ||
+        peer.port < 1024 ||
+        peer.port > 65535) {
+      throw const ZenifyConnectException('peer_unavailable');
+    }
+    final readState = path == '/remote/state';
+    final bytes = utf8.encode(jsonEncode(payload));
+    if (bytes.length >
+        (readState ? _maxStateEnvelopeBytes : _maxMessageBytes)) {
+      throw const ZenifyConnectException('message_too_large');
+    }
+    final request = await client
+        .openUrl(
+          readState ? 'GET' : 'POST',
+          Uri(
+            scheme: 'http',
+            host: address.address,
+            port: peer.port,
+            path: path,
+          ),
+        )
+        .timeout(_ioTimeout);
+    request.followRedirects = false;
+    if (readState) {
+      request.headers
+        ..set(HttpHeaders.cacheControlHeader, 'no-store')
+        ..set(
+          HttpHeaders.authorizationHeader,
+          '$_stateAuthScheme${base64UrlEncode(bytes)}',
+        );
+    } else {
+      request.headers.contentType = ContentType.json;
+      request.add(bytes);
+    }
+    try {
+      final response = await request.close().timeout(timeout);
+      final reply = await _readObject(response);
+      if (response.statusCode != HttpStatus.ok) {
+        final error = reply['error'];
+        throw ZenifyConnectException(
+          error is String && error.length <= 40 ? error : 'request_failed',
+        );
+      }
+      return reply;
+    } on TimeoutException {
+      request.abort();
+      throw const ZenifyConnectException('timeout');
+    }
+  }
+
+  Future<void> _handle(HttpRequest request, int generation) async {
+    final response = request.response;
+    final path = request.uri.path;
+    final readState = path == '/remote/state';
+    final address = request.connectionInfo?.remoteAddress;
+    Map<String, dynamic> body;
+    try {
+      if (address == null ||
+          !_isLan(address) ||
+          generation != _generation ||
+          !_receive) {
+        throw const ZenifyConnectException('disabled');
+      }
+      if (!const {
+        '/remote/pair',
+        '/remote/play',
+        '/remote/control',
+        '/remote/state',
+      }.contains(path)) {
+        throw const ZenifyConnectException('unknown_route');
+      }
+      final method = readState ? 'GET' : 'POST';
+      if (request.method != method) {
+        response.headers.set(HttpHeaders.allowHeader, method);
+        throw const ZenifyConnectException('wrong_method');
+      }
+      if (_inFlightRequests >= 8) throw const ZenifyConnectException('busy');
+      if (request.contentLength > _maxMessageBytes) {
+        throw const ZenifyConnectException('message_too_large');
+      }
+      _inFlightRequests++;
+      try {
+        final data = readState
+            ? _stateEnvelope(request.headers)
+            : await _readObject(request);
+        if (generation != _generation)
+          throw const ZenifyConnectException('disabled');
+        body = path == '/remote/pair'
+            ? await _receivePair(data, address.address, generation)
+            : await _receiveCommand(path, data, generation);
+      } finally {
+        _inFlightRequests--;
+      }
+    } on ZenifyConnectException catch (error) {
+      response.statusCode = switch (error.code) {
+        'unknown_route' => HttpStatus.notFound,
+        'wrong_method' => HttpStatus.methodNotAllowed,
+        'message_too_large' => HttpStatus.requestEntityTooLarge,
+        'busy' || 'already_paired' || 'not_controlling' => HttpStatus.conflict,
+        'disabled' ||
+        'not_paired' ||
+        'pairing_declined' => HttpStatus.forbidden,
+        _ => HttpStatus.badRequest,
+      };
+      body = {'error': error.code};
+    } on TimeoutException {
+      response.statusCode = HttpStatus.requestTimeout;
+      body = {'error': 'timeout'};
+    } on SecretBoxAuthenticationError {
+      response.statusCode = HttpStatus.forbidden;
+      body = {'error': 'not_authenticated'};
+    } on FormatException {
+      response.statusCode = HttpStatus.badRequest;
+      body = {'error': 'invalid_request'};
+    } on Object {
+      response.statusCode = HttpStatus.internalServerError;
+      body = {'error': 'request_failed'};
+    }
+    try {
+      response.persistentConnection = false;
+      if (readState)
+        response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      response.headers.contentType = ContentType.json;
+      response.write(jsonEncode(body));
+      await response.close();
+    } on Object {
+      // A transport shutdown can close the connection while a request is queued.
+    }
+  }
+
+  Map<String, dynamic> _stateEnvelope(HttpHeaders headers) {
+    final fields = headers[HttpHeaders.authorizationHeader];
+    if (fields == null ||
+        fields.length != 1 ||
+        !fields.single.startsWith(_stateAuthScheme)) {
+      throw const FormatException('Invalid Zenify Connect authorization');
+    }
+    final bytes = _binary(
+      fields.single.substring(_stateAuthScheme.length),
+      maxLength: _maxStateEnvelopeBytes,
+    );
+    return _jsonObject(jsonDecode(utf8.decode(bytes)));
+  }
+
+  Future<Map<String, dynamic>> _receiveCommand(
+    String path,
+    Map<String, dynamic> envelope,
+    int generation,
+  ) async {
+    final sender = envelope['sender'];
+    final epoch = _epoch;
+    if (!_isId(sender) ||
+        epoch == null ||
+        envelope['epoch'] != epoch ||
+        envelope['receiver'] != _localId) {
+      throw const ZenifyConnectException('invalid_request');
+    }
+    final id = sender as String;
+    final key = _keys[id]?.incoming;
+    if (key == null || _revoked.contains(id)) {
+      throw const ZenifyConnectException('not_paired');
+    }
+    final context = _requestContext(path, id, _localId!, epoch);
+    final message = await _open(key, envelope['payload'], '$context|request');
+    final nonce = message['id'];
+    final issued = message['issued'];
+    if (!_isId(nonce) || issued is! int) {
+      throw const ZenifyConnectException('invalid_request');
+    }
+    if (generation != _generation ||
+        _keys[id]?.incoming != key ||
+        _revoked.contains(id)) {
+      throw const ZenifyConnectException('disabled');
+    }
+
+    // Reject replays before doing any playback work. The receiver's random
+    // epoch also invalidates requests captured before a network restart.
+    final expiryMs = _replayLifetime.inMilliseconds;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final seen = _seenNonces.putIfAbsent(id, () => {})
+      ..removeWhere((_, recorded) => now - recorded > expiryMs);
+    if ((now - issued).abs() > expiryMs ||
+        seen.containsKey(nonce) ||
+        seen.length >= _maxNoncesPerPeer) {
+      throw const ZenifyConnectException('invalid_nonce');
+    }
+    seen[nonce as String] = issued;
+
+    final payload = _jsonObject(message['payload']);
+    final Map<String, dynamic> result;
+    if (path == '/remote/control' && payload['command'] == 'cancelHandoff') {
+      final handoff = payload['handoff'];
+      if (!_isId(handoff))
+        throw const ZenifyConnectException('invalid_request');
+      _cancelIncomingHandoff(id, handoff as String, generation);
+      result = {};
+    } else {
+      final state = await _applyCommand(
+        id,
+        key,
+        path,
+        payload,
+        generation,
+        nonce,
+      );
+      result = {'state': state._toMap()};
+    }
+    return {
+      'payload': await _seal(key, {
+        'id': nonce,
+        ...result,
+      }, '$context|response'),
+    };
+  }
+
+  void _cancelIncomingHandoff(String sender, String handoff, int generation) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final canceled = _cancelledHandoffs.putIfAbsent(sender, () => {})
+      ..removeWhere(
+        (_, timestamp) => now - timestamp > _replayLifetime.inMilliseconds,
+      );
+    if (canceled.length < _maxNoncesPerPeer) canceled[handoff] = now;
+    if (_incomingOwner != sender || _incomingHandoff != handoff) return;
+
+    // Invalidate the handoff before queuing a stop. If the track just loaded,
+    // this also stops that playback before the next remote can take over.
+    releaseReceiverSession();
+    final revokedGeneration = _incomingGeneration;
+    bool stillValid() =>
+        generation == _generation &&
+        revokedGeneration == _incomingGeneration &&
+        !hasIncomingSession &&
+        _receivingAllowed;
+    final result = _receiverOperations.then((_) async {
+      if (!stillValid()) return;
+      await _receiver?.control(
+        ZenifyConnectCommand.stop,
+        stillValid: stillValid,
+      );
+    });
+    _receiverOperations = result.then<void>((_) {}, onError: (Object _) {});
+  }
+
+  Future<ZenifyConnectState> _applyCommand(
+    String sender,
+    String key,
+    String path,
+    Map<String, dynamic> payload,
+    int generation,
+    String nonce,
+  ) {
+    final ownerGeneration = _incomingGeneration;
+    final handoffClock = path == '/remote/play' ? (Stopwatch()..start()) : null;
+    bool cancelled() =>
+        _cancelledHandoffs[sender]?.containsKey(nonce) == true ||
+        (handoffClock?.elapsed ?? Duration.zero) >= _receiverHandoffTimeout;
+    bool stillValid() =>
+        generation == _generation &&
+        ownerGeneration == _incomingGeneration &&
+        _incomingOwner == sender &&
+        _keys[sender]?.incoming == key &&
+        !_revoked.contains(sender) &&
+        _receivingAllowed &&
+        !cancelled();
+
+    final result = _receiverOperations.then((_) async {
+      final receiver = _receiver;
+      if (!_receivingAllowed ||
+          receiver == null ||
+          generation != _generation ||
+          _keys[sender]?.incoming != key ||
+          _revoked.contains(sender)) {
+        throw const ZenifyConnectException('disabled');
+      }
+      if (path == '/remote/play') {
+        if (ownerGeneration != _incomingGeneration || cancelled()) {
+          throw const ZenifyConnectException('not_controlling');
+        }
+        if (_incomingOwner != null && _incomingOwner != sender) {
+          throw const ZenifyConnectException('busy');
+        }
+        final queue = _queue(payload['queue']);
+        final index = payload['index'];
+        final playing = payload['playing'];
+        final updating = payload['updating'];
+        final position = Duration(
+          milliseconds: _milliseconds(payload['position']),
+        );
+        if (index is! int ||
+            index < 0 ||
+            index >= queue.length ||
+            playing is! bool ||
+            updating is! bool) {
+          throw const ZenifyConnectException('invalid_queue');
+        }
+        if (updating && _incomingOwner != sender) {
+          throw const ZenifyConnectException('not_controlling');
+        }
+        final wasInactive = _incomingOwner == null;
+        _incomingOwner = sender;
+        _incomingHandoff = nonce;
+        _incomingLease?.cancel();
+        try {
+          final state = await receiver.play(
+            queue: queue,
+            index: index,
+            position: position,
+            playing: playing,
+            updating: updating,
+            stillValid: stillValid,
+          );
+          if (!stillValid())
+            throw const ZenifyConnectException('not_controlling');
+          _refreshLease();
+          return state;
+        } on Object {
+          if (_incomingOwner == sender &&
+              _incomingGeneration == ownerGeneration) {
+            if (wasInactive) {
+              releaseReceiverSession();
+            } else {
+              _refreshLease();
+            }
+          }
+          rethrow;
+        }
+      }
+
+      if (!stillValid()) throw const ZenifyConnectException('not_controlling');
+      _refreshLease();
+      if (path == '/remote/state') return receiver.state();
+      final command = ZenifyConnectCommand.values
+          .where((command) => command._wireName == payload['command'])
+          .firstOrNull;
+      if (command == null)
+        throw const ZenifyConnectException('invalid_command');
+      final position = command == ZenifyConnectCommand.seek
+          ? Duration(milliseconds: _milliseconds(payload['position']))
+          : null;
+      final state = await receiver.control(
+        command,
+        position: position,
+        stillValid: stillValid,
+      );
+      if (!stillValid()) throw const ZenifyConnectException('not_controlling');
+      if (command == ZenifyConnectCommand.stop) releaseReceiverSession();
+      return state;
+    });
+    _receiverOperations = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  void _refreshLease() {
+    _incomingLease?.cancel();
+    _incomingLease = Timer(const Duration(seconds: 20), releaseReceiverSession);
+  }
+}

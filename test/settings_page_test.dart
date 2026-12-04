@@ -38,32 +38,28 @@ void main() {
   CustomBar bar(WidgetTester tester, String name) =>
       tester.widget<CustomBar>(barFinder(name));
 
-  group('Preferences card corners follow the offline switch', () {
-    // The last bar of the Preferences card, if the card ends there: online,
-    // it continues into the online features, which close it themselves.
-    String? lastBar({required bool fdroid, required bool offline}) {
-      if (!offline) return null;
-      return fdroid ? l10n.offlineMode : l10n.automaticUpdateChecks;
-    }
-
+  group('Settings groups preserve online and offline availability', () {
     void expectCorners(
       WidgetTester tester, {
       required bool fdroid,
       required bool offline,
     }) {
-      final last = lastBar(fdroid: fdroid, offline: offline);
-      final names = [l10n.offlineMode, if (!fdroid) l10n.automaticUpdateChecks];
-      for (final name in names) {
+      expect(
+        bar(tester, l10n.offlineMode).borderRadius,
+        offline ? commonCustomBarRadiusLast : BorderRadius.zero,
+      );
+      if (!fdroid) {
         expect(
-          bar(tester, name).borderRadius,
-          name == last ? commonCustomBarRadiusLast : BorderRadius.zero,
-          reason:
-              '$name, offline=$offline, '
-              '${fdroid ? 'F-Droid' : 'store'} build',
+          bar(tester, l10n.automaticUpdateChecks).borderRadius,
+          commonCustomBarRadiusLast,
         );
       }
       expect(
         barFinder('SponsorBlock'),
+        offline ? findsNothing : findsOneWidget,
+      );
+      expect(
+        barFinder(l10n.importPlaylist),
         offline ? findsNothing : findsOneWidget,
       );
     }
@@ -112,6 +108,34 @@ void main() {
       expect(tester.widget<Switch>(toggle).value, !before);
     });
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+    testWidgets(
+      'groups settings and describes the gradient on ${platform.name}',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        applicationDirPath = '/tmp/zenify-settings-test';
+        await mount(tester);
+
+        for (final title in [
+          l10n.preferences,
+          l10n.settingsAppearance,
+          l10n.playback,
+          l10n.settingsFeatures,
+          l10n.tools,
+        ]) {
+          expect(find.text(title), findsOneWidget);
+        }
+        expect(
+          bar(tester, l10n.dynamicBackgroundV2).description,
+          platform == TargetPlatform.linux
+              ? l10n.dynamicBackgroundV2Description
+              : l10n.dynamicBackgroundV2StaticDescription,
+        );
+      },
+    );
+  }
 
   test('the pure black choice is saved under Musify\'s key too', () async {
     final before = usePureBlackColor.value;

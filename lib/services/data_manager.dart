@@ -290,6 +290,7 @@ Future<({String message, bool success})> backupData(
 const _deviceSettings = [
   'offlineMode',
   'localSyncEnabled',
+  'remoteControlEnabled',
   'localSyncAutomatic',
   'localSyncCategories',
   'localSyncLastSyncedAt',

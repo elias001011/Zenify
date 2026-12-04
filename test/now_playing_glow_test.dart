@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
@@ -71,7 +72,7 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
   });
 
-  testWidgets('enhanced glow only ticks when a player can show the motion', (
+  testWidgets('enhanced desktop glow only ticks when it can show motion', (
     tester,
   ) async {
     final wasDynamic = dynamicBackground.value;
@@ -121,5 +122,59 @@ void main() {
     await tester.pump();
     expect(tester.hasRunningAnimations, isFalse);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+
+  testWidgets(
+    'mobile keeps the richer glow without continuous repaints',
+    (tester) async {
+      final wasDynamic = dynamicBackground.value;
+      final wasEnhanced = dynamicBackgroundV2.value;
+      addTearDown(() {
+        dynamicBackground.value = wasDynamic;
+        dynamicBackgroundV2.value = wasEnhanced;
+      });
+      dynamicBackground.value = true;
+      dynamicBackgroundV2.value = false;
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: PageGlow(source: null, allowEnhanced: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<Uint8List> paintGlow() async {
+        final painter = tester
+            .widget<CustomPaint>(
+              find.descendant(
+                of: find.byType(PageGlow),
+                matching: find.byType(CustomPaint),
+              ),
+            )
+            .painter!;
+        final recorder = ui.PictureRecorder();
+        painter.paint(Canvas(recorder), const Size(48, 96));
+        final picture = recorder.endRecording();
+        return (await tester.runAsync(() async {
+          final image = await picture.toImage(48, 96);
+          picture.dispose();
+          final bytes = await image.toByteData();
+          image.dispose();
+          return bytes!.buffer.asUint8List();
+        }))!;
+      }
+
+      final classic = await paintGlow();
+      dynamicBackgroundV2.value = true;
+      await tester.pumpAndSettle();
+      final enhanced = await paintGlow();
+      expect(enhanced, isNot(orderedEquals(classic)));
+      await tester.pump(const Duration(seconds: 5));
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(await paintGlow(), orderedEquals(enhanced));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }

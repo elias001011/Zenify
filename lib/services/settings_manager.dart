@@ -260,6 +260,10 @@ final localSyncEnabled = ValueNotifier<bool>(
   Hive.box('settings').get('localSyncEnabled', defaultValue: false),
 );
 
+final remoteControlEnabled = ValueNotifier<bool>(
+  Hive.box('settings').get('remoteControlEnabled', defaultValue: false),
+);
+
 final localSyncAutomatic = ValueNotifier<bool>(
   Hive.box('settings').get('localSyncAutomatic', defaultValue: false),
 );
@@ -387,6 +391,8 @@ void reloadSettingsFromStorage() {
     'localSyncEnabled',
     defaultValue: false,
   );
+  remoteControlEnabled.value =
+      settings.get('remoteControlEnabled', defaultValue: false) == true;
   localSyncAutomatic.value = settings.get(
     'localSyncAutomatic',
     defaultValue: false,

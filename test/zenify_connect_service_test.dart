@@ -1,0 +1,476 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
+import 'package:http/http.dart' as http;
+import 'package:musify/services/zenify_connect_service.dart';
+
+class _Receiver implements ZenifyConnectReceiver {
+  List<Map<String, dynamic>> queue = [];
+  int index = -1;
+  Duration position = Duration.zero;
+  bool playing = false;
+  bool? lastUpdating;
+  int controls = 0;
+  Future<void> Function()? beforePlay;
+  Future<void> Function()? beforeControl;
+
+  @override
+  Future<ZenifyConnectState> play({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool updating,
+    required bool Function() stillValid,
+  }) async {
+    await beforePlay?.call();
+    if (!stillValid()) throw StateError('Playback authorization was revoked');
+    this.queue = queue;
+    this.index = index;
+    this.position = position;
+    this.playing = playing;
+    lastUpdating = updating;
+    return state();
+  }
+
+  @override
+  Future<ZenifyConnectState> control(
+    ZenifyConnectCommand command, {
+    Duration? position,
+    required bool Function() stillValid,
+  }) async {
+    controls++;
+    await beforeControl?.call();
+    if (!stillValid()) throw StateError('Playback authorization was revoked');
+    switch (command) {
+      case ZenifyConnectCommand.togglePlay:
+        playing = !playing;
+      case ZenifyConnectCommand.play:
+        playing = true;
+      case ZenifyConnectCommand.pause:
+      case ZenifyConnectCommand.stop:
+        playing = false;
+      case ZenifyConnectCommand.seek:
+        this.position = position!;
+      case ZenifyConnectCommand.skipNext:
+        index++;
+      case ZenifyConnectCommand.skipPrevious:
+        index--;
+    }
+    return state();
+  }
+
+  @override
+  ZenifyConnectState state() => ZenifyConnectState(
+    index: index,
+    position: position,
+    duration: Duration(seconds: queue.isEmpty ? 0 : queue[index]['duration']),
+    playing: playing,
+    ytid: queue.isEmpty ? null : queue[index]['ytid'] as String,
+  );
+}
+
+const _queue = [
+  {
+    'ytid': 'video000001',
+    'title': 'One',
+    'artist': 'Artist',
+    'duration': 120,
+    'artUri': 'file:///home/private',
+    'path': '/private/on/controller',
+    'highResImage': 'https://example.org/unused',
+  },
+  {'ytid': 'video000002', 'title': 'Two', 'artist': 'Artist', 'duration': 180},
+];
+
+Future<ZenifyConnectPeer> _discover(ZenifyConnectService sender) async {
+  if (sender.peers.value.isNotEmpty) return sender.peers.value.single;
+  final result = Completer<ZenifyConnectPeer>();
+  void onPeers() {
+    if (sender.peers.value.isNotEmpty && !result.isCompleted) {
+      result.complete(sender.peers.value.single);
+    }
+  }
+
+  sender.peers.addListener(onPeers);
+  try {
+    return await result.future.timeout(const Duration(seconds: 6));
+  } finally {
+    sender.peers.removeListener(onPeers);
+  }
+}
+
+Future<void> _disable(ZenifyConnectService service) =>
+    service.configure(discover: false, receive: false, name: 'Test');
+
+Future<ZenifyConnectState> _play(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+) => sender.play(
+  peer,
+  queue: _queue,
+  index: 0,
+  position: const Duration(seconds: 21),
+  playing: true,
+);
+
+void main() {
+  late Directory temp;
+  late Box<dynamic> senderStorage;
+  late Box<dynamic> receiverStorage;
+  late Box<dynamic> otherStorage;
+  late int udpPort;
+  late ZenifyConnectService sender;
+  late ZenifyConnectService receiver;
+  late _Receiver playback;
+
+  ZenifyConnectService device(Box<dynamic> storage) =>
+      ZenifyConnectService.testing(
+        storage: () => storage,
+        discoveryPort: udpPort,
+      );
+
+  Future<void> startReceiver({
+    Future<bool> Function(ZenifyConnectPairingRequest)? approve,
+  }) => receiver.configure(
+    discover: false,
+    receive: true,
+    name: 'Android',
+    receiver: playback,
+    approvePairing: approve ?? (_) async => true,
+  );
+
+  Future<ZenifyConnectPeer> startSender(
+    ZenifyConnectService device, {
+    Future<bool> Function(ZenifyConnectPairingRequest)? approve,
+  }) async {
+    await device.configure(
+      discover: true,
+      receive: false,
+      name: 'Controller',
+      approveOutgoing: approve ?? (_) async => true,
+    );
+    return _discover(device);
+  }
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('zenify-connect-test');
+    Hive.init(temp.path);
+    senderStorage = await Hive.openBox('controller');
+    receiverStorage = await Hive.openBox('receiver');
+    otherStorage = await Hive.openBox('other');
+    final available = await RawDatagramSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    udpPort = available.port;
+    available.close();
+    sender = device(senderStorage);
+    receiver = device(receiverStorage);
+    playback = _Receiver();
+  });
+
+  tearDown(() async {
+    await _disable(sender);
+    await _disable(receiver);
+    await Hive.close();
+    await temp.delete(recursive: true);
+  });
+
+  test('explicit pairing uses the same code, protects commands, and retains the relationship', () async {
+    final approval = Completer<bool>();
+    final senderApproval = Completer<bool>();
+    final incoming = Completer<ZenifyConnectPairingRequest>();
+    await startReceiver(
+      approve: (request) {
+        incoming.complete(request);
+        return approval.future;
+      },
+    );
+    final peer = await startSender(
+      sender,
+      approve: (_) => senderApproval.future,
+    );
+    expect(peer.name, startsWith('Android ('));
+    expect(peer.paired, isFalse);
+    final pairing = sender.pair(peer);
+    final request = await incoming.future.timeout(const Duration(seconds: 5));
+    expect(request.deviceName, 'Controller');
+    expect(request.code, matches(RegExp(r'^\d{6}$')));
+    expect(sender.outgoingPairing.value?.code, request.code);
+    expect(sender.pairedDevices.value, isEmpty);
+    expect(receiver.pairedDevices.value, isEmpty);
+
+    approval.complete(true);
+    await request.ended;
+    expect(sender.pairedDevices.value, isEmpty);
+    expect(receiver.pairedDevices.value, isEmpty);
+    senderApproval.complete(true);
+    await pairing;
+    expect(sender.outgoingPairing.value, isNull);
+    expect(sender.pairedDevices.value.single.outgoing, isTrue);
+    expect(receiver.pairedDevices.value.single.incoming, isTrue);
+
+    final result = await _play(sender, peer);
+    expect(result.ytid, 'video000001');
+    expect(result.position, const Duration(seconds: 21));
+    expect(sender.hasOutgoingSession, isTrue);
+    expect(receiver.hasIncomingSession, isTrue);
+    expect(playback.lastUpdating, isFalse);
+    expect((await _play(sender, peer)).index, 0);
+    expect(playback.lastUpdating, isTrue);
+    expect(
+      playback.queue.first.keys,
+      unorderedEquals(['ytid', 'title', 'artist', 'album', 'duration']),
+    );
+    expect(
+      (await sender.control(peer, ZenifyConnectCommand.togglePlay)).playing,
+      isFalse,
+    );
+    expect(
+      (await sender.control(peer, ZenifyConnectCommand.skipNext)).ytid,
+      'video000002',
+    );
+    expect((await sender.state(peer)).index, 1);
+    final stateUrl = Uri.http('${peer.host}:${peer.port}', '/remote/state');
+    final wrongMethod = await http.post(stateUrl, body: '{}');
+    expect(wrongMethod.statusCode, HttpStatus.methodNotAllowed);
+    expect(wrongMethod.headers[HttpHeaders.allowHeader], 'GET');
+    expect(wrongMethod.headers[HttpHeaders.cacheControlHeader], 'no-store');
+    final noAuthorization = await http.get(stateUrl);
+    expect(noAuthorization.statusCode, HttpStatus.badRequest);
+    expect(noAuthorization.headers[HttpHeaders.cacheControlHeader], 'no-store');
+    expect(
+      (await sender.control(peer, ZenifyConnectCommand.stop)).playing,
+      isFalse,
+    );
+    expect(sender.hasOutgoingSession, isFalse);
+    expect(receiver.hasIncomingSession, isFalse);
+
+    await _disable(sender);
+    await _disable(receiver);
+    sender = device(senderStorage);
+    receiver = device(receiverStorage);
+    await sender.loadPairings();
+    await receiver.loadPairings();
+    expect(sender.pairedDevices.value.single.outgoing, isTrue);
+    expect(receiver.pairedDevices.value.single.incoming, isTrue);
+    expect(receiver.receiverPort, isNull);
+    await startReceiver(approve: (_) => throw StateError('Already paired'));
+    final restarted = await startSender(sender);
+    expect(restarted.id, peer.id);
+    expect(restarted.epoch, isNot(peer.epoch));
+    expect(restarted.paired, isTrue);
+    expect((await _play(sender, restarted)).ytid, 'video000001');
+    await receiver.forgetPairing(receiver.pairedDevices.value.single.id);
+    expect(receiver.hasIncomingSession, isFalse);
+    await expectLater(
+      sender.state(restarted),
+      throwsA(isA<ZenifyConnectException>()),
+    );
+  });
+
+  test(
+    'disabling the receiver cancels its consent dialog and leaves no saved key',
+    () async {
+      final opened = Completer<ZenifyConnectPairingRequest>();
+      await startReceiver(
+        approve: (request) {
+          opened.complete(request);
+          return Completer<bool>().future;
+        },
+      );
+      final peer = await startSender(sender);
+      final failed = expectLater(sender.pair(peer), throwsA(isA<Exception>()));
+      final request = await opened.future.timeout(const Duration(seconds: 5));
+      await _disable(receiver);
+      await request.ended;
+      await failed;
+      expect(receiver.receiverPort, isNull);
+      expect(sender.pairedDevices.value, isEmpty);
+      expect(receiver.pairedDevices.value, isEmpty);
+    },
+  );
+
+  test('sender cancellation stops a handoff during media loading', () async {
+    await startReceiver();
+    final peer = await startSender(sender);
+    await sender.pair(peer);
+
+    final entered = Completer<void>();
+    final allowPlayback = Completer<void>();
+    playback.beforePlay = () {
+      entered.complete();
+      return allowPlayback.future;
+    };
+    final failed = expectLater(_play(sender, peer), throwsA(isA<Exception>()));
+    await entered.future.timeout(const Duration(seconds: 5));
+    expect(receiver.hasIncomingSession, isTrue);
+    await sender.cancelHandoff(peer);
+    expect(sender.hasOutgoingSession, isFalse);
+    expect(receiver.hasIncomingSession, isFalse);
+    allowPlayback.complete();
+    await failed;
+    expect(playback.queue, isEmpty);
+    expect(playback.playing, isFalse);
+  });
+
+  test(
+    'disabling the sender revokes a pending handoff before closing its client',
+    () async {
+      await startReceiver();
+      final peer = await startSender(sender);
+      await sender.pair(peer);
+      final entered = Completer<void>();
+      final allowPlayback = Completer<void>();
+      playback.beforePlay = () {
+        entered.complete();
+        return allowPlayback.future;
+      };
+      final failed = expectLater(
+        _play(sender, peer),
+        throwsA(isA<Exception>()),
+      );
+      await entered.future.timeout(const Duration(seconds: 5));
+      await _disable(sender);
+      expect(sender.peers.value, isEmpty);
+      expect(receiver.hasIncomingSession, isFalse);
+      allowPlayback.complete();
+      await failed;
+      expect(playback.queue, isEmpty);
+    },
+  );
+
+  test(
+    'an update cannot claim a receiver after local playback took over',
+    () async {
+      await startReceiver();
+      final peer = await startSender(sender);
+      await sender.pair(peer);
+      await _play(sender, peer);
+      receiver.releaseReceiverSession();
+      await expectLater(
+        _play(sender, peer),
+        throwsA(
+          isA<ZenifyConnectException>().having(
+            (error) => error.code,
+            'code',
+            'not_controlling',
+          ),
+        ),
+      );
+      expect(receiver.hasIncomingSession, isFalse);
+      expect(playback.lastUpdating, isFalse);
+    },
+  );
+
+  test('forgetting on the sender can be recovered by fresh consent', () async {
+    var approvals = 0;
+    Future<bool> approve(ZenifyConnectPairingRequest _) async {
+      approvals++;
+      return true;
+    }
+
+    await startReceiver(approve: approve);
+    final peer = await startSender(sender);
+    await sender.pair(peer);
+    await sender.forgetPeer(peer);
+    expect(sender.pairedDevices.value, isEmpty);
+    expect(receiver.pairedDevices.value.single.incoming, isTrue);
+
+    // A receiver restart clears its per-address pairing cooldown.
+    await _disable(receiver);
+    await startReceiver(approve: approve);
+    await _disable(sender);
+    final refreshedPeer = await startSender(sender);
+    await sender.pair(refreshedPeer);
+    expect(sender.pairedDevices.value.single.outgoing, isTrue);
+    expect(receiver.pairedDevices.value.single.incoming, isTrue);
+    expect(approvals, 2);
+    expect((await _play(sender, refreshedPeer)).ytid, 'video000001');
+  });
+
+  test(
+    'sender cancellation closes both dialogs before committing a key',
+    () async {
+      final opened = Completer<ZenifyConnectPairingRequest>();
+      await startReceiver(
+        approve: (request) {
+          opened.complete(request);
+          return Completer<bool>().future;
+        },
+      );
+      final peer = await startSender(
+        sender,
+        approve: (_) => Completer<bool>().future,
+      );
+      final failed = expectLater(sender.pair(peer), throwsA(isA<Exception>()));
+      final request = await opened.future.timeout(const Duration(seconds: 5));
+      await sender.cancelPairing(peer);
+      await request.ended.timeout(const Duration(seconds: 5));
+      await failed;
+      expect(sender.pairedDevices.value, isEmpty);
+      expect(receiver.pairedDevices.value, isEmpty);
+    },
+  );
+
+  test('rejects an authorized request replay and rejects a non-owner after pairing', () async {
+    await startReceiver();
+    final peer = await startSender(sender);
+    await sender.pair(peer);
+    await _play(sender, peer);
+
+    final senderId = senderStorage.get('zenifyConnectV1Identity') as String;
+    final records = senderStorage.get('zenifyConnectV1Pairings') as Map;
+    final key = (records[peer.id] as Map)['outgoing'] as String;
+    const path = '/remote/control';
+    final uri = Uri.http('${peer.host}:${peer.port}', path);
+    final issued = DateTime.now().millisecondsSinceEpoch;
+    final box = await AesGcm.with256bits().encrypt(
+      utf8.encode(
+        jsonEncode({
+          'id': 'abcde12345abcde1234567',
+          'issued': issued,
+          'payload': {'command': 'togglePlay'},
+        }),
+      ),
+      secretKey: SecretKey(base64Url.decode(key)),
+      aad: utf8.encode(
+        'zenify-connect-v1|$path|$senderId|${peer.id}|${peer.epoch}|request',
+      ),
+    );
+    final body = jsonEncode({
+      'sender': senderId,
+      'receiver': peer.id,
+      'epoch': peer.epoch,
+      'payload': {
+        'nonce': base64UrlEncode(box.nonce),
+        'cipher': base64UrlEncode(box.cipherText),
+        'mac': base64UrlEncode(box.mac.bytes),
+      },
+    });
+    expect((await http.post(uri, body: body)).statusCode, 200);
+    expect(playback.controls, 1);
+    expect((await http.post(uri, body: body)).statusCode, 400);
+    expect(playback.controls, 1);
+
+    // Use a second process identity, but the same loopback address in this harness.
+    await Future<void>.delayed(const Duration(seconds: 3));
+    final other = device(otherStorage);
+    addTearDown(() => _disable(other));
+    final otherPeer = await startSender(other);
+    await other.pair(otherPeer);
+    await expectLater(
+      _play(other, otherPeer),
+      throwsA(
+        isA<ZenifyConnectException>().having((e) => e.code, 'code', 'busy'),
+      ),
+    );
+    expect(playback.index, 0);
+    expect(playback.controls, 1);
+  });
+}

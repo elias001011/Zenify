@@ -157,6 +157,26 @@ void main() {
       expect(fromLink.title, 'Never Gonna Give You Up');
     });
 
+    for (final query in ['Starlight', 'Starlight Muse']) {
+      test('prefers the exact song over a library match for "$query"', () {
+        final mix = resolveSearchMix(
+          query: query,
+          songs: [
+            {
+              'ytid': 'acoustic',
+              'title': 'Starlight Acoustic',
+              'artist': 'Muse',
+            },
+            {'ytid': 'original', 'title': 'Starlight', 'artist': 'Muse'},
+          ],
+          allowQueryMix: false,
+        );
+
+        expect(mix?.kind, SearchMixKind.song);
+        expect(mix?.songs.single['ytid'], 'original');
+      });
+    }
+
     test('builds a dynamic query mix for free-form vibes like chuva noturna', () {
       // Waits for playlists while allowQueryMix is false.
       expect(

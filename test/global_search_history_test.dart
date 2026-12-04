@@ -88,4 +88,35 @@ void main() {
       expect(searchLibrary('moods', offlineOnly: true).playlists, isEmpty);
     },
   );
+
+  testWidgets('turning off Moods removes automatic search suggestions only', (
+    tester,
+  ) async {
+    final saved = userLikedPlaylists.value;
+    addTearDown(() {
+      userLikedPlaylists.value = saved;
+      moodsEnabled.value = true;
+    });
+    userLikedPlaylists.value = [
+      {
+        'ytid': 'zenify:daily',
+        'title': 'Zenify saved playlist',
+        'source': 'zenify',
+      },
+    ];
+    final automaticTitle =
+        moodsService.cachedPlaylists().first['title'] as String;
+    await tester.pumpWidget(
+      localizedApp(const SearchPage(initialQuery: 'Zenify')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(automaticTitle), findsOneWidget);
+
+    moodsEnabled.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text(automaticTitle), findsNothing);
+    expect(find.text('Zenify saved playlist'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 16));
+  });
 }

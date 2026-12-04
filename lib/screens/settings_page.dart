@@ -59,32 +59,29 @@ import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/picker.dart';
 import 'package:musify/widgets/section_header.dart';
 import 'package:musify/widgets/wave_reading_bar.dart';
+import 'package:musify/widgets/zenify_connect_settings.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final primaryColor = Theme.of(context).colorScheme.primary;
-    final activatedColor = Theme.of(context).colorScheme.secondaryContainer;
-    final inactivatedColor = Theme.of(context).colorScheme.surfaceContainerHigh;
-
     final content = Column(
       children: <Widget>[
-        _buildPreferencesSection(
-          context,
-          primaryColor,
-          activatedColor,
-          inactivatedColor,
-        ),
+        _buildPreferencesSection(context),
+        _buildAppearanceSection(context),
+        _buildPlaybackSection(context),
         ValueListenableBuilder<bool>(
           valueListenable: offlineMode,
-          builder: (context, offline, _) => offline
-              ? const SizedBox.shrink()
-              : _buildOnlineFeaturesSection(context),
+          builder: (context, offline, _) => Column(
+            children: [
+              _buildFeaturesSection(context, offline: offline),
+              if (!offline) _buildToolsSection(context),
+            ],
+          ),
         ),
-        if (isDesktopPlatform) const DesktopSettingsSection(),
         const LocalSyncSettingsSection(),
+        if (isDesktopPlatform) const DesktopSettingsSection(),
         _buildOthersSection(context),
         const SizedBox(height: 20),
         const MiniPlayerBottomSpace(),
@@ -100,17 +97,64 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  Widget _buildPreferencesSection(
-    BuildContext context,
-    Color primaryColor,
-    Color activatedColor,
-    Color inactivatedColor,
-  ) {
+  Widget _buildPreferencesSection(BuildContext context) {
     return Column(
       children: [
         SectionHeader(
           title: context.l10n!.preferences,
           icon: FluentIcons.options_24_filled,
+        ),
+        CustomBar(
+          context.l10n!.language,
+          FluentIcons.translate_24_regular,
+          borderRadius: commonCustomBarRadiusFirst,
+          onTap: () => _showLanguagePicker(context),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: globalSearchOnEnter,
+          builder: (context, enabled, _) => CustomBar(
+            context.l10n!.globalSearchOnEnter,
+            FluentIcons.search_24_regular,
+            description: context.l10n!.globalSearchOnEnterDescription,
+            borderRadius: isFdroidBuild
+                ? commonCustomBarRadiusLast
+                : BorderRadius.zero,
+            trailing: Switch(
+              value: enabled,
+              onChanged: (value) {
+                globalSearchOnEnter.value = value;
+                addOrUpdateData<bool>('settings', 'globalSearchOnEnter', value);
+                showToast(context, context.l10n!.settingChangedMsg);
+              },
+            ),
+          ),
+        ),
+        if (!isFdroidBuild)
+          ValueListenableBuilder<bool>(
+            valueListenable: shouldWeCheckUpdates,
+            builder: (context, value, _) => CustomBar(
+              context.l10n!.automaticUpdateChecks,
+              FluentIcons.arrow_sync_24_regular,
+              description: context.l10n!.automaticUpdateChecksDescription,
+              borderRadius: commonCustomBarRadiusLast,
+              trailing: Switch(
+                value: value,
+                onChanged: (value) =>
+                    _toggleAutomaticUpdateChecks(context, value),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAppearanceSection(BuildContext context) {
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    return Column(
+      children: [
+        SectionHeader(
+          title: context.l10n!.settingsAppearance,
+          icon: FluentIcons.color_24_regular,
         ),
         CustomBar(
           context.l10n!.accentColor,
@@ -136,14 +180,94 @@ class SettingsPage extends StatelessWidget {
           FluentIcons.weather_sunny_28_regular,
           onTap: () => _showThemeModePicker(context),
         ),
+        if (Theme.of(context).brightness == Brightness.dark)
+          CustomBar(
+            context.l10n!.pureBlackTheme,
+            FluentIcons.color_background_24_regular,
+            description: context.l10n!.pureBlackThemeDescription,
+            trailing: Switch(
+              value: usePureBlackColor.value,
+              onChanged: (value) => _togglePureBlack(context, value),
+            ),
+          ),
         CustomBar(
-          context.l10n!.language,
-          FluentIcons.translate_24_regular,
-          onTap: () => _showLanguagePicker(context),
+          context.l10n!.dynamicColor,
+          FluentIcons.toggle_left_24_regular,
+          description: context.l10n!.dynamicColorDescription,
+          trailing: Switch(
+            value: useSystemColor.value,
+            onChanged: (value) => _toggleSystemColor(context, value),
+          ),
+        ),
+        const FloatingEffectBar(),
+        CustomBar(
+          context.l10n!.dynamicBackground,
+          FluentIcons.color_24_regular,
+          description: context.l10n!.dynamicBackgroundDescription,
+          trailing: ValueListenableBuilder<bool>(
+            valueListenable: dynamicBackground,
+            builder: (context, enabled, _) => Switch(
+              value: enabled,
+              onChanged: (value) => _toggleDynamicBackground(context, value),
+            ),
+          ),
+        ),
+        ListenableBuilder(
+          listenable: Listenable.merge([
+            dynamicBackground,
+            dynamicBackgroundV2,
+          ]),
+          builder: (context, _) => CustomBar(
+            context.l10n!.dynamicBackgroundV2,
+            FluentIcons.sparkle_24_regular,
+            description: isDesktopPlatform
+                ? context.l10n!.dynamicBackgroundV2Description
+                : context.l10n!.dynamicBackgroundV2StaticDescription,
+            trailing: Switch(
+              value: dynamicBackgroundV2.value,
+              onChanged: dynamicBackground.value
+                  ? (value) {
+                      addOrUpdateData<bool>(
+                        'settings',
+                        'dynamicBackgroundV2',
+                        value,
+                      );
+                      dynamicBackgroundV2.value = value;
+                    }
+                  : null,
+            ),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: showAudioQualityBadge,
+          builder: (_, value, __) {
+            return CustomBar(
+              context.l10n!.audioQualityBadge,
+              FluentIcons.badge_24_regular,
+              description: context.l10n!.audioQualityBadgeDescription,
+              borderRadius: commonCustomBarRadiusLast,
+              trailing: Switch(
+                value: value,
+                onChanged: (value) => _toggleAudioQualityBadge(context, value),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlaybackSection(BuildContext context) {
+    return Column(
+      children: [
+        SectionHeader(
+          title: context.l10n!.playback,
+          icon: FluentIcons.music_note_1_24_regular,
         ),
         CustomBar(
           context.l10n!.audioQuality,
           FluentIcons.music_note_1_24_regular,
+          borderRadius: commonCustomBarRadiusFirst,
           onTap: () => _showAudioQualityPicker(context),
         ),
         if (isAndroidPlatform || isDesktopPlatform)
@@ -184,90 +308,32 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
-        const FloatingEffectBar(),
         const WaveReadingBar(),
-        CustomBar(
-          context.l10n!.dynamicBackground,
-          FluentIcons.color_24_regular,
-          description: context.l10n!.dynamicBackgroundDescription,
-          trailing: ValueListenableBuilder<bool>(
-            valueListenable: dynamicBackground,
-            builder: (context, enabled, _) => Switch(
-              value: enabled,
-              onChanged: (value) => _toggleDynamicBackground(context, value),
-            ),
-          ),
-        ),
-        ListenableBuilder(
-          listenable: Listenable.merge([dynamicBackground, dynamicBackgroundV2]),
-          builder: (context, _) => CustomBar(
-            context.l10n!.dynamicBackgroundV2,
-            FluentIcons.sparkle_24_regular,
-            description: context.l10n!.dynamicBackgroundV2Description,
-            trailing: Switch(
-              value: dynamicBackgroundV2.value,
-              onChanged: dynamicBackground.value
-                  ? (value) {
-                      addOrUpdateData<bool>(
-                        'settings',
-                        'dynamicBackgroundV2',
-                        value,
-                      );
-                      dynamicBackgroundV2.value = value;
-                    }
-                  : null,
-            ),
-          ),
-        ),
-        if (Theme.of(context).brightness == Brightness.dark)
-          CustomBar(
-            context.l10n!.pureBlackTheme,
-            FluentIcons.color_background_24_regular,
-            description: context.l10n!.pureBlackThemeDescription,
-            trailing: Switch(
-              value: usePureBlackColor.value,
-              onChanged: (value) => _togglePureBlack(context, value),
-            ),
-          ),
-        CustomBar(
-          context.l10n!.dynamicColor,
-          FluentIcons.toggle_left_24_regular,
-          description: context.l10n!.dynamicColorDescription,
-          trailing: Switch(
-            value: useSystemColor.value,
-            onChanged: (value) => _toggleSystemColor(context, value),
-          ),
-        ),
-
         ValueListenableBuilder<bool>(
-          valueListenable: showAudioQualityBadge,
+          valueListenable: syncedLyricsEnabled,
           builder: (_, value, __) {
             return CustomBar(
-              context.l10n!.audioQualityBadge,
-              FluentIcons.badge_24_regular,
-              description: context.l10n!.audioQualityBadgeDescription,
+              context.l10n!.syncedLyrics,
+              FluentIcons.text_quote_24_regular,
+              description: context.l10n!.syncedLyricsDescription,
+              borderRadius: commonCustomBarRadiusLast,
               trailing: Switch(
                 value: value,
-                onChanged: (value) => _toggleAudioQualityBadge(context, value),
+                onChanged: (value) => _toggleSyncedLyrics(context, value),
               ),
             );
           },
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: globalSearchOnEnter,
-          builder: (context, enabled, _) => CustomBar(
-            context.l10n!.globalSearchOnEnter,
-            FluentIcons.search_24_regular,
-            description: context.l10n!.globalSearchOnEnterDescription,
-            trailing: Switch(
-              value: enabled,
-              onChanged: (value) {
-                globalSearchOnEnter.value = value;
-                addOrUpdateData<bool>('settings', 'globalSearchOnEnter', value);
-                showToast(context, context.l10n!.settingChangedMsg);
-              },
-            ),
-          ),
+      ],
+    );
+  }
+
+  Widget _buildFeaturesSection(BuildContext context, {required bool offline}) {
+    return Column(
+      children: [
+        SectionHeader(
+          title: context.l10n!.settingsFeatures,
+          icon: FluentIcons.sparkle_24_regular,
         ),
         ValueListenableBuilder<bool>(
           valueListenable: showLocalFiles,
@@ -276,6 +342,7 @@ class SettingsPage extends StatelessWidget {
               context.l10n!.localFilesToggle,
               FluentIcons.music_note_2_24_regular,
               description: context.l10n!.localFilesToggleDescription,
+              borderRadius: commonCustomBarRadiusFirst,
               trailing: Switch(
                 value: value,
                 onChanged: (value) => _toggleLocalFiles(context, value),
@@ -284,15 +351,15 @@ class SettingsPage extends StatelessWidget {
           },
         ),
         ValueListenableBuilder<bool>(
-          valueListenable: syncedLyricsEnabled,
+          valueListenable: wrappedEnabled,
           builder: (_, value, __) {
             return CustomBar(
-              context.l10n!.syncedLyrics,
-              FluentIcons.text_quote_24_regular,
-              description: context.l10n!.syncedLyricsDescription,
+              context.l10n!.listeningStats,
+              FluentIcons.clock_24_regular,
+              description: context.l10n!.listeningStatsDescription,
               trailing: Switch(
                 value: value,
-                onChanged: (value) => _toggleSyncedLyrics(context, value),
+                onChanged: (value) => _toggleWrapped(context, value),
               ),
             );
           },
@@ -315,137 +382,88 @@ class SettingsPage extends StatelessWidget {
             );
           },
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: wrappedEnabled,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.listeningStats,
-              FluentIcons.clock_24_regular,
-              description: context.l10n!.listeningStatsDescription,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) => _toggleWrapped(context, value),
-              ),
-            );
-          },
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: offlineMode,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.offlineMode,
-              FluentIcons.cloud_off_24_regular,
-              description: context.l10n!.offlineModeDescription,
-              borderRadius: value && isFdroidBuild
-                  ? commonCustomBarRadiusLast
-                  : BorderRadius.zero,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) => _toggleOfflineMode(context, value),
-              ),
-            );
-          },
-        ),
-        if (!isFdroidBuild)
-          // Last bar of the card only while offline hides what follows it.
-          ValueListenableBuilder<bool>(
-            valueListenable: offlineMode,
-            builder: (_, offline, __) => ValueListenableBuilder<bool>(
-              valueListenable: shouldWeCheckUpdates,
-              builder: (_, value, __) {
-                return CustomBar(
-                  context.l10n!.automaticUpdateChecks,
-                  FluentIcons.arrow_sync_24_regular,
-                  description: context.l10n!.automaticUpdateChecksDescription,
-                  borderRadius: offline
-                      ? commonCustomBarRadiusLast
-                      : BorderRadius.zero,
-                  trailing: Switch(
-                    value: value,
-                    onChanged: (value) =>
-                        _toggleAutomaticUpdateChecks(context, value),
-                  ),
-                );
-              },
-            ),
+        if (isAndroidPlatform || isDesktopPlatform)
+          const ZenifyConnectSettings(),
+        CustomBar(
+          context.l10n!.offlineMode,
+          FluentIcons.cloud_off_24_regular,
+          description: context.l10n!.offlineModeDescription,
+          borderRadius: offline ? commonCustomBarRadiusLast : BorderRadius.zero,
+          trailing: Switch(
+            value: offline,
+            onChanged: (value) => _toggleOfflineMode(context, value),
           ),
-      ],
-    );
-  }
-
-  Widget _buildOnlineFeaturesSection(BuildContext context) {
-    return Column(
-      children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: sponsorBlockSupport,
-          builder: (_, value, __) {
-            return CustomBar(
-              'SponsorBlock',
-              FluentIcons.cut_24_regular,
-              description: context.l10n!.sponsorBlockDescription,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) => _toggleSponsorBlock(context, value),
-              ),
-            );
-          },
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: playNextSongAutomatically,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.automaticSongPicker,
-              FluentIcons.music_note_2_play_20_regular,
-              description: context.l10n!.automaticSongPickerDescription,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) {
-                  _toggleAutoPlayNext(context, value);
-                  showToast(context, context.l10n!.settingChangedMsg);
-                },
-              ),
-            );
-          },
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: moodsEnabled,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.moodsSetting,
-              FluentIcons.wand_24_regular,
-              description: context.l10n!.moodsSettingDescription,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) {
-                  moodsEnabled.value = value;
-                  addOrUpdateData<bool>('settings', 'moodsEnabled', value);
-                  // Off, nothing of theirs stays behind but the user's own
-                  // choices, kept in case they come back.
-                  if (!value) moodsService.clearCache();
-                  showToast(context, context.l10n!.settingChangedMsg);
-                },
-              ),
-            );
-          },
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: externalRecommendations,
-          builder: (_, value, __) {
-            return CustomBar(
-              context.l10n!.externalRecommendations,
-              FluentIcons.channel_share_24_regular,
-              description: context.l10n!.externalRecommendationsDescription,
-              borderRadius: commonCustomBarRadiusLast,
-              trailing: Switch(
-                value: value,
-                onChanged: (value) =>
-                    _toggleExternalRecommendations(context, value),
-              ),
-            );
-          },
-        ),
-
-        _buildToolsSection(context),
+        if (!offline) ...[
+          ValueListenableBuilder<bool>(
+            valueListenable: sponsorBlockSupport,
+            builder: (_, value, __) {
+              return CustomBar(
+                'SponsorBlock',
+                FluentIcons.cut_24_regular,
+                description: context.l10n!.sponsorBlockDescription,
+                trailing: Switch(
+                  value: value,
+                  onChanged: (value) => _toggleSponsorBlock(context, value),
+                ),
+              );
+            },
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: playNextSongAutomatically,
+            builder: (_, value, __) {
+              return CustomBar(
+                context.l10n!.automaticSongPicker,
+                FluentIcons.music_note_2_play_20_regular,
+                description: context.l10n!.automaticSongPickerDescription,
+                trailing: Switch(
+                  value: value,
+                  onChanged: (value) {
+                    _toggleAutoPlayNext(context, value);
+                    showToast(context, context.l10n!.settingChangedMsg);
+                  },
+                ),
+              );
+            },
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: moodsEnabled,
+            builder: (_, value, __) {
+              return CustomBar(
+                context.l10n!.moodsSetting,
+                FluentIcons.wand_24_regular,
+                description: context.l10n!.moodsSettingDescription,
+                trailing: Switch(
+                  value: value,
+                  onChanged: (value) {
+                    moodsEnabled.value = value;
+                    addOrUpdateData<bool>('settings', 'moodsEnabled', value);
+                    // Off, nothing of theirs stays behind but the user's own
+                    // choices, kept in case they come back.
+                    if (!value) moodsService.clearCache();
+                    showToast(context, context.l10n!.settingChangedMsg);
+                  },
+                ),
+              );
+            },
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: externalRecommendations,
+            builder: (_, value, __) {
+              return CustomBar(
+                context.l10n!.externalRecommendations,
+                FluentIcons.channel_share_24_regular,
+                description: context.l10n!.externalRecommendationsDescription,
+                borderRadius: commonCustomBarRadiusLast,
+                trailing: Switch(
+                  value: value,
+                  onChanged: (value) =>
+                      _toggleExternalRecommendations(context, value),
+                ),
+              );
+            },
+          ),
+        ],
       ],
     );
   }
@@ -542,15 +560,10 @@ class SettingsPage extends StatelessWidget {
           FluentIcons.arrow_upload_24_regular,
           onTap: () => context.push('/settings/import-spotify-playlist'),
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: offlineMode,
-          builder: (context, offline, _) => offline
-              ? const SizedBox.shrink()
-              : CustomBar(
-                  context.l10n!.exportPlaylistsCsv,
-                  FluentIcons.arrow_download_24_regular,
-                  onTap: () => context.push('/settings/export-playlists'),
-                ),
+        CustomBar(
+          context.l10n!.exportPlaylistsCsv,
+          FluentIcons.arrow_download_24_regular,
+          onTap: () => context.push('/settings/export-playlists'),
         ),
         CustomBar(
           context.l10n!.backupUserData,
@@ -560,12 +573,18 @@ class SettingsPage extends StatelessWidget {
         CustomBar(
           context.l10n!.restoreUserData,
           FluentIcons.cloud_add_24_regular,
+          borderRadius: isFdroidBuild
+              ? commonCustomBarRadiusLast
+              : BorderRadius.zero,
           onTap: () async {
             var storageChanged = false;
+            Future<void> Function()? resumeConnect;
             try {
               // Readers must not access Hive while restore closes its boxes.
               await moodsService.clearCache();
               await LocalSyncService.instance.pauseForStorageRestore();
+              if (!context.mounted) return;
+              resumeConnect = await Musify.pauseConnectForStorage(context);
               if (!context.mounted) return;
               final result = await restoreData(
                 context,
@@ -618,9 +637,13 @@ class SettingsPage extends StatelessWidget {
                 );
               }
             } finally {
-              await LocalSyncService.instance.resumeAfterStorageRestore(
-                storageChanged: storageChanged,
-              );
+              try {
+                await LocalSyncService.instance.resumeAfterStorageRestore(
+                  storageChanged: storageChanged,
+                );
+              } finally {
+                await resumeConnect?.call();
+              }
             }
           },
         ),

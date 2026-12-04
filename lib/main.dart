@@ -61,6 +61,8 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/unavailable_songs.dart';
 import 'package:musify/services/update_manager.dart';
 import 'package:musify/services/windows_media_controls.dart';
+import 'package:musify/services/zenify_connect_playback.dart';
+import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/theme/app_themes.dart';
 import 'package:musify/utilities/cover_image.dart';
 import 'package:musify/utilities/flutter_toast.dart';
@@ -94,6 +96,25 @@ bool isUpdateChecked = false;
 class Musify extends StatefulWidget {
   const Musify({super.key});
 
+  static Future<Future<void> Function()?> pauseConnectForStorage(
+    BuildContext context,
+  ) async {
+    final state = context.findAncestorStateOfType<_MusifyState>();
+    if (state == null) return null;
+    state._connectStoragePaused = true;
+    try {
+      await state._configureConnect();
+    } catch (_) {
+      state._connectStoragePaused = false;
+      rethrow;
+    }
+    return () async {
+      if (!state.mounted) return;
+      state._connectStoragePaused = false;
+      await state._configureConnect();
+    };
+  }
+
   static Future<void> updateAppState(
     BuildContext context, {
     ThemeMode? newThemeMode,
@@ -114,6 +135,102 @@ class Musify extends StatefulWidget {
 }
 
 class _MusifyState extends State<Musify> with WidgetsBindingObserver {
+  ZenifyConnectPlayback? _connectPlayback;
+  bool _connectStoragePaused = false;
+
+  void _onConnectSettingChanged() => unawaited(_configureConnect());
+
+  Future<void> _configureConnect({bool shuttingDown = false}) async {
+    final enabled =
+        !shuttingDown &&
+        !_connectStoragePaused &&
+        remoteControlEnabled.value &&
+        !offlineMode.value &&
+        (isAndroidPlatform || isDesktopPlatform);
+    if (!enabled && _connectPlayback == null) return;
+    try {
+      final playback = _connectPlayback ??= ZenifyConnectPlayback(audioHandler);
+      await ZenifyConnectService.instance.configure(
+        discover: enabled,
+        receive: enabled,
+        name: isAndroidPlatform ? 'Android' : Platform.localHostname,
+        receiver: enabled ? playback : null,
+        canReceive: enabled ? () => playback.canReceive : null,
+        approvePairing: enabled
+            ? (request) => _approveConnectPairing(request, incoming: true)
+            : null,
+        approveOutgoing: enabled
+            ? (request) => _approveConnectPairing(request, incoming: false)
+            : null,
+      );
+    } catch (error, stackTrace) {
+      logger.log(
+        'Zenify Connect configuration failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (_connectStoragePaused && !shuttingDown) rethrow;
+    }
+  }
+
+  Future<bool> _approveConnectPairing(
+    ZenifyConnectPairingRequest request, {
+    required bool incoming,
+  }) async {
+    final navigator = NavigationManager.parentNavigatorKey.currentState;
+    if (!mounted ||
+        !remoteControlEnabled.value ||
+        offlineMode.value ||
+        navigator == null ||
+        _connectStoragePaused) {
+      return false;
+    }
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed)
+      return false;
+
+    final route = DialogRoute<bool>(
+      context: navigator.context,
+      builder: (context) {
+        final l10n = context.l10n!;
+        return AlertDialog(
+          title: Text(l10n.zenifyConnectPair),
+          content: Text(
+            incoming
+                ? l10n.zenifyConnectPairMessage(
+                    request.deviceName,
+                    request.code,
+                  )
+                : l10n.zenifyConnectConfirmCode(
+                    request.deviceName,
+                    request.code,
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(l10n.zenifyConnectDecline),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(l10n.zenifyConnectAllow),
+            ),
+          ],
+        );
+      },
+    );
+    var answered = false;
+    final result = navigator.push(route).whenComplete(() => answered = true);
+    unawaited(
+      request.ended.then((_) {
+        if (!answered && navigator.mounted && route.isActive) {
+          navigator.removeRoute(route, false);
+        }
+      }),
+    );
+    return await result == true;
+  }
+
   void changeSettings({
     ThemeMode? newThemeMode,
     Locale? newLocale,
@@ -185,6 +302,8 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     };
 
     offlineMode.addListener(_onOfflineModeChanged);
+    remoteControlEnabled.addListener(_onConnectSettingChanged);
+    _onConnectSettingChanged();
     LocalSyncService.instance.incomingPairingRequest.addListener(
       showIncomingPairingDialog,
     );
@@ -250,6 +369,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(LocalSyncService.instance.syncOnResume());
+      _onConnectSettingChanged();
     }
     super.didChangeAppLifecycleState(state);
     // Persist listening stats when the app leaves the foreground. This is the
@@ -276,6 +396,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     DownloadManager.instance.batch.removeListener(_onDownloadsEnded);
     offlineMode.removeListener(_onOfflineModeChanged);
+    remoteControlEnabled.removeListener(_onConnectSettingChanged);
     PlatformDispatcher.instance.onPlatformBrightnessChanged = null;
 
     LocalSyncService.instance.incomingPairingRequest.removeListener(
@@ -284,7 +405,11 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     unawaited(LocalSyncService.instance.dispose());
     unawaited(linuxMediaControls?.dispose());
     unawaited(windowsMediaControls?.dispose());
-    Hive.close();
+    if (_connectPlayback == null) {
+      unawaited(Hive.close());
+    } else {
+      unawaited(_configureConnect(shuttingDown: true).whenComplete(Hive.close));
+    }
     unawaited(sharingIntentSubscription?.cancel());
     unawaited(appLinksSubscription?.cancel());
     super.dispose();
@@ -294,6 +419,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     // Force rebuild when offline mode changes
     setState(() {});
     _scheduleSpotifyImportIntro();
+    _onConnectSettingChanged();
   }
 
   void _scheduleSpotifyImportIntro() {

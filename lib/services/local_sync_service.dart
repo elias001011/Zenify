@@ -28,11 +28,11 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart'
     show SecretBoxAuthenticationError;
 import 'package:flutter/foundation.dart';
-import 'package:flutter_multicast_lock/flutter_multicast_lock.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/main.dart';
+import 'package:musify/services/lan_multicast_lock.dart';
 import 'package:musify/services/library_merge_service.dart';
 import 'package:musify/services/local_sync/sync_data.dart';
 import 'package:musify/services/local_sync/sync_pairing.dart';
@@ -271,7 +271,7 @@ class LocalSyncService {
   Future<void> _serverOperations = Future.value();
   int _activeTransfers = 0;
   Completer<void>? _transfersIdle;
-  final FlutterMulticastLock _multicastLock = FlutterMulticastLock();
+  LanMulticastLock? _serverMulticastLock;
 
   HttpServer? _httpServer;
   RawDatagramSocket? _udpSocket;
@@ -698,7 +698,9 @@ class LocalSyncService {
       _httpServer = server;
       server.listen((request) => unawaited(_handle(request)));
 
-      if (isAndroidPlatform) await _acquireMulticastLock();
+      if (isAndroidPlatform) {
+        _serverMulticastLock = await _acquireMulticastLock();
+      }
 
       // Another instance may own the discovery port; incoming syncs still work.
       try {
@@ -731,7 +733,9 @@ class LocalSyncService {
     _udpSocket?.close();
     _udpSocket = null;
 
-    if (isAndroidPlatform) await _releaseMulticastLock();
+    final multicastLock = _serverMulticastLock;
+    _serverMulticastLock = null;
+    await _releaseMulticastLock(multicastLock);
 
     final server = _httpServer;
     _httpServer = null;
@@ -1313,13 +1317,10 @@ class LocalSyncService {
     RawDatagramSocket? socket;
     StreamSubscription<RawSocketEvent>? subscription;
     final ownDeviceId = LibraryMergeService.deviceId;
-    var acquiredLock = false;
+    LanMulticastLock? multicastLock;
 
     try {
-      if (isAndroidPlatform && _httpServer == null) {
-        await _acquireMulticastLock();
-        acquiredLock = true;
-      }
+      if (isAndroidPlatform) multicastLock = await _acquireMulticastLock();
       socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0)
         ..broadcastEnabled = true;
 
@@ -1409,7 +1410,7 @@ class LocalSyncService {
     } finally {
       await subscription?.cancel();
       socket?.close();
-      if (acquiredLock) await _releaseMulticastLock();
+      await _releaseMulticastLock(multicastLock);
     }
 
     return discovered;
@@ -2080,17 +2081,18 @@ class LocalSyncService {
     return addresses.map(InternetAddress.new).toList();
   }
 
-  Future<void> _acquireMulticastLock() async {
+  Future<LanMulticastLock?> _acquireMulticastLock() async {
     try {
-      await _multicastLock.acquireMulticastLock();
+      return await LanMulticastLock.acquire();
     } catch (e) {
       logger.log('Could not acquire multicast lock: $e');
+      return null;
     }
   }
 
-  Future<void> _releaseMulticastLock() async {
+  Future<void> _releaseMulticastLock(LanMulticastLock? lock) async {
     try {
-      await _multicastLock.releaseMulticastLock();
+      await lock?.release();
     } catch (_) {}
   }
 

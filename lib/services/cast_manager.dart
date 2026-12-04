@@ -25,13 +25,15 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_multicast_lock/flutter_multicast_lock.dart';
 import 'package:musify/constants/clients.dart' show streamPlaybackHeaders;
 import 'package:musify/main.dart' show audioHandler, logger;
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/lan_multicast_lock.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/settings_manager.dart'
-    show offlineMode, repeatNotifier;
+    show offlineMode, remoteControlEnabled, repeatNotifier;
+import 'package:musify/services/zenify_connect_cast_session.dart';
+import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/utilities/platform_utils.dart';
 
 /// Whether this platform can find and cast to devices on the network.
@@ -39,6 +41,25 @@ bool get supportsCasting => isAndroidPlatform || isDesktopPlatform;
 
 /// Result of trying to connect to a cast device.
 enum CastConnectResult { connected, failed, cancelled }
+
+/// A pending DLNA load can send Play after its SetAVTransportURI completes.
+/// Keep that command from reaching the receiver after the session is detached.
+class _DlnaCastHttpClient extends DlnaHttpClient {
+  bool stopping = false;
+
+  @override
+  Future<String> sendAction(
+    String controlUrl,
+    String serviceType,
+    String action,
+    String body,
+  ) async {
+    if (stopping && action != 'Stop') {
+      throw StateError('The DLNA session is stopping');
+    }
+    return super.sendAction(controlUrl, serviceType, action, body);
+  }
+}
 
 /// Sends the song that is playing to a Chromecast or DLNA device (a TV, a
 /// speaker) on the same network, and drives it from here. The audio is not
@@ -54,6 +75,15 @@ enum CastConnectResult { connected, failed, cancelled }
 class CastManager {
   CastManager._() {
     offlineMode.addListener(_onOfflineModeChanged);
+    remoteControlEnabled.addListener(_onConnectSettingChanged);
+  }
+
+  void _onConnectSettingChanged() {
+    if (!remoteControlEnabled.value &&
+        (isZenifyConnect ||
+            connecting.value?.id.startsWith('zenify-connect:') == true)) {
+      unawaited(disconnect());
+    }
   }
 
   void _onOfflineModeChanged() {
@@ -81,6 +111,16 @@ class CastManager {
   static bool get hasActiveSession => _activeDevice.value != null;
 
   static CastManager? get activeSession => hasActiveSession ? _instance : null;
+
+  /// A receiver must not relay playback into another cast session.
+  static bool get hasOutgoingConnection =>
+      hasActiveSession ||
+      _instance?.connecting.value != null ||
+      _instance?._sessionCleanup != null;
+
+  static Future<void>? get pendingConnectCleanup => _instance?._connectCleanup;
+
+  bool get isZenifyConnect => _session is ZenifyConnectCastSession;
 
   /// Stop also cancels a device that has yet to finish connecting.
   static Future<void>? stopIfPresent() => _instance?._stopFromSystem();
@@ -140,12 +180,25 @@ class CastManager {
     }
   }
 
-  static CastSession _sessionFor(CastDevice device) {
-    return switch (device.protocol) {
-      CastProtocol.chromecast => ChromecastSession(device: device),
-      CastProtocol.dlna => DlnaSession.fromDevice(device),
-      _ => throw UnsupportedError('${device.protocol} is not supported'),
-    };
+  final _dlnaClients = Expando<_DlnaCastHttpClient>();
+
+  CastSession _sessionFor(CastDevice device) {
+    switch (device.protocol) {
+      case CastProtocol.chromecast:
+        return ChromecastSession(device: device);
+      case CastProtocol.dlna:
+        final client = _DlnaCastHttpClient();
+        try {
+          final session = DlnaSession.fromDevice(device, httpClient: client);
+          _dlnaClients[session] = client;
+          return session;
+        } catch (_) {
+          client.close();
+          rethrow;
+        }
+      default:
+        throw UnsupportedError('${device.protocol} is not supported');
+    }
   }
 
   /// HTTP headers to inject through dart_cast's proxy for remote URLs.
@@ -205,8 +258,7 @@ class CastManager {
           duration <= Duration.zero ||
           duration - lastProgress <= const Duration(seconds: 3));
 
-  FlutterMulticastLock? _multicastLock;
-  bool _holdsMulticastLock = false;
+  LanMulticastLock? _multicastLease;
   Future<void> _multicastWork = Future.value();
 
   CastSession? _session;
@@ -224,6 +276,7 @@ class CastManager {
   bool? _playWhenLoaded;
   Completer<void>? _cancelConnection;
   Future<void>? _sessionCleanup;
+  Future<void>? _connectCleanup;
   Future<void>? _loadMediaTail;
   Future<bool>? _latestCast;
   int _generation = 0;
@@ -290,15 +343,15 @@ class CastManager {
     if (!isAndroidPlatform) return Future.value();
     return _multicastWork = _multicastWork.then((_) async {
       final shouldHold = scanning.value;
-      if (shouldHold == _holdsMulticastLock) return;
+      if (shouldHold == (_multicastLease != null)) return;
       try {
         if (shouldHold) {
-          _multicastLock ??= FlutterMulticastLock();
-          await _multicastLock!.acquireMulticastLock();
+          _multicastLease = await LanMulticastLock.acquire();
         } else {
-          await _multicastLock!.releaseMulticastLock();
+          final lease = _multicastLease;
+          _multicastLease = null;
+          await lease?.release();
         }
-        _holdsMulticastLock = shouldHold;
       } catch (error, stackTrace) {
         logger.log(
           'Could not update cast multicast lock',
@@ -310,12 +363,37 @@ class CastManager {
   }
 
   /// Connects to [device] and hands it the song that is playing.
-  Future<CastConnectResult> connect(CastDevice device) async {
-    if (offlineMode.value || connecting.value != null) {
+  Future<CastConnectResult> connect(CastDevice device) =>
+      _connect(device, () => _sessionFor(device));
+
+  Future<CastConnectResult> connectZenify(ZenifyConnectPeer peer) async {
+    if (!remoteControlEnabled.value) return CastConnectResult.cancelled;
+    final item = audioHandler.mediaItem.value;
+    if (item == null || !ZenifyConnectCastSession.supports(item)) {
+      return CastConnectResult.failed;
+    }
+    return _connect(
+      ZenifyConnectCastSession.deviceFor(peer),
+      () => ZenifyConnectCastSession(
+        peer,
+        ZenifyConnectService.instance,
+        onEntryChanged: _onConnectEntry,
+      ),
+    );
+  }
+
+  Future<CastConnectResult> _connect(
+    CastDevice device,
+    CastSession Function() createSession,
+  ) async {
+    if (offlineMode.value ||
+        connecting.value != null ||
+        ZenifyConnectService.instance.hasIncomingSession) {
       return CastConnectResult.cancelled;
     }
     final generation = ++_generation;
     final cancelled = _cancelConnection = Completer<void>();
+    final wasPlayingOnReceiver = isCasting ? isPlaying : null;
     connecting.value = device;
     CastSession? pendingSession;
     Future<void>? handshake;
@@ -328,17 +406,27 @@ class CastManager {
       if (generation != _generation || offlineMode.value) {
         return CastConnectResult.cancelled;
       }
-      final session = pendingSession = _sessionFor(device);
+      final session = pendingSession = createSession();
       handshake = session.connect();
-      final connected = await Future.any([
-        handshake.then((_) => true),
-        cancelled.future.then((_) => false),
-      ]).timeout(_connectTimeout);
-      if (!connected || generation != _generation || offlineMode.value) {
+      final connected =
+          await Future.any([
+            handshake.then((_) => true),
+            cancelled.future.then((_) => false),
+          ]).timeout(
+            session is ZenifyConnectCastSession
+                ? const Duration(seconds: 60)
+                : _connectTimeout,
+          );
+      if (!connected ||
+          generation != _generation ||
+          offlineMode.value ||
+          ZenifyConnectService.instance.hasIncomingSession) {
         return CastConnectResult.cancelled;
       }
       pendingSession = null;
       final start = audioHandler.currentPositionData.position;
+      final playing =
+          wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
       _session = session;
       active.value = device;
       state.value = session.state;
@@ -346,7 +434,10 @@ class CastManager {
       _listen(session);
       audioHandler.notifyCastPlaybackChanged();
       final sent = await Future.any([
-        _waitForHandoff(session, castCurrent(from: start)),
+        _waitForHandoff(
+          session,
+          castCurrent(from: start, playWhenReady: playing),
+        ),
         cancelled.future.then((_) => false),
       ]);
       if (generation != _generation || offlineMode.value) {
@@ -371,13 +462,16 @@ class CastManager {
       return CastConnectResult.failed;
     } finally {
       if (pendingSession case final session?) {
-        // The connection API cannot cancel a TLS handshake. This attempt owns
-        // its session until that handshake settles, even if a retry is active.
-        unawaited(
-          (handshake ?? Future<void>.value())
-              .then<void>((_) {}, onError: (Object _, StackTrace _) {})
-              .then((_) => _closeSession(session)),
-        );
+        if (session is ZenifyConnectCastSession) {
+          unawaited(_closeSession(session));
+        } else {
+          // This connection API cannot cancel the TLS handshake.
+          unawaited(
+            (handshake ?? Future<void>.value())
+                .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+                .then((_) => _closeSession(session)),
+          );
+        }
       }
       if (identical(_cancelConnection, cancelled)) {
         _cancelConnection = null;
@@ -418,13 +512,13 @@ class CastManager {
   /// Sends the song that is playing to the device, from where it is.
   /// Serializes `loadMedia` calls per session so rapid track switches coalesce
   /// to the latest selection instead of being silently ignored by the receiver.
-  Future<bool> castCurrent({Duration? from}) {
-    final pending = _castCurrent(from: from);
+  Future<bool> castCurrent({Duration? from, bool? playWhenReady}) {
+    final pending = _castCurrent(from: from, playWhenReady: playWhenReady);
     _latestCast = pending;
     return pending;
   }
 
-  Future<bool> _castCurrent({Duration? from}) async {
+  Future<bool> _castCurrent({Duration? from, bool? playWhenReady}) async {
     final session = _session;
     if (session == null) return false;
     final item = audioHandler.mediaItem.value;
@@ -448,11 +542,17 @@ class CastManager {
         }
       }
       final start = from ?? audioHandler.audioPlayer.position;
-      final media = await _mediaFor(item, id, start).timeout(_loadMediaTimeout);
+      final connect = session is ZenifyConnectCastSession ? session : null;
+      if (connect != null && !ZenifyConnectCastSession.supports(item)) {
+        return false;
+      }
+      final media = connect == null
+          ? await _mediaFor(item, id, start).timeout(_loadMediaTimeout)
+          : null;
       if (!identical(session, _session) || loadGen != _loadGeneration) {
         return false;
       }
-      if (media == null) return false;
+      if (connect == null && media == null) return false;
       _lastProgress = start > Duration.zero ? start : null;
       position.value = start;
       duration.value = item.duration ?? Duration.zero;
@@ -465,13 +565,36 @@ class CastManager {
       final loadFuture = loadCompleter.future;
       _loadMediaTail = loadFuture;
       try {
-        await session.loadMedia(media).timeout(_loadMediaTimeout);
+        var playing = true;
+        if (connect != null) {
+          playing = _playWhenLoaded ?? playWhenReady ?? isPlaying;
+          await connect
+              .loadQueue(
+                audioHandler.queue.value,
+                item,
+                from: start,
+                playing: playing,
+              )
+              .timeout(const Duration(seconds: 75));
+        } else {
+          await session.loadMedia(media!).timeout(_loadMediaTimeout);
+        }
         if (!identical(session, _session) || loadGen != _loadGeneration) {
           return false;
         }
         _loadedItemId = item.id;
-        if (_playWhenLoaded == false) {
-          await session.pause().timeout(_loadMediaTimeout);
+        // Loading starts playback. If the user changes their mind while the
+        // receiver is answering a command, apply their latest choice too.
+        var requested = _playWhenLoaded;
+        while (requested != null && requested != playing) {
+          await (requested ? session.play() : session.pause()).timeout(
+            _loadMediaTimeout,
+          );
+          if (!identical(session, _session) || loadGen != _loadGeneration) {
+            return false;
+          }
+          playing = requested;
+          requested = _playWhenLoaded;
         }
         return true;
       } on TimeoutException {
@@ -578,7 +701,7 @@ class CastManager {
       before: before,
       next: next,
       loadingMedia: _loadingMedia,
-      switchingItem: _switchingItem,
+      switchingItem: _switchingItem || isZenifyConnect,
       lastProgress: _lastProgress,
       duration: duration.value,
     );
@@ -610,6 +733,9 @@ class CastManager {
       unawaited(_release(resume: false, stopPlayback: true));
       return;
     }
+    // Queue selection and mirrored receiver updates have their own entry
+    // points. Stream echoes must not reload a Zenify receiver's queue.
+    if (isZenifyConnect) return;
     if (item.id == _requestedItemId) return;
     final switchGen = ++_switchGeneration;
     _switchingItem = true;
@@ -625,6 +751,15 @@ class CastManager {
             if (switchGen == _switchGeneration) _switchingItem = false;
           }),
     );
+  }
+
+  void _onConnectEntry(ZenifyConnectCastSession session, String id) {
+    if (!identical(_session, session) ||
+        (_loadingMedia && id != _requestedItemId)) {
+      return;
+    }
+    _requestedItemId = _loadedItemId = id;
+    audioHandler.showZenifyConnectEntry(id);
   }
 
   /// Stops remote playback and releases the cast session in response to an
@@ -687,6 +822,8 @@ class CastManager {
     final left = position.value;
     final itemId = _loadedItemId;
     final subscriptions = _sessionSubscriptions;
+    final loading = _loadMediaTail;
+    _dlnaClients[session]?.stopping = true;
     _session = null;
     _sessionSubscriptions = [];
     _latestCast = null;
@@ -705,15 +842,27 @@ class CastManager {
       await Future.wait(
         subscriptions.map((subscription) => subscription.cancel()),
       );
+      // Wait only for the remainder of the already bounded load before Stop.
+      // The UI can detach immediately, but a new receiver must not be affected
+      // by the previous load or a Stop still in flight.
+      if (stopPlayback &&
+          loading != null &&
+          session is! ZenifyConnectCastSession) {
+        await loading;
+      }
       await _closeSession(session, stopPlayback: stopPlayback);
       if (resume &&
           generation == _generation &&
           itemId != null &&
-          audioHandler.mediaItem.value?.id == itemId &&
-          left > Duration.zero) {
-        await audioHandler.seek(left);
+          audioHandler.mediaItem.value?.id == itemId) {
+        if (session is ZenifyConnectCastSession) {
+          await audioHandler.saveZenifyConnectPosition(itemId, left);
+        } else if (left > Duration.zero) {
+          await audioHandler.seek(left);
+        }
       }
     }();
+    if (session is ZenifyConnectCastSession) _connectCleanup = cleanup;
     active.value = null;
     state.value = null;
     position.value = Duration.zero;
@@ -721,6 +870,7 @@ class CastManager {
     audioHandler.notifyCastPlaybackChanged();
     return cleanup.whenComplete(() {
       if (identical(_sessionCleanup, cleanup)) _sessionCleanup = null;
+      if (identical(_connectCleanup, cleanup)) _connectCleanup = null;
     });
   }
 

@@ -101,6 +101,10 @@ void main() {
     Finder row, {
     String? reason,
   }) async {
+    await Scrollable.ensureVisible(
+      tester.element(tile(tileName)),
+      alignment: 0.3,
+    );
     await tester.tap(tile(tileName));
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);

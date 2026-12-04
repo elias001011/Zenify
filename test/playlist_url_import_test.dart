@@ -1,9 +1,32 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:musify/services/playlist_url_import_service.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'package:youtube_music_explode_dart/youtube_music_explode_dart.dart';
+
+const _youtubeMusicAlbumId = 'MPREb_BD3OlD4SgEI';
+const _youtubeMusicAlbumUrl =
+    'https://music.youtube.com/browse/$_youtubeMusicAlbumId';
+
+Video _albumTrack(String id, String title) => Video(
+  VideoId(id),
+  title,
+  'Album Artist',
+  ChannelId('UCxxxxxxxxxxxxxxxxxxxxxx'),
+  null,
+  null,
+  null,
+  '',
+  const Duration(minutes: 3),
+  ThumbnailSet(id),
+  null,
+  const Engagement(0, null, null),
+  false,
+);
 
 void main() {
   test('detectImportPlatform recognizes all supported hosts', () {
@@ -450,6 +473,82 @@ void main() {
     expect(receivedListId, 'PL_TEST_123');
     expect(result.title, 'YT Mix');
     expect(result.rows.single.ytid, 'dQw4w9WgXcQ');
+  });
+
+  test('imports a YouTube Music album from its browse URL', () async {
+    const artwork = 'https://example.org/album.jpg';
+    final result = await importPlaylistFromUrl(
+      '$_youtubeMusicAlbumUrl?si=shared',
+      fetchYoutube: (_) => throw StateError('Expected an album lookup'),
+      fetchYoutubeAlbum: (id) async {
+        expect(id, _youtubeMusicAlbumId);
+        return MusicReleasePage(
+          id: id,
+          title: 'Album',
+          thumbnailUrl: artwork,
+          tracks: [
+            _albumTrack('video000002', 'Opening Track'),
+            _albumTrack('video000001', 'Closing Track'),
+          ],
+        );
+      },
+    );
+
+    expect(result.platform, PlaylistImportPlatform.youtube);
+    expect(result.title, 'Album');
+    expect(result.artwork, artwork);
+    expect(result.rows.map((row) => row.ytid), ['video000002', 'video000001']);
+    expect(result.rows.map((row) => row.artist), [
+      'Album Artist',
+      'Album Artist',
+    ]);
+    expect(result.songsById['video000001']?['title'], 'Closing Track');
+    expect(result.truncated, isFalse);
+  });
+
+  test('YouTube Music album import reports the track cap as partial', () async {
+    final result = await importPlaylistFromUrl(
+      _youtubeMusicAlbumUrl,
+      fetchYoutubeAlbum: (id) async => MusicReleasePage(
+        id: id,
+        title: 'Long album',
+        tracks: [
+          for (var index = 0; index <= 500; index++)
+            _albumTrack(
+              'video${index.toString().padLeft(6, '0')}',
+              'Track $index',
+            ),
+        ],
+      ),
+    );
+    expect(result.rows, hasLength(500));
+    expect(result.songsById, hasLength(500));
+    expect(result.truncated, isTrue);
+  });
+
+  test('YouTube Music album import stops waiting on cancellation', () async {
+    final cancelled = Completer<void>();
+    final loading = Completer<MusicReleasePage>();
+    final request = importPlaylistFromUrl(
+      _youtubeMusicAlbumUrl,
+      fetchYoutubeAlbum: (_) => loading.future,
+      abortTrigger: cancelled.future,
+    );
+    final cancelledImport = expectLater(
+      request,
+      throwsA(
+        isA<PlaylistUrlImportException>().having(
+          (error) => error.code,
+          'code',
+          PlaylistUrlImportErrorCode.networkFailed,
+        ),
+      ),
+    );
+    cancelled.complete();
+    await cancelledImport;
+    loading.complete(
+      const MusicReleasePage(id: _youtubeMusicAlbumId, title: 'Album'),
+    );
   });
 
   test('resolves the Spotify sharing redirect chain', () async {

@@ -39,6 +39,8 @@ Every release includes `SHA256SUMS.txt` to verify the files. You can also get th
 
 Zenify **0.3.9** is the preview of **0.4.0**. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
 
+To try **Zenify Connect**, enable it under **Features** in Settings on both devices and open **Cast** from the player. Choose the Zenify receiver, compare the pairing code on the two devices, and confirm both prompts. After pairing, the player can control the receiver and hand off a queue of YouTube tracks with its current position. You can revoke a pairing in **Paired Connect devices**.
+
 Install builds marked **Pre-release** manually from [GitHub Releases](https://github.com/elias001011/Zenify/releases). The app updater offers stable releases. If you are upgrading on Android, choose the same APK type you already use.
 
 For import bugs, include the public playlist link, your Zenify version and platform, and the expected and actual result. For general feedback, use GitHub Discussions. [Report a bug](https://github.com/elias001011/Zenify/issues/new/choose) · [Discussions](https://github.com/elias001011/Zenify/discussions)
@@ -284,6 +286,11 @@ Other things the app does:
   when you tap Translate.
 - **Casting** discovers Chromecast and DLNA devices on your local network. Your selected
   device receives the media. A local file can be streamed to it from your device.
+- **Zenify Connect** is optional and runs separately from Local Sync. On a private local
+  network, it uses UDP port 53532 for discovery and exchanges authenticated, encrypted
+  play queues and controls with paired Zenify devices. The receiver streams the requested
+  tracks itself. Pairings stay on the device and both discovery and remote control stop
+  when Connect is turned off or Offline mode is enabled.
 - **Links** such as *Report a bug*, *Translate* and the Spotify playlist
   exporter open in your browser when you tap them.
 - **Logs** are kept in memory and copied only when you tap *Copy logs*.

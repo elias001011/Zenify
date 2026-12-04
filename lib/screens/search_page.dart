@@ -134,6 +134,7 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     offlineMode.addListener(_onOfflineChanged);
+    moodsEnabled.addListener(_onMoodsChanged);
     // Only the desktop shortcut asks for focus; phones keep no listener.
     if (isDesktopPlatform) {
       searchFocusRequest.addListener(_focusOnRequest);
@@ -180,6 +181,29 @@ class _SearchPageState extends State<SearchPage> {
     }
     // Invalidate outstanding online results and show the offline library.
     unawaited(search());
+  }
+
+  void _onMoodsChanged() {
+    if (!_hasSubmittedSearch || _editingQuery || offlineMode.value) return;
+    final query = _searchBar.text.trim();
+    final online = _playlistsSearchResult
+        .whereType<Map>()
+        .where((playlist) => !_inLibrary(playlist))
+        .toList();
+    setState(() {
+      _libraryResult = (
+        songs: _libraryResult.songs,
+        artists: _libraryResult.artists,
+        playlists: searchLibrary(query).playlists,
+      );
+      _playlistsSearchResult = libraryFirst(_libraryAlbums(false), online);
+      final videoId = youtubeVideoIdFromUrl(query);
+      _updateSearchMix(
+        query,
+        videoId: videoId,
+        allowQueryMix: videoId == null && !_fetchingSongs.value,
+      );
+    });
   }
 
   void _onQueryChanged(String query) {
@@ -248,6 +272,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     offlineMode.removeListener(_onOfflineChanged);
+    moodsEnabled.removeListener(_onMoodsChanged);
     searchFocusRequest.removeListener(_focusOnRequest);
     _latestSearchRequest++;
     _latestSuggestionRequest++;
@@ -299,7 +324,7 @@ class _SearchPageState extends State<SearchPage> {
           );
     // Curated moods resolve locally at once; artist, song and free-form query
     // mixes fill in as soon as the search results arrive.
-    _mix = offline || videoId != null
+    _mix = offline || !moodsEnabled.value || videoId != null
         ? null
         : resolveSearchMix(query: query, allowQueryMix: false);
     // What the library holds shows at once and stays first in each section.
@@ -368,8 +393,7 @@ class _SearchPageState extends State<SearchPage> {
         return;
       }
       final artistsFuture = searchArtists(query);
-      // A search that fails shows what the library found and says so: an
-      // empty page is also what a search with no results looks like.
+      // A search that fails keeps the library matches and reports the error.
       var failed = false;
       Future<List> guarded(String what, Future<List> Function() fetch) async {
         try {
@@ -388,7 +412,7 @@ class _SearchPageState extends State<SearchPage> {
       // Two steps, each at once: songs and artists, the top of the page,
       // then albums and playlists below them, which moves nothing above.
       final top = Future.wait([
-        guarded('songs', () => _fetchSongs(query, artistsFuture)),
+        guarded('songs', () => _fetchSongs(query, artistsFuture, requestId)),
         guarded('artists', () => artistsFuture),
       ]);
       final rest = Future.wait([
@@ -442,7 +466,7 @@ class _SearchPageState extends State<SearchPage> {
     String? videoId,
     required bool allowQueryMix,
   }) {
-    if (offlineMode.value) {
+    if (offlineMode.value || !moodsEnabled.value) {
       _mix = null;
       return;
     }
@@ -487,11 +511,17 @@ class _SearchPageState extends State<SearchPage> {
   Future<List> _fetchSongs(
     String query,
     Future<List<Map<String, dynamic>>> artistsFuture,
+    int requestId,
   ) async {
+    bool stillSearching() =>
+        mounted &&
+        requestId == _latestSearchRequest &&
+        _fetchingSongs.value &&
+        !offlineMode.value;
+
     final songs = await fetchSongsList(query, rethrowErrors: true);
-    if (songs.isNotEmpty || offlineMode.value) return songs;
+    if (songs.isNotEmpty || !stillSearching()) return songs;
     final artists = await artistsFuture;
-    if (offlineMode.value) return const [];
     final artistName = artists.firstOrNull?['title']?.toString().trim();
     if (artistName == null || artistName.isEmpty) return const [];
 
@@ -502,7 +532,7 @@ class _SearchPageState extends State<SearchPage> {
     };
 
     for (final fallbackQuery in fallbackQueries) {
-      if (offlineMode.value) return const [];
+      if (!stillSearching()) return const [];
       final songs = await fetchSongsList(fallbackQuery, rethrowErrors: true);
       if (songs.isNotEmpty) return songs;
     }
@@ -834,6 +864,16 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
 
+    if (widgets.isEmpty && _mix == null && !_fetchingSongs.value) {
+      return Padding(
+        key: const ValueKey('noResults'),
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Text(
+          context.l10n!.searchNoResults,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      );
+    }
     return Column(key: const ValueKey('results'), children: widgets);
   }
 

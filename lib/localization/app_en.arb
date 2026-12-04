@@ -168,6 +168,7 @@
   "dynamicBackgroundDescription": "Album colours softly paint the page background.",
   "dynamicBackgroundV2": "Enhanced player gradients",
   "dynamicBackgroundV2Description": "Richer, slowly moving ambient glow in the player.",
+  "dynamicBackgroundV2StaticDescription": "Richer colours from the album cover fill the player background.",
   "dynamicColor": "Dynamic accent color (Android 12+)",
   "dynamicColorDescription": "Use the accent colors from your Android system theme.",
   "editFolder": "Edit folder",
@@ -360,6 +361,7 @@
   "restoreUserData": "Restore user data",
   "restoredSuccess": "Data restored successfully",
   "search": "Search",
+  "searchNoResults": "No results found",
   "searchFailed": "The search failed. Check your connection and try again.",
   "searchHistoryMsg": "Search history cleared",
   "seeAll": "See all",
@@ -367,6 +369,36 @@
   "setTimer": "Set timer",
   "settingChangedMsg": "Settings updated successfully",
   "settings": "Settings",
+  "settingsAppearance": "Appearance",
+  "settingsFeatures": "Features",
+  "zenifyConnect": "Zenify Connect",
+  "zenifyConnectDescription": "Control playback on another Zenify device over your local network.",
+  "zenifyConnectPairedDevices": "Paired Connect devices",
+  "zenifyConnectNoDevices": "No devices paired",
+  "zenifyConnectForget": "Forget device",
+  "zenifyConnectPair": "Allow Zenify Connect?",
+  "zenifyConnectPairMessage": "{device} wants to control playback. Check that its pairing code matches {code}.",
+  "@zenifyConnectPairMessage": {
+    "placeholders": {
+      "device": {"type": "String"},
+      "code": {"type": "String"}
+    }
+  },
+  "zenifyConnectPairOnOtherDevice": "Check code {code} and confirm on the other device.",
+  "@zenifyConnectPairOnOtherDevice": {
+    "placeholders": {
+      "code": {"type": "String"}
+    }
+  },
+  "zenifyConnectConfirmCode": "Does {device} show the same pairing code, {code}?",
+  "@zenifyConnectConfirmCode": {
+    "placeholders": {
+      "device": {"type": "String"},
+      "code": {"type": "String"}
+    }
+  },
+  "zenifyConnectAllow": "Yes",
+  "zenifyConnectDecline": "No",
   "share": "Share",
   "shareRecap": "Share recap",
   "shareRecapText": "My {period} Zenify recap",
