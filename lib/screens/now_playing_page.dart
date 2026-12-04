@@ -49,6 +49,8 @@ class NowPlayingPage extends StatefulWidget {
 /// Lets the player shortcut tell whether the player is the top route.
 const String nowPlayingRouteName = 'nowPlaying';
 
+final _playerGlowColor = GlowColorMemory();
+
 Route<void> buildNowPlayingRoute() {
   return PageRouteBuilder<void>(
     settings: const RouteSettings(name: nowPlayingRouteName),
@@ -178,6 +180,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                             waiting: !visible,
                             cacheKey: 'now-playing',
                             allowEnhanced: true,
+                            colorMemory: _playerGlowColor,
                           ),
                         ),
                       ),

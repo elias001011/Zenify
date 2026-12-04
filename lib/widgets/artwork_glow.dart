@@ -61,6 +61,11 @@ class _SoftGlow {
   }
 }
 
+/// Remembers the first artwork's palette across mounts of a single page.
+class GlowColorMemory {
+  Color? _artworkColor;
+}
+
 /// The glow colours of a set of artworks, by index. They ease from one set
 /// to the next, and each fades in when its artwork's colour arrives.
 ///
@@ -68,7 +73,7 @@ class _SoftGlow {
 /// once per session for a cached page. Reopening that page starts settled;
 /// changing a song or theme only transitions its colours.
 class GlowColors {
-  GlowColors(TickerProvider vsync, {this.cacheKey})
+  GlowColors(TickerProvider vsync, {this.cacheKey, this.colorMemory})
     : _transition = AnimationController(
         vsync: vsync,
         duration: const Duration(milliseconds: 1200),
@@ -85,6 +90,7 @@ class GlowColors {
 
   static final _revealed = <String>{};
   final String? cacheKey;
+  final GlowColorMemory? colorMemory;
   late final bool _wasRevealed =
       cacheKey != null && _revealed.contains(cacheKey);
   bool _reduceMotion = false;
@@ -152,17 +158,22 @@ class GlowColors {
     final pending = <Future<(int, Color?)>>[];
     for (var i = 0; i < sources.length; i++) {
       final source = sources[i];
+      final memory = i == 0 ? colorMemory : null;
       if (source == null || source.isEmpty) {
+        memory?._artworkColor = null;
         next[i] = appColor;
       } else if (ArtworkColors.isCached(source)) {
-        next[i] = ArtworkColors.cached(source) ?? appColor;
+        final color = ArtworkColors.cached(source);
+        memory?._artworkColor = color;
+        next[i] = color ?? appColor;
       } else if (!allowNetwork && source.startsWith('http')) {
+        memory?._artworkColor = null;
         next[i] = appColor;
       } else {
         // Until its colour is read, a glow keeps the one it has, so a new
         // song doesn't dip to dark first.
-        // A revisited page can show its theme glow while artwork retries.
-        final current = _to[i] ?? (reopening ? appColor : null);
+        final current =
+            _to[i] ?? memory?._artworkColor ?? (reopening ? appColor : null);
         if (current != null) next[i] = current;
         pending.add(ArtworkColors.of(source).then((color) => (i, color)));
       }
@@ -171,18 +182,23 @@ class GlowColors {
 
     // Colours still to read arrive in batches, at most one transition per
     // 150 ms, so neither a slow artwork nor many quick ones hold the rest.
-    final arrived = <int, Color>{};
+    final arrived = <int, Color?>{};
     for (final read in pending) {
       read.then((found) {
         if (generation != _generation) return;
         if (found.$2 == null && !ArtworkColors.isCached(sources[found.$1]!)) {
           _sources = null;
         }
-        arrived[found.$1] = found.$2 ?? appColor;
+        arrived[found.$1] = found.$2;
         _flush ??= Timer(const Duration(milliseconds: 150), () {
           _flush = null;
           if (generation != _generation || arrived.isEmpty) return;
-          _retarget({..._to, ...arrived}, animate: !reopening);
+          if (arrived.containsKey(0)) colorMemory?._artworkColor = arrived[0];
+          _retarget({
+            ..._to,
+            for (final entry in arrived.entries)
+              entry.key: entry.value ?? appColor,
+          }, animate: !reopening || colorMemory != null);
           arrived.clear();
         });
       });
@@ -267,9 +283,11 @@ class PageGlow extends StatefulWidget {
     this.waiting = false,
     this.cacheKey,
     this.allowEnhanced = false,
+    this.colorMemory,
   });
 
   final String? cacheKey;
+  final GlowColorMemory? colorMemory;
 
   /// The artwork's network URL or file path.
   final String? source;
@@ -304,6 +322,7 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
     (_colors ??= GlowColors(
         this,
         cacheKey: widget.cacheKey ?? 'page:${widget.source ?? 'theme'}',
+        colorMemory: widget.colorMemory,
       ))
       ..reduceMotion = _reduceMotion
       ..held = widget.waiting

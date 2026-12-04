@@ -115,6 +115,76 @@ void main() {
     expect(colors.colorAt(0), red);
   });
 
+  testWidgets('a reopened player keeps the previous artwork until the next '
+      'palette arrives', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('zenify_player_palette');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final firstArt = File('${dir.path}/first.png');
+    final secondArt = File('${dir.path}/second.png');
+    const theme = Color(0xFFAA44BB);
+    const cacheKey = 'player-with-remembered-artwork';
+    final memory = GlowColorMemory();
+
+    Future<void> writeArtwork(File file, Color color) async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(color, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(24, 24);
+      picture.dispose();
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      await file.writeAsBytes(png!.buffer.asUint8List());
+    }
+
+    final firstColor = await tester.runAsync(() async {
+      await writeArtwork(firstArt, red);
+      await writeArtwork(secondArt, blue);
+      return ArtworkColors.of(firstArt.path);
+    });
+    expect(firstColor, isNotNull);
+    final first = GlowColors(
+      const TestVSync(),
+      cacheKey: cacheKey,
+      colorMemory: memory,
+    )..update([firstArt.path], theme);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(first.colorAt(0), firstColor);
+    first.dispose();
+
+    final reopened = GlowColors(
+      const TestVSync(),
+      cacheKey: cacheKey,
+      colorMemory: memory,
+    );
+    addTearDown(reopened.dispose);
+    final secondColor = await tester.runAsync(() async {
+      expect(ArtworkColors.isCached(secondArt.path), isFalse);
+      reopened
+        ..held = true
+        ..update([secondArt.path], theme);
+      expect(reopened.colorAt(0), firstColor);
+      reopened.held = false;
+      final color = await ArtworkColors.of(secondArt.path);
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      return color;
+    });
+    expect(secondColor, isNotNull);
+    expect(reopened.colorAt(0), firstColor);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    final halfway = reopened.colorAt(0);
+    expect(halfway, isNot(firstColor));
+    expect(halfway, isNot(secondColor));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(reopened.colorAt(0), secondColor);
+
+    reopened.update([null], theme);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(reopened.colorAt(0), theme);
+  });
+
   testWidgets('reduced motion settles an in-progress transition', (
     tester,
   ) async {
