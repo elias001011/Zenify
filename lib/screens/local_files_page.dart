@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,10 +9,12 @@ import 'package:musify/main.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
+import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/music_list_surface.dart';
+import 'package:musify/widgets/song_artwork.dart';
 
 /// Audio files from this device, played here and nowhere else: they are not
 /// downloaded, liked, put in playlists, counted in the recap or synced.
@@ -29,6 +33,29 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
   bool _matches(Map file) =>
       _query.isEmpty ||
       '${file['title']} ${file['artist']}'.toLowerCase().contains(_query);
+
+  /// Hides the file at once; its copy is deleted when the undo toast goes
+  /// away without being used.
+  Future<void> _remove(BuildContext context, String id) async {
+    final removed = await removeLocalFile(id, keepCopy: true);
+    if (removed == null) return;
+    if (!context.mounted) {
+      unawaited(discardLocalCopy(removed.file));
+      return;
+    }
+    final l10n = context.l10n!;
+    showUndoToast(
+      context,
+      l10n.songRemoved,
+      l10n.undo.toUpperCase(),
+      onUndo: () async {
+        if (!await restoreLocalFile(removed) && context.mounted) {
+          showToast(context, l10n.error);
+        }
+      },
+      onExpire: () => unawaited(discardLocalCopy(removed.file)),
+    );
+  }
 
   Future<void> _addFiles(BuildContext context) async {
     if (_adding) return;
@@ -114,6 +141,12 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
                             key: ValueKey(shown[i]['ytid']),
                             shown[i]['title']?.toString() ?? '',
                             FluentIcons.music_note_2_24_regular,
+                            leading: localFileArtworkPath(shown[i]) == null
+                                ? null
+                                : SongArtworkWidget(
+                                    size: 52,
+                                    metadata: mapToMediaItem(shown[i]),
+                                  ),
                             borderRadius: getItemBorderRadius(i, shown.length),
                             // The whole list keeps playing, from the song
                             // picked, whatever the filter hides.
@@ -125,7 +158,7 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
                               icon: const Icon(FluentIcons.delete_24_regular),
                               tooltip: l10n.removeLocalFile,
                               onPressed: () =>
-                                  removeLocalFile(shown[i]['ytid'].toString()),
+                                  _remove(context, shown[i]['ytid'].toString()),
                             ),
                           ),
                         ),

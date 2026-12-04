@@ -111,6 +111,45 @@ void showToast(
   );
 }
 
+/// Shows [text] with an undo button. [onUndo] runs when it is pressed;
+/// [onExpire] runs when the snack bar goes away any other way (it timed out,
+/// another toast took its place, or it was swiped away), so a removal that was
+/// only hidden can be finished then.
+void showUndoToast(
+  BuildContext context,
+  String text,
+  String undoLabel, {
+  required VoidCallback onUndo,
+  VoidCallback? onExpire,
+  Duration duration = const Duration(seconds: 6),
+}) {
+  final messenger = _messengerFor(context);
+  if (messenger == null) {
+    onExpire?.call();
+    return;
+  }
+
+  // Replaced right away, so an earlier removal is finished now instead of
+  // waiting behind this one.
+  messenger.hideCurrentSnackBar();
+  messenger
+      .showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: _toastMargin(messenger),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          content: _toastContent(FluentIcons.info_20_regular, text),
+          action: SnackBarAction(label: undoLabel, onPressed: onUndo),
+          persist: false,
+          duration: duration,
+        ),
+      )
+      .closed
+      .then((reason) {
+        if (reason != SnackBarClosedReason.action) onExpire?.call();
+      });
+}
+
 void showToastWithButton(
   BuildContext context,
   String text,

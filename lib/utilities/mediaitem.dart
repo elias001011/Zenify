@@ -21,6 +21,7 @@
 
 import 'package:audio_service/audio_service.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/local_files_service.dart';
 import 'package:musify/utilities/media_duration.dart';
 
 Map mediaItemToMap(MediaItem mediaItem) {
@@ -44,14 +45,18 @@ Map mediaItemToMap(MediaItem mediaItem) {
 
 MediaItem mapToMediaItem(Map song) {
   final ytid = song['ytid']?.toString();
-  final offlineSong = ytid != null
+  final local = isLocalSongId(ytid);
+  final offlineSong = ytid != null && !local
       ? getOfflineSongByYtid(ytid)
       : <String, dynamic>{};
   final isOffline = offlineSong.isNotEmpty;
 
   final highResImage = song['highResImage']?.toString();
-  final artUri = isOffline && offlineSong['artworkPath'] != null
-      ? Uri.file(offlineSong['artworkPath'].toString())
+  final storedArtwork = local
+      ? localFileArtworkPath(song)
+      : offlineSong['artworkPath']?.toString();
+  final artUri = storedArtwork != null
+      ? Uri.file(storedArtwork)
       : highResImage == null || highResImage.isEmpty
       ? null
       : Uri.parse(highResImage);
@@ -70,10 +75,7 @@ MediaItem mapToMediaItem(Map song) {
       'videoAuthor': song['videoAuthor'],
       'isLive': song['isLive'],
       'highResImage': song['highResImage'],
-      'artWorkPath':
-          (isOffline ? offlineSong['artworkPath'] : song['highResImage'])
-              ?.toString() ??
-          '',
+      'artWorkPath': (local || isOffline ? storedArtwork : highResImage) ?? '',
     },
   );
 }

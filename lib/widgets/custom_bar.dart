@@ -30,6 +30,7 @@ class CustomBar extends StatelessWidget {
     this.description,
     this.onTap,
     this.onLongPress,
+    this.leading,
     this.trailing,
     this.backgroundColor,
     this.iconColor,
@@ -43,6 +44,7 @@ class CustomBar extends StatelessWidget {
   final String? description;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final Widget? leading;
   final Widget? trailing;
   final Color? backgroundColor;
   final Color? iconColor;
@@ -65,11 +67,12 @@ class CustomBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
           child: Row(
             children: [
-              FourSidedCookieShape(
-                size: 52,
-                color: colorScheme.secondaryContainer,
-                child: Icon(tileIcon, size: 26, color: effectiveIconColor),
-              ),
+              leading ??
+                  FourSidedCookieShape(
+                    size: 52,
+                    color: colorScheme.secondaryContainer,
+                    child: Icon(tileIcon, size: 26, color: effectiveIconColor),
+                  ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(

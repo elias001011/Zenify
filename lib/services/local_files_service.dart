@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive_ce.dart';
@@ -81,6 +82,43 @@ String? _audioExtensionOf(String path) {
   if (dot <= 0 || dot >= name.length - 1) return null;
   final extension = name.substring(dot + 1).toLowerCase();
   return _audioExtensions.contains(extension) ? extension : null;
+}
+
+String _coverPath(String audioPath) => '$audioPath.cover';
+
+/// The cover saved from the file's tags, or null when it has none. The entry
+/// is looked up in the list, so a queue entry saved earlier still finds it.
+String? localFileArtworkPath(Map song) {
+  final file = localFileById(song['ytid']?.toString() ?? '') ?? song;
+  final path = _audioPath(file);
+  return path != null && file['hasLocalArtwork'] == true
+      ? _coverPath(path)
+      : null;
+}
+
+/// Embedded covers are optional: unsupported or damaged tags leave the track
+/// playable with the default artwork.
+Future<bool> _extractCover(String path) async {
+  final cover = File(_coverPath(path));
+  final partial = File('${cover.path}.part');
+  try {
+    final images = readMetadata(File(path), getImage: true).pictures.where(
+      (image) =>
+          image.bytes.isNotEmpty && image.bytes.length <= 8 * 1024 * 1024,
+    );
+    final image =
+        images
+            .where((image) => image.pictureType == PictureType.coverFront)
+            .firstOrNull ??
+        images.firstOrNull;
+    if (image == null) return false;
+    await partial.writeAsBytes(image.bytes, flush: true);
+    await partial.rename(cover.path);
+    return true;
+  } catch (_) {
+    await _deleteQuietly(partial);
+    return false;
+  }
 }
 
 /// What makes two entries the same song: the content digest they were stored
@@ -181,6 +219,7 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
             'artist': '',
             ...?existing,
             'audioPath': copy,
+            'hasLocalArtwork': await compute(_extractCover, copy),
           };
           if (index == null) {
             known[key] = updated.length;
@@ -206,18 +245,52 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
       return (added: added, failed: failed);
     });
 
-/// Where the copy of the local file [id] is now, or null if it is not listed.
-/// Playback asks here rather than trusting the path a queue kept, which may
-/// still point into the picker's cache.
-String? localFileCopyPath(String id) {
+/// The entry of the local file [id], including ids saved in older queues.
+Map? localFileById(String id) {
   for (final file in localFiles.value) {
     final aliases = file['aliases'];
     if (file['ytid'] == id || (aliases is List && aliases.contains(id))) {
-      return _audioPath(file);
+      return file;
     }
   }
   return null;
 }
+
+/// Where the copy of the local file [id] is now, or null if it is not listed.
+/// Playback asks here rather than trusting the path a queue kept, which may
+/// still point into the picker's cache.
+String? localFileCopyPath(String id) {
+  final file = localFileById(id);
+  return file == null ? null : _audioPath(file);
+}
+
+/// Reads the covers of files added before the app kept them (and of copies it
+/// moved), once: an entry that was looked at is marked, with or without one.
+Future<void> loadLocalFileArtwork() => _serialized(() async {
+  final snapshot = localFiles.value;
+  final updated = List<Map>.of(snapshot);
+  var changed = false;
+  for (var index = 0; index < snapshot.length; index++) {
+    final file = snapshot[index];
+    if (file.containsKey('hasLocalArtwork')) continue;
+    final path = _audioPath(file);
+    if (path == null || !_isKeptCopy(path) || !await File(path).exists()) {
+      continue;
+    }
+    updated[index] = {
+      ...file,
+      'hasLocalArtwork': await compute(_extractCover, path),
+    };
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    await Hive.box('userNoBackup').put(_storageKey, updated);
+    localFiles.value = updated;
+  } catch (_) {
+    // Tried again at the next start.
+  }
+});
 
 /// Moves entries saved by earlier builds, which pointed at the picker's cache,
 /// into the app's own storage. An entry that is a copy of a song already in
@@ -324,7 +397,10 @@ Future<void> removeUnlistedLocalCopies() => _serialized(() async {
   if (!await directory.exists()) return;
   final listed = _ownedCopyKeys(stored);
   await for (final entity in directory.list(followLinks: false)) {
-    if (entity is File && !listed.contains(FilePaths.pathKey(entity.path))) {
+    final key = FilePaths.pathKey(entity.path);
+    if (entity is File &&
+        !listed.contains(key) &&
+        !_awaitingUndo.contains(key)) {
       await _deleteQuietly(entity);
     }
   }
@@ -334,38 +410,94 @@ String _baseName(String path) => path.split(RegExp(r'[\\/]')).last;
 
 Set<String> _ownedCopyKeys(Iterable<Map> files) => {
   for (final file in files)
-    if (_audioPath(file) case final String path when _isKeptCopy(path))
+    if (_audioPath(file) case final String path when _isKeptCopy(path)) ...[
       FilePaths.pathKey(path),
+      FilePaths.pathKey(_coverPath(path)),
+    ],
 };
 
-/// Takes a file out of the list. Its copy in the app's storage is deleted;
-/// the file the user picked is left alone.
-Future<void> removeLocalFile(String id) => _serialized(() async {
-  final removed = [
-    for (final file in localFiles.value)
-      if (file['ytid'] == id) file,
-  ];
-  if (removed.isEmpty) return;
-  final updated = [
-    for (final file in localFiles.value)
-      if (file['ytid'] != id) file,
-  ];
-  try {
-    await Hive.box('userNoBackup').put(_storageKey, updated);
-    localFiles.value = updated;
-  } catch (_) {
-    return;
-  }
-  final kept = _ownedCopyKeys(updated);
-  for (final file in removed) {
-    final path = _audioPath(file);
-    if (path != null &&
-        _isKeptCopy(path) &&
-        !kept.contains(FilePaths.pathKey(path))) {
-      await _deleteQuietly(File(path));
-    }
-  }
+/// Copies of files removed with `keepCopy` that can still be put back: the
+/// sweep of unlisted copies leaves them alone.
+final _awaitingUndo = <String>{};
+
+/// The copy and its cover, as the sweep sees them.
+List<String> _copyKeys(Map file) {
+  final path = _audioPath(file);
+  if (path == null) return const [];
+  return [FilePaths.pathKey(path), FilePaths.pathKey(_coverPath(path))];
+}
+
+/// A file taken out of the list, with the place it had, so it can be put back.
+typedef RemovedLocalFile = ({Map file, int index});
+
+/// Takes a file out of the list. Its copy in the app's storage is deleted
+/// unless [keepCopy] is set (the caller then deletes it with
+/// [discardLocalCopy], or puts the file back with [restoreLocalFile]); the
+/// file the user picked is left alone. Returns what was removed, or null when
+/// nothing was.
+Future<RemovedLocalFile?> removeLocalFile(String id, {bool keepCopy = false}) =>
+    _serialized<RemovedLocalFile?>(() async {
+      final current = localFiles.value;
+      final index = current.indexWhere((file) => file['ytid'] == id);
+      if (index < 0) return null;
+      final removed = current[index];
+      final updated = [
+        for (final file in current)
+          if (file['ytid'] != id) file,
+      ];
+      try {
+        await Hive.box('userNoBackup').put(_storageKey, updated);
+        localFiles.value = updated;
+      } catch (_) {
+        return null;
+      }
+      if (keepCopy) {
+        _awaitingUndo.addAll(_copyKeys(removed));
+      } else {
+        await _deleteUnusedCopy(removed, updated);
+      }
+      return (file: removed, index: index);
+    });
+
+/// Finishes a removal made with `keepCopy`: deletes the copy unless an entry
+/// that was added since points to it.
+Future<void> discardLocalCopy(Map file) => _serialized(() {
+  _awaitingUndo.removeAll(_copyKeys(file));
+  return _deleteUnusedCopy(file, localFiles.value);
 });
+
+/// Puts back a file removed with `keepCopy`, where it was. False when its
+/// copy is gone (the app's storage was cleaned in between) or it cannot be
+/// saved.
+Future<bool> restoreLocalFile(RemovedLocalFile removed) =>
+    _serialized<bool>(() async {
+      final path = _audioPath(removed.file);
+      _awaitingUndo.removeAll(_copyKeys(removed.file));
+      if (path == null || !await File(path).exists()) return false;
+      final current = localFiles.value;
+      if (current.any((file) => file['ytid'] == removed.file['ytid'])) {
+        return true;
+      }
+      final updated = [...current]
+        ..insert(removed.index.clamp(0, current.length), removed.file);
+      try {
+        await Hive.box('userNoBackup').put(_storageKey, updated);
+        localFiles.value = updated;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
+Future<void> _deleteUnusedCopy(Map file, List<Map> listed) async {
+  final path = _audioPath(file);
+  if (path != null &&
+      _isKeptCopy(path) &&
+      !_ownedCopyKeys(listed).contains(FilePaths.pathKey(path))) {
+    await _deleteQuietly(File(path));
+    await _deleteQuietly(File(_coverPath(path)));
+  }
+}
 
 Future<void> _deleteQuietly(File file) async {
   try {

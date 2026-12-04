@@ -554,7 +554,11 @@ Future<String?> initialisation() async {
     ]);
     if (importedLibrary) await forgetImportedSyncIdentity();
     // Copies older builds left pointing at the picker's cache.
-    unawaited(keepLocalFileCopies().then((_) => removeUnlistedLocalCopies()));
+    unawaited(
+      keepLocalFileCopies()
+          .then((_) => loadLocalFileArtwork())
+          .then((_) => removeUnlistedLocalCopies()),
+    );
 
     // Nothing else removes cache entries nobody asks for again.
     unawaited(cleanupOldCacheEntries());
