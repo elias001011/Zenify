@@ -310,7 +310,8 @@ class ZenifyConnectService {
   static const _identityKey = 'zenifyConnectV1Identity';
   static const _pairingsKey = 'zenifyConnectV1Pairings';
   static final _mobileInterface = RegExp(
-    '^(rmnet|ccmni|pdp|wwan|v4-rmnet)',
+    // Same list as Local Sync: CLAT interfaces carry a v4- prefix.
+    '^(v4-)?(rmnet|ccmni|pdp|ppp|wwan|tun|tap)',
     caseSensitive: false,
   );
 

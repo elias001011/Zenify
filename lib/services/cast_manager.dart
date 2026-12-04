@@ -282,6 +282,10 @@ class CastManager {
   Duration? _lastProgress;
   bool _endedNaturally = false;
   bool _loadingMedia = false;
+
+  /// Where the user dragged the bar while the receiver was still loading; it
+  /// goes there once the track is up.
+  Duration? _pendingSeek;
   bool _switchingItem = false;
   bool? _playWhenLoaded;
   Completer<void>? _cancelConnection;
@@ -540,6 +544,7 @@ class CastManager {
       return false;
     }
     final loadGen = ++_loadGeneration;
+    _pendingSeek = null;
     _requestedItemId = item.id;
     _endedNaturally = false;
     _loadingMedia = true;
@@ -611,6 +616,21 @@ class CastManager {
           }
           playing = requested;
           requested = _playWhenLoaded;
+        }
+        if (_pendingSeek case final target?) {
+          _pendingSeek = null;
+          // The track is up: a seek that fails must not fail the load.
+          var sought = false;
+          try {
+            await session.seek(target).timeout(_loadMediaTimeout);
+            sought = true;
+          } catch (e) {
+            logger.log('Seek after the load failed', error: e);
+          }
+          if (!identical(session, _session) || loadGen != _loadGeneration) {
+            return false;
+          }
+          if (sought) _lastProgress = target;
         }
         return true;
       } on TimeoutException {
@@ -890,7 +910,12 @@ class CastManager {
 
   Future<void> seek(Duration to) async {
     final session = _session;
-    if (session == null || _loadingMedia) return;
+    if (session == null) return;
+    if (_loadingMedia) {
+      _pendingSeek = to;
+      position.value = to;
+      return;
+    }
     try {
       await session.seek(to);
       if (identical(session, _session) && !_loadingMedia) _lastProgress = to;
@@ -923,6 +948,7 @@ class CastManager {
     _loadMediaTail = null;
     _requestedItemId = null;
     _loadedItemId = null;
+    _pendingSeek = null;
     _lastProgress = null;
     _endedNaturally = false;
     _previousState = null;

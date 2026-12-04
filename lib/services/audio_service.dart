@@ -3361,6 +3361,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       };
 
       _lastError = null;
+      // A queue restored at start waits to resume; the station replaces it, so
+      // Play after a pause must not bring that song back.
+      _resumeEntryId = null;
+      _resumePosition = null;
       final wasPlayingBeforeSwap = audioPlayer.playing;
       if (audioPlayer.playing) {
         listeningStatsService.recordListeningSessionProgress(
@@ -3460,7 +3464,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         tag: tag,
       );
 
-      if (!sponsorBlockSupport.value) {
+      // A live stream has no segments, and a radio id is no YouTube id.
+      if (!sponsorBlockSupport.value || song['isLive'] == true) {
         return audioSource;
       }
 
