@@ -681,9 +681,13 @@ class MoodsService {
       final params = entry.params;
       final region = country;
       if (generation != _generation || !_enabled) return const [];
-      final pool = await _run(_poolTask(params, region, playlists));
+      final (:songs, :complete) = await _run(
+        _poolTask(params, region, playlists),
+      );
+      final pool = songs;
       if (generation != _generation || !_enabled) return const [];
-      if (pool.isNotEmpty) {
+      // A pool missing some playlists would stay for days: ask again soon.
+      if (pool.isNotEmpty && complete) {
         await _cache.put(key, {
           'at': DateTime.now().toIso8601String(),
           'songs': pool,
@@ -1276,8 +1280,11 @@ _Task<({bool seedIsSong, List<Map> songs})> _radioTask(
 _Task<List<MusicMood>> _moodsTask(String? country) =>
     (music) => music.getMoods(country: country);
 
-_Task<List<Map>> _poolTask(String params, String? country, int count) =>
-    (music) => _fetchPool(music, params, country, count);
+_Task<({List<Map> songs, bool complete})> _poolTask(
+  String params,
+  String? country,
+  int count,
+) => (music) => _fetchPool(music, params, country, count);
 
 _Task<List<List<Map>>> _playlistsListsTask(List<String> ids, String? country) =>
     (music) => _fetchPlaylistsLists(music, ids, country);
@@ -1291,8 +1298,9 @@ _Task<List<Map>> _chartTask(String chart) =>
 /// The songs of [count] of the playlists YouTube Music curates for a mood
 /// or genre ([params]), each with how many of them list it (`n`). One
 /// playlist from each shelf in turn: shelves split a mood by style (chill
-/// pop, muted jazz…), so the pool covers them all.
-Future<List<Map>> _fetchPool(
+/// pop, muted jazz…), so the pool covers them all. `complete` is false when
+/// some playlist could not be read.
+Future<({List<Map> songs, bool complete})> _fetchPool(
   MusicClient music,
   String params,
   String? country,
@@ -1313,14 +1321,19 @@ Future<List<Map>> _fetchPool(
     }
     if (chosen.length == before) break;
   }
+  var complete = true;
   final lists = await MoodsService._inBatches(
     chosen,
-    (p) => music
-        .getPlaylistTracks(p.id, country: country)
-        .then(_songsOf)
-        .catchError((Object _) => <Map>[]),
+    (p) async {
+      try {
+        return _songsOf(await music.getPlaylistTracks(p.id, country: country));
+      } catch (_) {
+        complete = false;
+        return <Map>[];
+      }
+    },
   );
-  return _aggregatePlaylistLists(lists);
+  return (songs: _aggregatePlaylistLists(lists), complete: complete);
 }
 
 /// Fetches official music tracks for each explicit YouTube playlist id in
