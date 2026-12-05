@@ -369,10 +369,13 @@ Future<int> moveSongsToCustomPlaylist(
   final destination = List<dynamic>.of(target.playlist['list'] as List);
   final present = destination.map((song) => song['ytid']).toSet();
   // Preserve the order of selection, including when the source is sorted.
+  final added = <dynamic>{};
   for (final song in songs) {
     if (moving.any((entry) => entry['ytid'] == song['ytid']) &&
-        present.add(song['ytid']))
+        present.add(song['ytid'])) {
       destination.add(song);
+      added.add(song['ytid']);
+    }
   }
   target.playlist['list'] = destination;
   await _saveCustomPlaylist(target.folderIndex != null);
@@ -393,6 +396,18 @@ Future<int> moveSongsToCustomPlaylist(
         userPlaylistFolders.value = [...userPlaylistFolders.value];
       } else {
         userCustomPlaylists.value = [...userCustomPlaylists.value];
+      }
+      // The songs stay where they were, not in both playlists.
+      final back = _findCustomPlaylist(to);
+      if (back != null && added.isNotEmpty) {
+        back.playlist['list'] = (back.playlist['list'] as List)
+            .where((song) => !added.contains(song['ytid']))
+            .toList();
+        try {
+          await _saveCustomPlaylist(back.folderIndex != null);
+        } catch (_) {
+          // The move failed already; this is only the cleanup.
+        }
       }
       rethrow;
     }

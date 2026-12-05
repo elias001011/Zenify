@@ -237,6 +237,27 @@ void main() {
     },
   );
 
+  test('a move whose source cannot be saved leaves the songs where they were', () async {
+    final source = userCustomPlaylists.value.single;
+    final songs = source['list'] as List;
+    // Storage cannot encode this playlist, so saving the source fails.
+    userCustomPlaylists.value = [
+      ...userCustomPlaylists.value,
+      {'ytid': 'unwritable', 'bad': Object()},
+    ];
+
+    await expectLater(
+      moveSongsToCustomPlaylist('source', 'target', [songs[1], songs[2]]),
+      throwsA(anything),
+    );
+
+    expect((source['list'] as List).map((s) => s['ytid']), ['a', 'b', 'c']);
+    final storedFolders = Hive.box('user').get('playlistFolders') as List;
+    final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
+    // It already listed b before the move; only c was added and taken back.
+    expect(targetSongs.map((s) => s['ytid']), ['b']);
+  });
+
   testWidgets('moving keeps what changed in the source meanwhile', (
     tester,
   ) async {
