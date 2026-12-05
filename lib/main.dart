@@ -190,6 +190,10 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed)
       return false;
 
+    // The device that asked consents by choosing the other one, and shows the
+    // code in its cast list; only the device asked has to answer.
+    if (!incoming) return true;
+
     final route = DialogRoute<bool>(
       context: navigator.context,
       builder: (context) {
@@ -197,15 +201,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
         return AlertDialog(
           title: Text(l10n.zenifyConnectPair),
           content: Text(
-            incoming
-                ? l10n.zenifyConnectPairMessage(
-                    request.deviceName,
-                    request.code,
-                  )
-                : l10n.zenifyConnectConfirmCode(
-                    request.deviceName,
-                    request.code,
-                  ),
+            l10n.zenifyConnectPairMessage(request.deviceName, request.code),
           ),
           actions: [
             TextButton(

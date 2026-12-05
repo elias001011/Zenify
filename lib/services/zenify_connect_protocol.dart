@@ -153,6 +153,23 @@ List<Map<String, dynamic>> _queue(Object? value) {
   return [for (final entry in value) _track(_jsonObject(entry))];
 }
 
+/// A cover the receiver may fetch: https, on a host YouTube serves covers from.
+String? _coverUrl(Object? value) {
+  if (value is! String || value.length > 300) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasPort) {
+    return null;
+  }
+  final host = uri.host.toLowerCase();
+  const hosts = ['googleusercontent.com', 'ggpht.com', 'ytimg.com'];
+  return hosts.any((known) => host == known || host.endsWith('.$known'))
+      ? value
+      : null;
+}
+
 Map<String, dynamic> _track(Map<String, dynamic> track) {
   final id = track['ytid'];
   if (id is! String || !_youtubeIdPattern.hasMatch(id)) {
@@ -164,6 +181,7 @@ Map<String, dynamic> _track(Map<String, dynamic> track) {
     'title': _boundedText(track['title'], 96),
     'artist': _boundedText(track['artist'], 64),
     'album': _boundedText(track['album'], 64),
+    if (_coverUrl(track['image']) case final image?) 'image': image,
     if (duration is num &&
         duration.isFinite &&
         duration >= 0 &&

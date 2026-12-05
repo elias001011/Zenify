@@ -55,7 +55,9 @@ String? buildDesktopEqualizerFilter({
     final gain = gains[i].clamp(desktopEqualizerMinDb, desktopEqualizerMaxDb);
     if (gain.abs() < 0.05) continue;
     final freq = desktopEqualizerFrequencies[i].round();
-    parts.add('equalizer=f=$freq:width_type=o:w=1:g=${gain.toStringAsFixed(1)}');
+    parts.add(
+      'equalizer=f=$freq:width_type=o:w=1:g=${gain.toStringAsFixed(1)}',
+    );
   }
   if (parts.isEmpty) return null;
   return 'lavfi=[${parts.join(',')}]';

@@ -206,9 +206,9 @@ Map<String, String?> _visitedArtistNameImageIndex(Box box) {
     }
     final raw = box.get(key);
     if (raw is! Map) continue;
-    final title = normalizeArtistDisplayTitle(
-      raw['title']?.toString() ?? '',
-    ).trim().toLowerCase();
+    final title = normalizeArtistDisplayTitle(raw['title']?.toString() ?? '')
+        .trim()
+        .toLowerCase();
     if (title.isEmpty || ambiguous.contains(title)) continue;
     final profileId = raw['ytid']?.toString() ?? key;
     final previousId = matchedIds[title];
@@ -279,9 +279,9 @@ String? getCachedArtistImageSync({
   if (normalizedName.isEmpty) return null;
 
   for (final artist in likedArtists) {
-    final title = normalizeArtistDisplayTitle(
-      artist['title']?.toString() ?? '',
-    ).trim().toLowerCase();
+    final title = normalizeArtistDisplayTitle(artist['title']?.toString() ?? '')
+        .trim()
+        .toLowerCase();
     if (title != normalizedName) continue;
     final image = validImage(artist['image']);
     if (image != null) return image;

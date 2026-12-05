@@ -83,8 +83,15 @@ const _queue = [
     'artUri': 'file:///home/private',
     'path': '/private/on/controller',
     'highResImage': 'https://example.org/unused',
+    'image': 'https://example.org/not-a-cover-host.jpg',
   },
-  {'ytid': 'video000002', 'title': 'Two', 'artist': 'Artist', 'duration': 180},
+  {
+    'ytid': 'video000002',
+    'title': 'Two',
+    'artist': 'Artist',
+    'duration': 180,
+    'image': 'https://lh3.googleusercontent.com/cover=w544',
+  },
 ];
 
 Future<ZenifyConnectPeer> _discover(ZenifyConnectService sender) async {
@@ -220,12 +227,17 @@ void main() {
     expect(result.position, const Duration(seconds: 21));
     expect(sender.hasOutgoingSession, isTrue);
     expect(receiver.hasIncomingSession, isTrue);
+    expect(receiver.incomingController.value, 'Controller');
     expect(playback.lastUpdating, isFalse);
     expect((await _play(sender, peer)).index, 0);
     expect(playback.lastUpdating, isTrue);
     expect(
       playback.queue.first.keys,
       unorderedEquals(['ytid', 'title', 'artist', 'album', 'duration']),
+    );
+    expect(
+      playback.queue.last['image'],
+      'https://lh3.googleusercontent.com/cover=w544',
     );
     expect(
       (await sender.control(peer, ZenifyConnectCommand.togglePlay)).playing,
@@ -250,6 +262,7 @@ void main() {
     );
     expect(sender.hasOutgoingSession, isFalse);
     expect(receiver.hasIncomingSession, isFalse);
+    expect(receiver.incomingController.value, isNull);
 
     await _disable(sender);
     await _disable(receiver);
@@ -266,6 +279,14 @@ void main() {
     expect(restarted.epoch, isNot(peer.epoch));
     expect(restarted.paired, isTrue);
     expect((await _play(sender, restarted)).ytid, 'video000001');
+    expect(receiver.incomingController.value, 'Controller');
+    await receiver.stopReceiverSession();
+    expect(receiver.hasIncomingSession, isFalse);
+    expect(receiver.incomingController.value, isNull);
+    await expectLater(
+      sender.state(restarted),
+      throwsA(isA<ZenifyConnectException>()),
+    );
     await receiver.forgetPairing(receiver.pairedDevices.value.single.id);
     expect(receiver.hasIncomingSession, isFalse);
     await expectLater(

@@ -111,6 +111,7 @@ class ZenifyConnectCastSession extends CastSession {
         'title': item.title,
         'artist': item.artist,
         'album': item.album,
+        if (item.artUri case final cover?) 'image': cover.toString(),
         if (item.duration case final length?) 'duration': length.inSeconds,
       },
   ];

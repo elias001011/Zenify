@@ -680,6 +680,14 @@
     }
   },
   "castStop": "Parar de transmitir",
+  "castPlayingFrom": "Tocando de {device}",
+  "@castPlayingFrom": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "castFailed": "Não deu para transmitir esta música",
   "castNothingPlaying": "Toque uma música primeiro, depois transmita",
   "madeForYou": "Feito para você",

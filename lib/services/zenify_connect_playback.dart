@@ -66,7 +66,11 @@ class ZenifyConnectPlayback
       'ytid': id,
       'title': _label(input['title'], id),
       'artist': _label(input['artist'], ''),
-      'highResImage': 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+      // The cover the controller shows; an older controller sends none, and
+      // the video's own picture has bars on it.
+      'highResImage':
+          input['image'] as String? ??
+          'https://i.ytimg.com/vi/$id/hqdefault.jpg',
       if (duration is int && duration > 0) 'duration': duration,
     };
   }

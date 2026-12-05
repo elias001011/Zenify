@@ -30,6 +30,7 @@ import 'package:musify/services/download_manager.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/utilities/playlist_dialogs.dart';
@@ -227,17 +228,22 @@ class _PlayerActionsState extends State<PlayerActions> {
           ListenableBuilder(
             listenable: Listenable.merge([
               CastManager.activeDevice,
+              ZenifyConnectService.instance.incomingController,
               offlineMode,
             ]),
             builder: (context, _) {
               final device = CastManager.activeDevice.value;
-              if (offlineMode.value || (device == null && isRadioStation)) {
+              final controlled =
+                  ZenifyConnectService.instance.incomingController.value !=
+                  null;
+              if (offlineMode.value ||
+                  (device == null && !controlled && isRadioStation)) {
                 return const SizedBox.shrink();
               }
               return PlayerActionButton(
                 icon: FluentIcons.cast_24_regular,
                 tooltip: l10n.castToDevice,
-                active: device != null,
+                active: device != null || controlled,
                 onPressed: () => showCastDialog(context),
               );
             },

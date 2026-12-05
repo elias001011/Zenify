@@ -874,6 +874,14 @@
     }
   },
   "castStop": "Stop casting",
+  "castPlayingFrom": "Playing from {device}",
+  "@castPlayingFrom": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "castFailed": "Couldn't cast this song",
   "castNothingPlaying": "Play a song first, then cast it",
   "madeForYou": "Made for you",

@@ -117,6 +117,7 @@ class _CastDialogState extends State<_CastDialog> {
             cast.active,
             connect.peers,
             connect.outgoingPairing,
+            connect.incomingController,
           ]),
           builder: (context, _) => SingleChildScrollView(
             child: Column(
@@ -125,6 +126,8 @@ class _CastDialogState extends State<_CastDialog> {
               children: [
                 if (cast.active.value case final device?)
                   _ActiveDevice(device: device),
+                if (connect.incomingController.value case final controller?)
+                  _IncomingController(name: controller),
                 if (connect.outgoingPairing.value case final pairing?)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -414,6 +417,55 @@ class _ActiveDevice extends StatelessWidget {
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
                   onPressed: cast.disconnect,
+                  icon: const Icon(FluentIcons.dismiss_circle_24_regular),
+                  label: Text(l10n.castStop),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Another device plays on this one: it can be ended from here as well.
+class _IncomingController extends StatelessWidget {
+  const _IncomingController({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n!;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.castPlayingFrom(name),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: () => unawaited(
+                    ZenifyConnectService.instance.stopReceiverSession(),
+                  ),
                   icon: const Icon(FluentIcons.dismiss_circle_24_regular),
                   label: Text(l10n.castStop),
                 ),

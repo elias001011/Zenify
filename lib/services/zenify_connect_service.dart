@@ -321,6 +321,7 @@ class ZenifyConnectService {
   final _peers = ValueNotifier<List<ZenifyConnectPeer>>([]);
   final _pairedDevices = ValueNotifier<List<ZenifyConnectPairing>>([]);
   final _outgoingPairing = ValueNotifier<ZenifyConnectPairingRequest?>(null);
+  final _incomingController = ValueNotifier<String?>(null);
   final _discovered = <String, ({ZenifyConnectPeer peer, DateTime expires})>{};
   final _keys = <String, _PairingKeys>{};
   final _challenges = <String, _PairingChallenge>{};
@@ -335,6 +336,9 @@ class ZenifyConnectService {
       _pairedDevices;
   ValueListenable<ZenifyConnectPairingRequest?> get outgoingPairing =>
       _outgoingPairing;
+
+  /// The name of the device that is playing on this one, null when none is.
+  ValueListenable<String?> get incomingController => _incomingController;
   bool get isSupportedPlatform =>
       _testAddress != null || isAndroidPlatform || isDesktopPlatform;
   bool get hasIncomingSession => _incomingOwner != null;
@@ -1298,11 +1302,28 @@ class ZenifyConnectService {
     _incomingLease?.cancel();
     _incomingLease = null;
     _incomingOwner = null;
+    _incomingController.value = null;
     _incomingHandoff = null;
     _incomingGeneration++;
     final receiver = _ownedOptionsReceiver;
     _ownedOptionsReceiver = null;
     receiver?.releasePlaybackOptions();
+  }
+
+  /// Ends what another device plays on this one, as its own Stop does: the
+  /// playback stops here and the device loses the control.
+  Future<void> stopReceiverSession() async {
+    if (_incomingOwner == null) return;
+    final receiver = _receiver;
+    releaseReceiverSession();
+    try {
+      await receiver?.control(
+        ZenifyConnectCommand.stop,
+        stillValid: () => true,
+      );
+    } on Object {
+      // Local playback may already be gone; the control is released anyway.
+    }
   }
 
   Future<ZenifyConnectState> play(
@@ -1799,6 +1820,7 @@ class ZenifyConnectService {
         }
         final wasInactive = _incomingOwner == null;
         _incomingOwner = sender;
+        _incomingController.value = _keys[sender]?.name ?? 'Zenify';
         _incomingHandoff = nonce;
         _incomingLease?.cancel();
         try {
