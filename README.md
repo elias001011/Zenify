@@ -37,7 +37,7 @@ Every release includes `SHA256SUMS.txt` to verify the files. You can also get th
 
 ### Test a preview
 
-Zenify **0.3.9.1** is the preview of **0.4.0**. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
+Zenify **0.3.9.2** is the preview of **0.4.0**. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
 
 To try **Zenify Connect**, enable it under **Features** in Settings on both devices and open **Cast** from the player. Choose the Zenify receiver, compare the pairing code on the two devices, and confirm both prompts. After pairing, the player can control the receiver and hand off a queue of YouTube tracks with its current position. You can revoke a pairing in **Paired Connect devices**.
 

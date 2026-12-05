@@ -5,8 +5,8 @@ repository: https://github.com/elias001011/Zenify
 issue_tracker: https://github.com/elias001011/Zenify/issues
 
 publish_to: 'none'
-version: 0.3.9+31 # Flutter semantic version and Android versionCode
-release_version: 0.3.9.1 # Display and package version; run update.sh after changing
+version: 0.3.9+32 # Flutter semantic version and Android versionCode
+release_version: 0.3.9.2 # Display and package version; run update.sh after changing
 
 environment:
   sdk: '>=3.14.0 <4.0.0'
