@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
@@ -206,4 +207,48 @@ void main() {
       );
     },
   );
+
+  group('a song that fails to load', () {
+    // Offline mode with no local copy is a load that cannot succeed.
+    Future<void> failToLoad(int index) async {
+      offlineMode.value = true;
+      await handler.skipToSong(index);
+      await settle();
+    }
+
+    test('stays shown, stopped, and Play loads it again', () async {
+      await startSong(1);
+      await failToLoad(2);
+
+      expect(handler.currentQueueIndex, 2);
+      expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(handler.audioPlayer.processingState, ProcessingState.idle);
+
+      offlineMode.value = false;
+      await handler.play();
+      await settle();
+      expect(handler.currentQueueIndex, 2);
+      expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+      expect(handler.audioPlayer.playing, isTrue);
+    });
+
+    test('moves on without going back, then stops on the last', () async {
+      await startSong(0);
+      final shown = <int?>[];
+      final listening = handler.playbackState
+          .map((state) => state.queueIndex)
+          .listen(shown.add);
+      addTearDown(listening.cancel);
+
+      await failToLoad(1);
+      // The next song is tried after a short wait.
+      await Future<void>.delayed(const Duration(milliseconds: 2600));
+      await settle();
+
+      expect(handler.currentQueueIndex, 2);
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(shown.skipWhile((index) => index != 1), isNot(contains(0)));
+    });
+  });
 }

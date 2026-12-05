@@ -160,6 +160,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   String? _lastError;
   int _consecutiveErrors = 0;
 
+  /// A song of the queue failed to load. The player still holds the one
+  /// before it, which the user already left: Play loads the failed song
+  /// again instead of resuming that one.
+  bool _reloadOnPlay = false;
+
   // The stations of the list the playing radio station was chosen from, in
   // order: previous and next switch among them. Empty when it was played alone.
   List<RadioStation> _radioStations = const [];
@@ -2181,6 +2186,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
 
     // Start new transition
+    _reloadOnPlay = false;
     _songTransitionCounter++;
     final currentTransitionId = _songTransitionCounter;
     _fadeInTransitionId = _advancingByItself ? currentTransitionId : -1;
@@ -2240,21 +2246,22 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           if (!remote && _continuesQueue) {
             unawaited(_backgroundAddSongsToQueue());
           }
-        } else {
+        } else if (remote) {
           _currentQueueIndex = previousQueueIndex;
           if (previousMediaItem != null) {
             mediaItem.add(previousMediaItem);
           }
           _updatePlaybackState();
-          if (!remote) {
-            _handlePlaybackError(failedIndex: index);
-          }
+        } else {
+          _handlePlaybackError(failedIndex: index);
+          _abandonFailedLoad();
         }
       }
     } catch (e, stackTrace) {
       logger.log('Error playing from queue', error: e, stackTrace: stackTrace);
       if (currentTransitionId == _currentLoadingTransitionId) {
         _handlePlaybackError(failedIndex: index);
+        _abandonFailedLoad();
       }
     } finally {
       // Only reset if this is still the transition that started it
@@ -2266,6 +2273,27 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _updateSongFade();
       }
     }
+  }
+
+  /// The song at the current index failed to load. The player is left with
+  /// the song before it, paused, so stop it: the player then shows the failed
+  /// song stopped, and Play tries that one again. Without this the screen
+  /// went back and forth between songs and Play resumed the earlier one.
+  void _abandonFailedLoad() {
+    _reloadOnPlay = true;
+    // Read by _handlePlaybackError above; left set, the stop below would
+    // report the same failure a second time.
+    _lastError = null;
+    unawaited(
+      audioPlayer.stop().catchError((Object error, StackTrace stackTrace) {
+        logger.log(
+          'Error stopping after a failed load',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }),
+    );
+    _updatePlaybackState();
   }
 
   void _preloadUpcomingSongs() {
@@ -2560,7 +2588,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return;
     }
     try {
-      if (_resumeEntryId != null || audioPlayer.audioSource == null) {
+      if (_reloadOnPlay ||
+          _resumeEntryId != null ||
+          audioPlayer.audioSource == null) {
+        _reloadOnPlay = false;
         if (_hasCurrentQueueIndex) {
           await _playFromQueue(_currentQueueIndex);
           return;
@@ -2889,6 +2920,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   int _startDirectTransition() {
+    _reloadOnPlay = false;
     _currentLoadingIndex = -1;
     return _currentLoadingTransitionId = ++_songTransitionCounter;
   }
