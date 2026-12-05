@@ -1835,7 +1835,7 @@ class ZenifyConnectService {
               updating: updating,
               stillValid: stillValid,
               options: _decodePlaybackOptions(payload['options']),
-            );
+            ).timeout(_receiverHandoffTimeout, onTimeout: _handoffTimedOut);
           } else {
             state = await receiver.play(
               queue: queue,
@@ -1844,7 +1844,7 @@ class ZenifyConnectService {
               playing: playing,
               updating: updating,
               stillValid: stillValid,
-            );
+            ).timeout(_receiverHandoffTimeout, onTimeout: _handoffTimedOut);
           }
           if (!stillValid())
             throw const ZenifyConnectException('not_controlling');

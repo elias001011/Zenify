@@ -11,6 +11,10 @@ const _ioTimeout = Duration(seconds: 5);
 const _approvalTimeout = Duration(seconds: 25);
 const _handoffTimeout = Duration(seconds: 30);
 const _receiverHandoffTimeout = Duration(seconds: 24);
+
+/// A load that never answers must not hold the receiver's serial queue.
+Never _handoffTimedOut() =>
+    throw const ZenifyConnectException('handoff_timeout');
 const _peerLifetime = Duration(seconds: 10);
 const _replayLifetime = Duration(minutes: 2);
 const _maxNoncesPerPeer = 1024;
