@@ -8,7 +8,7 @@ An open-source music app for Android, Linux and Windows, based on Musify.
 Listen offline, follow synced lyrics, and sync your library over Wi-Fi without an account.
 
 [![Download stable Zenify](https://img.shields.io/badge/Download-Stable-2196F3?style=for-the-badge)](https://elias001011.github.io/#zenify)
-[![Test a Zenify pre-release](https://img.shields.io/badge/Test-a%20preview-8757B7?style=for-the-badge&logo=github&logoColor=white)](#test-a-preview)
+[![New in Zenify 0.4.0](https://img.shields.io/badge/New%20in-0.4.0-8757B7?style=for-the-badge&logo=github&logoColor=white)](#new-in-040)
 
 [![GitHub release](https://img.shields.io/github/v/release/elias001011/Zenify?color=2196F3)](https://github.com/elias001011/Zenify/releases/latest)
 [![Downloads, all versions](https://img.shields.io/github/downloads/elias001011/Zenify/total?color=2196F3&label=downloads)](https://github.com/elias001011/Zenify/releases)
@@ -35,9 +35,9 @@ Requirements: Android 7.0 (API 24) or newer, Linux x64 and Windows x64.
 
 Every release includes `SHA256SUMS.txt` to verify the files. You can also get the latest stable release from the [Zenify website](https://elias001011.github.io/#zenify).
 
-### Test a preview
+### New in 0.4.0
 
-Zenify **0.3.9.2** is the preview of **0.4.0**. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
+Zenify **0.4.0** adds playlist import by link and Zenify Connect. In **Settings → Import playlist → Link (Beta)**, paste a public playlist link from Spotify, YouTube or YouTube Music, Deezer, Apple Music, or SoundCloud. Try a playlist you know well and check the track order, artwork, and matches. Some source catalogs return partial lists, and tracks can be missing or matched incorrectly during the beta.
 
 To try **Zenify Connect**, enable it under **Features** in Settings on both devices and open **Cast** from the player. Choose the Zenify receiver, compare the pairing code on the two devices, and confirm both prompts. After pairing, the player can control the receiver and hand off a queue of YouTube tracks with its current position. You can revoke a pairing in **Paired Connect devices**.
 
