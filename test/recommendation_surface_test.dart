@@ -34,10 +34,13 @@ void main() {
                           MusicSliverSurface(
                             sliver: SliverList.builder(
                               itemCount: 12,
-                              itemBuilder: (context, index) => SongBar({
-                                'ytid': 'local:$index',
-                                'title': 'Song $index',
-                              }, true),
+                              itemBuilder: (context, index) => SongBar(
+                                {
+                                  'ytid': 'local:$index',
+                                  'title': 'Song $index',
+                                },
+                                true,
+                              ),
                             ),
                           ),
                         ],

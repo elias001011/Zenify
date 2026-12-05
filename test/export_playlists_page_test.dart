@@ -130,87 +130,86 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets(
-    'import and export pages keep their action buttons above the dock',
-    (tester) async {
-      const dockPadding = 180.0;
-      tester.view.physicalSize = const Size(420, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+  testWidgets('import and export pages keep their action buttons above the dock', (
+    tester,
+  ) async {
+    const dockPadding = 180.0;
+    tester.view.physicalSize = const Size(420, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
-      // Import page: scrolling to the end must clear the full dock inset.
-      await tester.pumpWidget(
-        localizedApp(
-          const MediaQuery(
-            data: MediaQueryData(
-              size: Size(420, 700),
-              padding: EdgeInsets.only(bottom: dockPadding),
-            ),
-            child: ImportSpotifyPlaylistPage(),
+    // Import page: scrolling to the end must clear the full dock inset.
+    await tester.pumpWidget(
+      localizedApp(
+        const MediaQuery(
+          data: MediaQueryData(
+            size: Size(420, 700),
+            padding: EdgeInsets.only(bottom: dockPadding),
           ),
+          child: ImportSpotifyPlaylistPage(),
         ),
-      );
-      await tester.pumpAndSettle();
-      final importScroll = tester.state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byType(SingleChildScrollView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      importScroll.position.jumpTo(importScroll.position.maxScrollExtent);
-      await tester.pump();
-      final importButtonBottom = tester
-          .getBottomLeft(find.byType(FilledButton))
-          .dy;
-      expect(importButtonBottom, lessThanOrEqualTo(700 - dockPadding));
+      ),
+    );
+    await tester.pumpAndSettle();
+    final importScroll = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(SingleChildScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    importScroll.position.jumpTo(importScroll.position.maxScrollExtent);
+    await tester.pump();
+    final importButtonBottom = tester
+        .getBottomLeft(find.byType(FilledButton))
+        .dy;
+    expect(importButtonBottom, lessThanOrEqualTo(700 - dockPadding));
 
-      // Export page: scrolling to the end must also clear the full dock inset.
-      userLikedSongsList.value = [
-        {'ytid': 'likedlikedl', 'title': 'Liked', 'artist': 'Me'},
-      ];
-      userCustomPlaylists.value = [
-        for (var i = 0; i < 12; i++)
-          {
-            'ytid': 'custom-$i',
-            'title': 'Playlist $i',
-            'source': 'user-created',
-            'list': [
-              {'ytid': 'song-$i', 'title': 'Song $i', 'artist': 'Artist'},
-            ],
-          },
-      ];
-      await tester.pumpWidget(
-        localizedApp(
-          const MediaQuery(
-            data: MediaQueryData(
-              size: Size(420, 700),
-              padding: EdgeInsets.only(bottom: dockPadding),
-            ),
-            child: ExportPlaylistsPage(),
+    // Export page: scrolling to the end must also clear the full dock inset.
+    userLikedSongsList.value = [
+      {'ytid': 'likedlikedl', 'title': 'Liked', 'artist': 'Me'},
+    ];
+    userCustomPlaylists.value = [
+      for (var i = 0; i < 12; i++)
+        {
+          'ytid': 'custom-$i',
+          'title': 'Playlist $i',
+          'source': 'user-created',
+          'list': [
+            {'ytid': 'song-$i', 'title': 'Song $i', 'artist': 'Artist'},
+          ],
+        },
+    ];
+    await tester.pumpWidget(
+      localizedApp(
+        const MediaQuery(
+          data: MediaQueryData(
+            size: Size(420, 700),
+            padding: EdgeInsets.only(bottom: dockPadding),
           ),
+          child: ExportPlaylistsPage(),
         ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      final exportScroll = tester.state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      exportScroll.position.jumpTo(exportScroll.position.maxScrollExtent);
-      await tester.pump();
-      final exportButtonBottom = tester
-          .getBottomLeft(find.byType(FilledButton))
-          .dy;
-      expect(exportButtonBottom, lessThanOrEqualTo(700 - dockPadding));
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final exportScroll = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    exportScroll.position.jumpTo(exportScroll.position.maxScrollExtent);
+    await tester.pump();
+    final exportButtonBottom = tester
+        .getBottomLeft(find.byType(FilledButton))
+        .dy;
+    expect(exportButtonBottom, lessThanOrEqualTo(700 - dockPadding));
 
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 2));
-    },
-  );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
 }

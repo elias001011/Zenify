@@ -192,61 +192,61 @@ void main() {
     },
   );
 
-  test('failed artwork skips redundant null publish and retries on next metadata update', () async {
-    final source = Uri.https('example.com', '/flaky.png');
-    final resolved = Uri.file('/tmp/flaky.png');
-    var attempts = 0;
-    final player = BaseAudioHandler();
-    final handler = NotificationAudioHandler(
-      player,
-      resolveArtwork: (uri) async {
-        attempts++;
-        return attempts == 1 ? null : resolved;
-      },
-    );
-    final received = <MediaItem?>[];
-    final subscription = handler.mediaItem.listen(received.add);
-    addTearDown(subscription.cancel);
-
-    player.mediaItem.add(
-      MediaItem(id: 'flaky', title: 'Flaky', artUri: source),
-    );
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
-    expect(attempts, 1);
-    expect(
-      received.where((item) => item?.id == 'flaky').map((item) => item?.artUri),
-      [null],
-    );
-
-    final retried = handler.mediaItem.firstWhere(
-      (item) => item?.artUri == resolved,
-    );
-    player.mediaItem.add(
-      player.mediaItem.value!.copyWith(duration: const Duration(seconds: 60)),
-    );
-    expect((await retried)?.artUri, resolved);
-    expect(attempts, 2);
-  });
-
   test(
-    'MediaArtworkCache reports errors via onError while returning null',
+    'failed artwork skips redundant null publish and retries on next metadata update',
     () async {
-      final directory = await Directory.systemTemp.createTemp('zenify_artwork');
-      addTearDown(() => directory.delete(recursive: true));
-      Object? reportedError;
-      final cache = MediaArtworkCache(
-        cacheDirectory: () async => directory,
-        read: (_) async => throw const HttpException('500'),
-        cropToSquare: false,
-        onError: (error, _) => reportedError = error,
+      final source = Uri.https('example.com', '/flaky.png');
+      final resolved = Uri.file('/tmp/flaky.png');
+      var attempts = 0;
+      final player = BaseAudioHandler();
+      final handler = NotificationAudioHandler(
+        player,
+        resolveArtwork: (uri) async {
+          attempts++;
+          return attempts == 1 ? null : resolved;
+        },
+      );
+      final received = <MediaItem?>[];
+      final subscription = handler.mediaItem.listen(received.add);
+      addTearDown(subscription.cancel);
+
+      player.mediaItem.add(
+        MediaItem(id: 'flaky', title: 'Flaky', artUri: source),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(attempts, 1);
+      expect(
+        received
+            .where((item) => item?.id == 'flaky')
+            .map((item) => item?.artUri),
+        [null],
       );
 
-      final result = await cache.resolve(
-        Uri.https('example.com', '/broken.png'),
+      final retried = handler.mediaItem.firstWhere(
+        (item) => item?.artUri == resolved,
       );
-      expect(result, isNull);
-      expect(reportedError, isA<HttpException>());
+      player.mediaItem.add(
+        player.mediaItem.value!.copyWith(duration: const Duration(seconds: 60)),
+      );
+      expect((await retried)?.artUri, resolved);
+      expect(attempts, 2);
     },
   );
+
+  test('MediaArtworkCache reports errors via onError while returning null', () async {
+    final directory = await Directory.systemTemp.createTemp('zenify_artwork');
+    addTearDown(() => directory.delete(recursive: true));
+    Object? reportedError;
+    final cache = MediaArtworkCache(
+      cacheDirectory: () async => directory,
+      read: (_) async => throw const HttpException('500'),
+      cropToSquare: false,
+      onError: (error, _) => reportedError = error,
+    );
+
+    final result = await cache.resolve(Uri.https('example.com', '/broken.png'));
+    expect(result, isNull);
+    expect(reportedError, isA<HttpException>());
+  });
 }
