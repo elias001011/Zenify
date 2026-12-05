@@ -100,11 +100,10 @@ class _MoodsRowState extends State<MoodsRow> {
   );
 
   Future<void> _openConfigure() async {
-    final play = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
       builder: (_) => const _ConfigureMixDialog(),
     );
-    if (mounted && play == true) await _start(Mood.mix);
   }
 
   Widget _buildRow(BuildContext context) {
@@ -207,8 +206,8 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
   late Discovery _discovery = moodsService.mixDiscovery;
   late String? _style = moodsService.mixStyle;
   List<DetectedGenre> _genres = const [];
-  bool _loadingGenres = true;
   bool _saving = false;
+  bool _loadingGenres = true;
 
   @override
   void initState() {
@@ -229,13 +228,15 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
     }
   }
 
-  Future<void> _saveAndPlay() async {
+  /// Keeps the choice; it shapes every mood and automatic playlist, not only
+  /// the Mix.
+  Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
       await moodsService.setMixConfig(discovery: _discovery, style: _style);
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(true);
+        Navigator.of(context).pop();
       }
     } catch (_) {
       if (!mounted) return;
@@ -342,13 +343,13 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: Text(l10n.cancel),
         ),
         FilledButton.icon(
-          onPressed: _saving ? null : _saveAndPlay,
-          icon: const Icon(FluentIcons.play_24_filled, size: 18),
-          label: Text(l10n.play),
+          onPressed: _saving ? null : _save,
+          icon: const Icon(FluentIcons.checkmark_24_filled, size: 18),
+          label: Text(l10n.save),
         ),
       ],
     );

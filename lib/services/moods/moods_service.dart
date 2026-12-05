@@ -244,6 +244,12 @@ class MoodsService {
     return stored == null || stored.isEmpty ? null : stored;
   }
 
+  static const _defaultTuning = 'balanced|';
+
+  /// What a made playlist was shaped by, so a change of the user's discovery
+  /// or style choice makes the cached ones again.
+  String get _tuning => '${mixDiscovery.name}|${mixStyle ?? ''}';
+
   Future<void> setMixConfig({
     required Discovery discovery,
     String? style,
@@ -252,6 +258,20 @@ class MoodsService {
     await Hive.box(
       'settings',
     ).putAll({_mixDiscoveryKey: discovery.name, _mixStyleKey: style?.trim()});
+  }
+
+  /// The artists of the style the user picked for the Mix (Indie, say), which
+  /// every mood leans towards without being limited to it; null when none.
+  Future<Set<String>?> _styleArtists() async {
+    final style = mixStyle;
+    if (style == null || style.isEmpty) return null;
+    final genres = await detectedGenres();
+    for (final genre in genres) {
+      if (genre.title == style || genre.label == style) {
+        return genre.artists.toSet();
+      }
+    }
+    return null;
   }
 
   /// The Mix: the user's recent taste, with discovery.
@@ -264,18 +284,8 @@ class MoodsService {
     final generation = _generation;
     final shuffle = random ?? Random();
     final taste = this.taste();
-    final effectiveStyle = mixStyle;
-    Set<String>? styleArtists;
-    if (effectiveStyle != null && effectiveStyle.isNotEmpty) {
-      final genres = await detectedGenres();
-      if (generation != _generation || !_enabled) return const [];
-      for (final genre in genres) {
-        if (genre.title == effectiveStyle || genre.label == effectiveStyle) {
-          styleArtists = genre.artists.toSet();
-          break;
-        }
-      }
-    }
+    final styleArtists = await _styleArtists();
+    if (generation != _generation || !_enabled) return const [];
     var seeds = _pickSeeds(taste, shuffle, preferredArtists: styleArtists);
     if (seeds.isEmpty) {
       // A new install: start from what is popular here, and learn.
@@ -480,6 +490,8 @@ class MoodsService {
     if (!_enabled) return const [];
     final generation = _generation;
     final taste = this.taste();
+    final styleArtists = await _styleArtists();
+    if (generation != _generation || !_enabled) return const [];
     final ids = {for (final song in pool) song['ytid'].toString()};
     final artists = {for (final song in pool) artistKey(song['artist'])};
 
@@ -510,15 +522,17 @@ class MoodsService {
               0.25 * min((song['n'] as num? ?? 1).toDouble(), 4) +
               0.2 * max(0, (song['moodHits'] as num? ?? 1).toInt() - 1) +
               taste.affinity(song) +
-              0.5 * (similar[song['ytid'].toString()]?.score ?? 0),
+              0.5 * (similar[song['ytid'].toString()]?.score ?? 0) +
+              // A lean towards the chosen style, not a filter.
+              (styleArtists?.contains(artistKey(song['artist'])) == true
+                  ? 0.4
+                  : 0),
         ),
     };
     return assembleQueue(
       taste: taste,
       scored: scored,
-      // Only the Mix's own settings carry the user's choice; the moods and
-      // automatic playlists stay balanced.
-      discovery: discovery ?? Discovery.balanced,
+      discovery: discovery ?? mixDiscovery,
       length: length,
       perArtist: 2,
       random: random,
@@ -957,6 +971,7 @@ class MoodsService {
     final cached = _cachedAutomaticPlaylist(id);
     if (cached != null &&
         cached['language'] == languageSetting.languageCode &&
+        (cached['tuning'] ?? _defaultTuning) == _tuning &&
         (DateTime.tryParse('${cached['until']}')?.isAfter(DateTime.now()) ??
             false)) {
       return _playlistMap(cached);
@@ -985,6 +1000,7 @@ class MoodsService {
         'ytid': id,
         'language': language,
         'algorithm': _playlistAlgorithmVersion,
+        'tuning': _tuning,
       };
       await _cache.put(cacheKey, stored);
       return _playlistMap(stored);

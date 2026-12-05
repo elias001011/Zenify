@@ -43,6 +43,7 @@
   "backupError": "Ocorreu um erro ao fazer o backup dos dados",
   "backupUserData": "Fazer backup dos dados",
   "cacheMsg": "Cache limpo",
+  "save": "Salvar",
   "cancel": "Cancelar",
   "cancellingDownload": "Cancelando download...",
   "cancelDownload": "Cancelar download",

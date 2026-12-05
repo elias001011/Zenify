@@ -53,6 +53,7 @@
   "backupError": "Error occurred while backing up data",
   "backupUserData": "Backup user data",
   "cacheMsg": "Cache cleared",
+  "save": "Save",
   "cancel": "Cancel",
   "cancellingDownload": "Cancelling download...",
   "cancelDownload": "Cancel download",
