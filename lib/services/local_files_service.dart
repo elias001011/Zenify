@@ -491,6 +491,13 @@ Future<RemovedLocalFile?> removeLocalFile(String id, {bool keepCopy = false}) =>
       }
       if (keepCopy) {
         _awaitingUndo.addAll(_copyKeys(removed));
+        // Noted now, so a copy is still reclaimed if the app closes before Undo
+        // expires; an undone removal is listed again and the start skips it.
+        if (_audioPath(removed) case final String path when _isKeptCopy(path)) {
+          await _savePendingDeletes(
+            {..._pendingDeletes(), path, _coverPath(path)}.toList(),
+          );
+        }
       } else {
         await _deleteUnusedCopy(removed, updated);
       }

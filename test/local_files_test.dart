@@ -239,6 +239,29 @@ void main() {
     },
   );
 
+  test(
+    'a removal waiting for Undo is noted, and an undone one survives',
+    () async {
+      await addLocalFiles([makeFile('undo.mp3', 'undo song')]);
+      final kept = File(localFiles.value.single['audioPath'].toString());
+      final box = Hive.box('userNoBackup');
+
+      final removed = await removeLocalFile(
+        localFiles.value.single['ytid'].toString(),
+        keepCopy: true,
+      );
+
+      expect(kept.existsSync(), isTrue);
+      expect(box.get('localFilesPendingDelete'), contains(kept.path));
+
+      expect(await restoreLocalFile(removed!), isTrue);
+      await removeLocalFileLeftovers();
+
+      expect(kept.existsSync(), isTrue, reason: 'it is listed again');
+      expect(localFiles.value, hasLength(1));
+    },
+  );
+
   test('a lost or unreadable list deletes no finished copy', () async {
     await addLocalFiles([makeFile('safe.mp3', 'safe song')]);
     final kept = File(localFiles.value.single['audioPath'].toString());
