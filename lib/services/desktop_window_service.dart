@@ -47,7 +47,7 @@ class DesktopWindow {
 
   /// Minimum desktop window size so the layout never collapses into an
   /// unusable narrow strip.
-  static const minimumWindowSize = Size(420, 600);
+  static const minimumWindowSize = Size(420, 480);
 
   static Future<void> configureMinimumSize() async {
     if (!isDesktopPlatform) return;

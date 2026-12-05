@@ -138,7 +138,13 @@ SearchMix? resolveSearchMix({
     );
   }
 
-  final intent = resolveSearchIntent(label);
+  final queryTokens = _tokens(label);
+  // A phrase that is exactly an artist or a song ("Cold Play" for Coldplay) is
+  // that, not the mood a word of it names. One word keeps its mood.
+  final intent =
+      queryTokens.length >= 2 && _namesArtistOrSong(queryTokens, artists, songs)
+      ? null
+      : resolveSearchIntent(label);
   if (intent != null) {
     return SearchMix(
       kind: SearchMixKind.mood,
@@ -147,7 +153,6 @@ SearchMix? resolveSearchMix({
     );
   }
 
-  final queryTokens = _tokens(label);
   if (queryTokens.isEmpty) return null;
 
   // Artist match: "Muse", "Daft Punk", "mix the beatles", "músicas radiohead".
@@ -160,6 +165,7 @@ SearchMix? resolveSearchMix({
     final strippedArtist = _stripFillers(artistTokens);
     final matchesName =
         _sameTokenBag(queryTokens, artistTokens) ||
+        artistTokens.join() == queryTokens.join() ||
         _sameTokenBag(strippedQuery, artistTokens) ||
         _sameTokenBag(strippedQuery, strippedArtist);
     if (!matchesName) continue;
@@ -323,6 +329,22 @@ List<String> _stripFillers(List<String> tokens) {
       if (!_fillers.contains(token)) token,
   ];
   return kept.isNotEmpty ? kept : tokens;
+}
+
+bool _namesArtistOrSong(
+  List<String> queryTokens,
+  List<Map> artists,
+  List<Map> songs,
+) {
+  final compact = queryTokens.join();
+  for (final artist in artists) {
+    final tokens = _tokens(_cleanText(artist['title']) ?? '');
+    if (tokens.isEmpty) continue;
+    if (_sameTokenBag(queryTokens, tokens) || tokens.join() == compact) {
+      return true;
+    }
+  }
+  return songs.any((song) => _matchesExactSong(song, queryTokens));
 }
 
 bool _matchesExactSong(Map song, List<String> queryTokens) {

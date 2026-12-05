@@ -94,6 +94,24 @@ void main() {
       expect(mix.songs.first['ytid'], 'song1');
     });
 
+    test('a phrase that spells an artist is the artist, not a mood', () {
+      final artists = [
+        {'ytid': 'UC1', 'title': 'Coldplay'},
+      ];
+      final mix = resolveSearchMix(
+        query: 'Cold Play',
+        artists: artists,
+        allowQueryMix: false,
+      );
+      expect(mix!.kind, SearchMixKind.artist);
+      expect(mix.title, 'Coldplay');
+      // Without such an artist, the words still name a mood.
+      expect(
+        resolveSearchMix(query: 'Cold Play', allowQueryMix: false)!.kind,
+        SearchMixKind.mood,
+      );
+    });
+
     test('matches an artist even with music filler words and articles', () {
       final mix = resolveSearchMix(
         query: 'mix muse',

@@ -516,7 +516,9 @@ class MoodsService {
     return assembleQueue(
       taste: taste,
       scored: scored,
-      discovery: discovery ?? mixDiscovery,
+      // Only the Mix's own settings carry the user's choice; the moods and
+      // automatic playlists stay balanced.
+      discovery: discovery ?? Discovery.balanced,
       length: length,
       perArtist: 2,
       random: random,
