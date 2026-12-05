@@ -59,6 +59,10 @@ void main() {
     );
 
     await tester.tap(find.byTooltip('Search'));
+    await tester.pump(const Duration(milliseconds: 60));
+    // The island's field opens first; the page follows.
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.byType(SearchPage), findsOneWidget);
     final field = find.byType(TextField);

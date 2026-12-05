@@ -19,6 +19,8 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
+import 'dart:async';
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -300,7 +302,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
 
   void _openSearch() {
     if (_usesOnlineSearch(widget)) {
-      openSearch();
+      unawaited(_openOnlineSearch());
       return;
     }
     setState(() => _searching = true);
@@ -308,6 +310,27 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _searching) _ownFocusNode.requestFocus();
     });
+  }
+
+  /// The field opens in the island first; the search page follows once it is
+  /// open, so it does not arrive with its history all at once.
+  Future<void> _openOnlineSearch() async {
+    if (_searching || offlineMode.value) return;
+    setState(() => _searching = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searching) _ownFocusNode.requestFocus();
+    });
+    await _field.forward();
+    if (mounted && _searching) _leaveForSearchPage(_ownController.text);
+  }
+
+  /// Opens the search page and lets this island's field close behind it.
+  void _leaveForSearchPage(String query) {
+    openSearch(query);
+    _ownController.clear();
+    _ownFocusNode.unfocus();
+    setState(() => _searching = false);
+    unawaited(_field.reverse());
   }
 
   void _closeSearch() {
@@ -337,6 +360,10 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     if (trimmed.isEmpty || offlineMode.value) return;
     if (widget.onFilter != null && !globalSearchOnEnter.value) return;
     // Keep the page filter and its text intact for Back from global search.
+    if (_usesOnlineSearch(widget)) {
+      _leaveForSearchPage(trimmed);
+      return;
+    }
     openSearch(trimmed);
   }
 
