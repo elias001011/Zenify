@@ -66,10 +66,7 @@ void main() {
     });
 
     test('is left alone for a link', () {
-      expect(
-        resolveSearchIntent('https://youtu.be/dQw4w9WgXcQ'),
-        isNull,
-      );
+      expect(resolveSearchIntent('https://youtu.be/dQw4w9WgXcQ'), isNull);
     });
   });
 
@@ -177,43 +174,46 @@ void main() {
       });
     }
 
-    test('builds a dynamic query mix for free-form vibes like chuva noturna', () {
-      // Waits for playlists while allowQueryMix is false.
-      expect(
-        resolveSearchMix(
+    test(
+      'builds a dynamic query mix for free-form vibes like chuva noturna',
+      () {
+        // Waits for playlists while allowQueryMix is false.
+        expect(
+          resolveSearchMix(
+            query: 'chuva noturna',
+            songs: [
+              {'ytid': 's1', 'title': 'Nocturne', 'artist': 'Artist'},
+            ],
+            allowQueryMix: false,
+          ),
+          isNull,
+        );
+
+        final mix = resolveSearchMix(
           query: 'chuva noturna',
           songs: [
+            {'ytid': 'local:abc', 'title': 'Local Rain', 'artist': 'Me'},
             {'ytid': 's1', 'title': 'Nocturne', 'artist': 'Artist'},
           ],
-          allowQueryMix: false,
-        ),
-        isNull,
-      );
-
-      final mix = resolveSearchMix(
-        query: 'chuva noturna',
-        songs: [
-          {'ytid': 'local:abc', 'title': 'Local Rain', 'artist': 'Me'},
-          {'ytid': 's1', 'title': 'Nocturne', 'artist': 'Artist'},
-        ],
-        playlists: [
-          {'ytid': 'custom_1', 'title': 'Mine', 'source': 'user-created'},
-          {
-            'ytid': 'PLrain1',
-            'title': 'Chuva Noturna',
-            'source': 'youtube',
-            'image': 'https://img/rain.jpg',
-          },
-          {'ytid': 'PLrain2', 'title': 'Noite Chuvosa', 'source': 'youtube'},
-        ],
-      );
-      expect(mix, isNotNull);
-      expect(mix!.kind, SearchMixKind.query);
-      expect(mix.title, 'chuva noturna');
-      expect(mix.artwork, 'https://img/rain.jpg');
-      expect(mix.playlistIds, ['PLrain1', 'PLrain2']);
-      expect(mix.songs.map((s) => s['ytid']), ['s1']);
-    });
+          playlists: [
+            {'ytid': 'custom_1', 'title': 'Mine', 'source': 'user-created'},
+            {
+              'ytid': 'PLrain1',
+              'title': 'Chuva Noturna',
+              'source': 'youtube',
+              'image': 'https://img/rain.jpg',
+            },
+            {'ytid': 'PLrain2', 'title': 'Noite Chuvosa', 'source': 'youtube'},
+          ],
+        );
+        expect(mix, isNotNull);
+        expect(mix!.kind, SearchMixKind.query);
+        expect(mix.title, 'chuva noturna');
+        expect(mix.artwork, 'https://img/rain.jpg');
+        expect(mix.playlistIds, ['PLrain1', 'PLrain2']);
+        expect(mix.songs.map((s) => s['ytid']), ['s1']);
+      },
+    );
 
     test('returns null when nothing online matched a free-form query', () {
       expect(resolveSearchMix(query: 'zzzzzznonexistent'), isNull);
@@ -234,18 +234,21 @@ void main() {
       expect(mix.playlistIds, ['PLrock1']);
     });
 
-    test('supports non-Latin queries for artists, songs and free-form mixes', () {
-      final jp = resolveSearchMix(
-        query: '米津玄師',
-        artists: [
-          {'ytid': 'UCjp1', 'title': '米津玄師'},
-        ],
-        allowQueryMix: false,
-      );
-      expect(jp, isNotNull);
-      expect(jp!.kind, SearchMixKind.artist);
-      expect(jp.title, '米津玄師');
-    });
+    test(
+      'supports non-Latin queries for artists, songs and free-form mixes',
+      () {
+        final jp = resolveSearchMix(
+          query: '米津玄師',
+          artists: [
+            {'ytid': 'UCjp1', 'title': '米津玄師'},
+          ],
+          allowQueryMix: false,
+        );
+        expect(jp, isNotNull);
+        expect(jp!.kind, SearchMixKind.artist);
+        expect(jp.title, '米津玄師');
+      },
+    );
 
     test('includes matching Zenify automatic playlists in query mixes', () {
       final mix = resolveSearchMix(
@@ -270,10 +273,7 @@ void main() {
       expect(mix.playlistIds, ['PLyt1']);
       expect(mix.extraPlaylistIds, ['zenify:daily']);
       expect(mix.extraPlaylistSongs, hasLength(1));
-      expect(
-        mix.extraPlaylistSongs.first.map((s) => s['ytid']),
-        ['s1', 's2'],
-      );
+      expect(mix.extraPlaylistSongs.first.map((s) => s['ytid']), ['s1', 's2']);
       expect(mix.artwork, 'https://img/daily.jpg');
       expect(mix.songs.map((s) => s['ytid']), ['s1', 's2']);
     });

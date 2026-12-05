@@ -755,31 +755,34 @@ void main() {
     ]);
   });
 
-  test('SoundCloud returns the known tracks for partial confirmation', () async {
-    final hydration = [
-      {
-        'hydratable': 'playlist',
-        'data': {
-          'title': 'Some tracks',
-          'track_count': 2,
-          'tracks': [
-            {'id': 1, 'title': 'Known'},
-            {'id': 2},
-          ],
+  test(
+    'SoundCloud returns the known tracks for partial confirmation',
+    () async {
+      final hydration = [
+        {
+          'hydratable': 'playlist',
+          'data': {
+            'title': 'Some tracks',
+            'track_count': 2,
+            'tracks': [
+              {'id': 1, 'title': 'Known'},
+              {'id': 2},
+            ],
+          },
         },
-      },
-    ];
-    final client = MockClient(
-      (_) async => http.Response(
-        '<script>window.__sc_hydration = ${jsonEncode(hydration)};</script>',
-        200,
-      ),
-    );
-    final result = await importPlaylistFromUrl(
-      'https://soundcloud.com/artist/sets/partial',
-      client: client,
-    );
-    expect(result.rows.single.title, 'Known');
-    expect(result.truncated, isTrue);
-  });
+      ];
+      final client = MockClient(
+        (_) async => http.Response(
+          '<script>window.__sc_hydration = ${jsonEncode(hydration)};</script>',
+          200,
+        ),
+      );
+      final result = await importPlaylistFromUrl(
+        'https://soundcloud.com/artist/sets/partial',
+        client: client,
+      );
+      expect(result.rows.single.title, 'Known');
+      expect(result.truncated, isTrue);
+    },
+  );
 }

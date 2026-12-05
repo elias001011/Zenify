@@ -30,6 +30,7 @@ import 'package:musify/extensions/l10n.dart';
 import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/floating_surface.dart';
+import 'package:musify/widgets/island_search_panel.dart';
 import 'package:musify/widgets/spinner.dart';
 
 const double _islandHeight = 44;
@@ -301,10 +302,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   }
 
   void _openSearch() {
-    if (_usesOnlineSearch(widget)) {
-      unawaited(_openOnlineSearch());
-      return;
-    }
     setState(() => _searching = true);
     _field.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -312,25 +309,17 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     });
   }
 
-  /// The field opens in the island first; the search page follows once it is
-  /// open, so it does not arrive with its history all at once.
-  Future<void> _openOnlineSearch() async {
-    if (_searching || offlineMode.value) return;
-    setState(() => _searching = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _searching) _ownFocusNode.requestFocus();
-    });
-    await _field.forward();
-    if (mounted && _searching) _leaveForSearchPage(_ownController.text);
-  }
-
-  /// Opens the search page and lets this island's field close behind it.
+  /// Sends the search to its page. The island's field stays as it is while the
+  /// page arrives, and closes behind it, so the two bars read as one.
   void _leaveForSearchPage(String query) {
     openSearch(query);
-    _ownController.clear();
     _ownFocusNode.unfocus();
     setState(() => _searching = false);
-    unawaited(_field.reverse());
+    Future<void>.delayed(Motion.long, () {
+      if (!mounted || _searching) return;
+      _ownController.clear();
+      unawaited(_field.reverse());
+    });
   }
 
   void _closeSearch() {
@@ -427,6 +416,13 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       child: SizedBox(width: fieldWidth, child: _buildSearchField(context)),
     );
 
+    final online = _usesOnlineSearch(widget);
+    final media = MediaQuery.of(context);
+    final panelTop = media.viewPadding.top + _islandMargin + _islandHeight + 8;
+    final panelHeight =
+        (media.size.height - media.viewInsets.bottom - panelTop - _islandMargin)
+            .clamp(0.0, 420.0);
+
     // Its own layer: with blur on, resizing would repaint the page each frame.
     return PopScope(
       // Back closes an open search before it leaves the page (a page search
@@ -435,29 +431,52 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _searching) _closeSearch();
       },
-      child: RepaintBoundary(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: widget.maxWidth),
-          child: FloatingSurface(
-            strongerTranslucentTint: true,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(_islandHeight / 2),
-            ),
-            child: SizedBox(
-              height: _islandHeight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                // The part coming in first, so it stays put as the edge
-                // reveals it; the one leaving empties at once.
-                children: [
-                  if (fieldShown) field() else bar(),
-                  if (_field.isAnimating)
-                    if (fieldShown) bar() else field(),
-                ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RepaintBoundary(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: widget.maxWidth),
+              child: FloatingSurface(
+                strongerTranslucentTint: true,
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(_islandHeight / 2),
+                ),
+                child: SizedBox(
+                  height: _islandHeight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    // The part coming in first, so it stays put as the edge
+                    // reveals it; the one leaving empties at once.
+                    children: [
+                      if (fieldShown) field() else bar(),
+                      if (_field.isAnimating)
+                        if (fieldShown) bar() else field(),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+          // Recent searches and suggestions, under the field of the global
+          // search.
+          if (online && _searching)
+            FadeTransition(
+              opacity: _fieldCurve,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SizedBox(
+                  width: fieldWidth,
+                  child: IslandSearchPanel(
+                    controller: _ownController,
+                    maxHeight: panelHeight,
+                    onSelected: _leaveForSearchPage,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -558,6 +577,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   Widget _buildSearchField(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final page = widget.pageSearch;
+    final online = _usesOnlineSearch(widget);
     final canPop = page != null && _canPop(context);
     final searchIcon = Icon(
       FluentIcons.search_24_regular,
@@ -567,7 +587,14 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     return Row(
       children: [
         if (canPop) _backButton(context),
-        SizedBox(width: canPop ? 2 : 14),
+        // As on the search page, so the island carries over to it.
+        if (online)
+          IconButton(
+            icon: const Icon(FluentIcons.arrow_left_24_regular),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: _closeSearch,
+          ),
+        SizedBox(width: canPop || online ? 2 : 14),
         if (page?.loading case final notifier?)
           ValueListenableBuilder<bool>(
             valueListenable: notifier,
@@ -600,7 +627,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
             ),
           ),
         ),
-        if (page == null)
+        if (page == null && !online)
           IconButton(
             icon: const Icon(FluentIcons.dismiss_24_regular),
             tooltip: MaterialLocalizations.of(context).closeButtonTooltip,

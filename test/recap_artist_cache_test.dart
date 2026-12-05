@@ -52,56 +52,59 @@ void main() {
     expect(page?['image'], recap?['image']);
   });
 
-  test('getCachedArtistImage reuses liked and visited profiles without network', () async {
-    // Liked artist match without an artistId.
-    expect(
-      await getCachedArtistImage(
-        name: 'Liked Band',
-        likedArtists: [
-          {'title': 'Liked Band', 'image': 'https://example.com/liked.jpg'},
-        ],
-      ),
-      'https://example.com/liked.jpg',
-    );
+  test(
+    'getCachedArtistImage reuses liked and visited profiles without network',
+    () async {
+      // Liked artist match without an artistId.
+      expect(
+        await getCachedArtistImage(
+          name: 'Liked Band',
+          likedArtists: [
+            {'title': 'Liked Band', 'image': 'https://example.com/liked.jpg'},
+          ],
+        ),
+        'https://example.com/liked.jpg',
+      );
 
-    // Unambiguous visited profile match in Hive cache.
-    await cacheArtistProfile({
-      'ytid': 'UCuniquevisited1234567890',
-      'title': 'Visited Solo',
-      'image': 'https://example.com/visited.jpg',
-    });
-    expect(
-      await getCachedArtistImage(name: ' visited solo '),
-      'https://example.com/visited.jpg',
-    );
+      // Unambiguous visited profile match in Hive cache.
+      await cacheArtistProfile({
+        'ytid': 'UCuniquevisited1234567890',
+        'title': 'Visited Solo',
+        'image': 'https://example.com/visited.jpg',
+      });
+      expect(
+        await getCachedArtistImage(name: ' visited solo '),
+        'https://example.com/visited.jpg',
+      );
 
-    // Homonyms cached under two distinct channels stay null when no id/source matches.
-    await cacheArtistProfile({
-      'ytid': 'UChomonymA12345678901234',
-      'title': 'Twin Name',
-      'image': 'https://example.com/a.jpg',
-    });
-    await cacheArtistProfile({
-      'ytid': 'UChomonymB12345678901234',
-      'title': 'Twin Name',
-      'image': 'https://example.com/b.jpg',
-    });
-    expect(await getCachedArtistImage(name: 'Twin Name'), isNull);
+      // Homonyms cached under two distinct channels stay null when no id/source matches.
+      await cacheArtistProfile({
+        'ytid': 'UChomonymA12345678901234',
+        'title': 'Twin Name',
+        'image': 'https://example.com/a.jpg',
+      });
+      await cacheArtistProfile({
+        'ytid': 'UChomonymB12345678901234',
+        'title': 'Twin Name',
+        'image': 'https://example.com/b.jpg',
+      });
+      expect(await getCachedArtistImage(name: 'Twin Name'), isNull);
 
-    // A verified artistId never falls back to another channel with the same name.
-    expect(
-      await getCachedArtistImage(
-        name: 'Visited Solo',
-        artistId: 'UCdifferent1234567890123',
-        likedArtists: [
-          {
-            'ytid': 'UCuniquevisited1234567890',
-            'title': 'Visited Solo',
-            'image': 'https://example.com/visited.jpg',
-          },
-        ],
-      ),
-      isNull,
-    );
-  });
+      // A verified artistId never falls back to another channel with the same name.
+      expect(
+        await getCachedArtistImage(
+          name: 'Visited Solo',
+          artistId: 'UCdifferent1234567890123',
+          likedArtists: [
+            {
+              'ytid': 'UCuniquevisited1234567890',
+              'title': 'Visited Solo',
+              'image': 'https://example.com/visited.jpg',
+            },
+          ],
+        ),
+        isNull,
+      );
+    },
+  );
 }

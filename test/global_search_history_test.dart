@@ -28,7 +28,7 @@ void main() {
     ]);
   });
 
-  testWidgets('global search uses the regular search page and its history', (
+  testWidgets('the island shows the history itself and sends the search on', (
     tester,
   ) async {
     final router = GoRouter(
@@ -59,32 +59,41 @@ void main() {
     );
 
     await tester.tap(find.byTooltip('Search'));
-    await tester.pump(const Duration(milliseconds: 60));
-    // The island's field opens first; the page follows.
-    expect(find.byType(SearchPage), findsNothing);
-    expect(find.byType(TextField), findsOneWidget);
     await tester.pumpAndSettle();
-    expect(find.byType(SearchPage), findsOneWidget);
+    // No page of its own: the history opens under the island's field.
+    expect(find.byType(SearchPage), findsNothing);
     final field = find.byType(TextField);
     expect(field, findsOneWidget);
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-    expect(find.widgetWithText(CustomBar, 'Night drive'), findsOneWidget);
-    expect(find.widgetWithText(CustomBar, 'Jazz piano'), findsOneWidget);
+    expect(find.text('Night drive'), findsOneWidget);
+    expect(find.text('Jazz piano'), findsOneWidget);
 
-    searchHistoryNotifier.value = [];
+    await tester.enterText(field, 'jazz');
     await tester.pump();
-    expect(find.byType(CustomBar), findsNothing);
-    expect(field, findsOneWidget);
+    expect(find.text('Night drive'), findsNothing);
+    expect(find.text('Jazz piano'), findsOneWidget);
+
+    // Back closes the field and the history with it.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Jazz piano'), findsNothing);
+
+    // A recent search sends the search to its page.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Night drive'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Night drive'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.byType(SearchPage), findsNothing);
     expect(find.text('Home'), findsOneWidget);
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
-    expect(field, findsOneWidget);
-    expect(find.byType(CustomBar), findsNothing);
+    expect(find.text('Night drive'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 16));
   });
 
   testWidgets('the island with a local filter keeps global history hidden', (
