@@ -304,7 +304,7 @@ class PageGlow extends StatefulWidget {
 
 class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   GlowColors? _colors;
-  AnimationController? _drift;
+  _GlowDrift? _drift;
   late Color _themePrimary;
   bool _reduceMotion = false;
 
@@ -335,38 +335,32 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   void _syncDrift() {
     final shouldAnimate = _enhancedActive && !widget.waiting && !_reduceMotion;
     if (shouldAnimate) {
-      final controller = _drift ??= AnimationController(
-        vsync: this,
-        duration: const Duration(seconds: 20),
-      );
-      if (!controller.isAnimating) controller.repeat();
+      (_drift ??= _GlowDrift()).start();
     } else {
       _drift?.stop();
     }
   }
 
-  void _onBackgroundChanged() {
-    if (dynamicBackground.value) {
-      offlineMode.addListener(_updateGlow);
-    } else {
-      offlineMode.removeListener(_updateGlow);
-    }
-    setState(() {
-      _updateGlow();
-      _syncDrift();
-    });
-  }
+  /// The settings the glow follows, as one listenable: the dynamic
+  /// background, the network (the artwork may need it) and, in the player,
+  /// the enhanced mode.
+  Listenable _settingsFor(bool enhanced) => Listenable.merge([
+    dynamicBackground,
+    offlineMode,
+    if (enhanced) dynamicBackgroundV2,
+  ]);
 
-  void _onEnhancedChanged() => setState(_syncDrift);
+  late Listenable _settings = _settingsFor(widget.allowEnhanced);
+
+  void _onSettingsChanged() => setState(() {
+    _updateGlow();
+    _syncDrift();
+  });
 
   @override
   void initState() {
     super.initState();
-    dynamicBackground.addListener(_onBackgroundChanged);
-    if (dynamicBackground.value) offlineMode.addListener(_updateGlow);
-    if (widget.allowEnhanced) {
-      dynamicBackgroundV2.addListener(_onEnhancedChanged);
-    }
+    _settings.addListener(_onSettingsChanged);
   }
 
   @override
@@ -382,11 +376,9 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   void didUpdateWidget(PageGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.allowEnhanced != widget.allowEnhanced) {
-      if (widget.allowEnhanced) {
-        dynamicBackgroundV2.addListener(_onEnhancedChanged);
-      } else {
-        dynamicBackgroundV2.removeListener(_onEnhancedChanged);
-      }
+      _settings.removeListener(_onSettingsChanged);
+      _settings = _settingsFor(widget.allowEnhanced)
+        ..addListener(_onSettingsChanged);
     }
     _updateGlow();
     _syncDrift();
@@ -394,11 +386,7 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    dynamicBackground.removeListener(_onBackgroundChanged);
-    offlineMode.removeListener(_updateGlow);
-    if (widget.allowEnhanced) {
-      dynamicBackgroundV2.removeListener(_onEnhancedChanged);
-    }
+    _settings.removeListener(_onSettingsChanged);
     _colors?.dispose();
     _drift?.dispose();
     super.dispose();
@@ -427,6 +415,78 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   }
 }
 
+/// The slow loop of the enhanced glow, 0 to 1 every [_period]. A timer, not a
+/// ticker, moves it at 20 frames a second: a ticker asks for a frame on every
+/// refresh, and the lights are huge and soft, so each frame is a costly
+/// full-screen fill. It pauses with the app.
+class _GlowDrift extends ChangeNotifier
+    with WidgetsBindingObserver
+    implements ValueListenable<double> {
+  static const _period = Duration(seconds: 20);
+  static const _frame = Duration(milliseconds: 50);
+
+  Timer? _timer;
+  bool _wanted = false;
+  final _clock = Stopwatch();
+  double _value = 0;
+
+  @override
+  double get value => _value;
+
+  void start() {
+    if (_wanted) return;
+    _wanted = true;
+    WidgetsBinding.instance.addObserver(this);
+    _run();
+  }
+
+  void stop() {
+    if (!_wanted) return;
+    _wanted = false;
+    WidgetsBinding.instance.removeObserver(this);
+    _halt();
+  }
+
+  void _run() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (_timer != null ||
+        (state != null && state != AppLifecycleState.resumed)) {
+      return;
+    }
+    _clock
+      ..reset()
+      ..start();
+    _timer = Timer.periodic(_frame, (_) {
+      _value =
+          (_value + _clock.elapsedMicroseconds / _period.inMicroseconds) % 1;
+      _clock.reset();
+      notifyListeners();
+    });
+  }
+
+  void _halt() {
+    _timer?.cancel();
+    _timer = null;
+    _clock.stop();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_wanted) return;
+    if (state == AppLifecycleState.resumed) {
+      _run();
+    } else {
+      _halt();
+    }
+  }
+
+  @override
+  void dispose() {
+    stop();
+    super.dispose();
+  }
+}
+
 class _PageGlowPainter extends CustomPainter {
   _PageGlowPainter({
     required this.colors,
@@ -447,7 +507,7 @@ class _PageGlowPainter extends CustomPainter {
   /// Where the content starts, past the desktop rail.
   final double contentLeft;
   final bool vivid;
-  final Animation<double>? drift;
+  final ValueListenable<double>? drift;
   final bool dark;
   final _first = _SoftGlow();
   final _second = _SoftGlow();

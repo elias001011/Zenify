@@ -102,25 +102,43 @@ void main() {
         ),
       );
 
+      // The drift is a timer: moving means the painter keeps being asked to
+      // repaint once the arrival has settled.
+      Future<bool> moving() async {
+        await tester.pump(const Duration(seconds: 3));
+        final paints = find.descendant(
+          of: find.byType(PageGlow),
+          matching: find.byType(CustomPaint),
+        );
+        if (paints.evaluate().isEmpty) return false;
+        final painter = tester.widget<CustomPaint>(paints.first).painter!;
+        var repaints = 0;
+        void count() => repaints++;
+        painter.addListener(count);
+        await tester.pump(const Duration(milliseconds: 200));
+        painter.removeListener(count);
+        return repaints > 0;
+      }
+
       await tester.pumpWidget(glow(waiting: true));
-      expect(tester.hasRunningAnimations, isFalse);
+      expect(await moving(), isFalse);
 
       await tester.pumpWidget(glow(waiting: false));
-      expect(tester.hasRunningAnimations, isTrue);
+      expect(await moving(), isTrue);
       await tester.pump(const Duration(seconds: 2));
-      expect(tester.hasRunningAnimations, isTrue);
+      expect(await moving(), isTrue);
 
       await tester.pumpWidget(glow(waiting: false, reduceMotion: true));
-      expect(tester.hasRunningAnimations, isFalse);
+      expect(await moving(), isFalse);
 
       await tester.pumpWidget(glow(waiting: false, allowEnhanced: false));
-      expect(tester.hasRunningAnimations, isFalse);
+      expect(await moving(), isFalse);
 
       await tester.pumpWidget(glow(waiting: false));
-      expect(tester.hasRunningAnimations, isTrue);
+      expect(await moving(), isTrue);
       dynamicBackground.value = false;
       await tester.pump();
-      expect(tester.hasRunningAnimations, isFalse);
+      expect(await moving(), isFalse);
       await tester.pumpWidget(const SizedBox());
     },
     variant: const TargetPlatformVariant({
@@ -175,7 +193,6 @@ void main() {
       final enhanced = await paintGlow();
       expect(enhanced, isNot(orderedEquals(classic)));
       await tester.pump(const Duration(seconds: 5));
-      expect(tester.hasRunningAnimations, isTrue);
       expect(await paintGlow(), isNot(orderedEquals(enhanced)));
       await tester.pumpWidget(const SizedBox());
     },

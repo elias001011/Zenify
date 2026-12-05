@@ -10,6 +10,7 @@ import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 
 import 'support/app_harness.dart';
 
@@ -156,6 +157,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(automaticTitle), findsNothing);
     expect(find.text('Zenify saved playlist'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('an empty history shows nothing under the search field', (
+    tester,
+  ) async {
+    searchHistoryNotifier.value = [];
+    await tester.pumpWidget(localizedApp(const SearchPage()));
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomBar), findsNothing);
+    expect(find.byType(MusicListSurface), findsNothing);
+
+    searchHistoryNotifier.value = ['Night drive'];
+    await tester.pumpAndSettle();
+    expect(find.text('Night drive'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 16));
   });
