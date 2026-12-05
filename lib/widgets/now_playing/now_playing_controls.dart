@@ -153,17 +153,22 @@ class NowPlayingTitle extends StatelessWidget {
         ),
         SizedBox(height: spacing),
         if (metadata.artist != null)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: canOpenArtist
-                ? () => _openArtistPage(context, metadata)
-                : null,
-            onLongPress: () => _copyNowPlayingSong(context, metadata),
-            child: MarqueeTextWidget(
-              text: metadata.artist!,
-              fontColor: colorScheme.onSurfaceVariant,
-              fontSize: artistSize,
-              fontWeight: FontWeight.w500,
+          MouseRegion(
+            cursor: canOpenArtist
+                ? SystemMouseCursors.click
+                : MouseCursor.defer,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: canOpenArtist
+                  ? () => _openArtistPage(context, metadata)
+                  : null,
+              onLongPress: () => _copyNowPlayingSong(context, metadata),
+              child: MarqueeTextWidget(
+                text: metadata.artist!,
+                fontColor: colorScheme.onSurfaceVariant,
+                fontSize: artistSize,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
       ],
