@@ -30,7 +30,6 @@ import 'package:musify/main.dart';
 import 'package:musify/services/desktop_window_service.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/mediaitem.dart';
-import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/widgets/artwork_glow.dart';
 import 'package:musify/widgets/now_playing/lyrics_panel.dart';
 import 'package:musify/widgets/now_playing/now_playing_artwork.dart';
@@ -442,7 +441,6 @@ class _PlaybackStageState extends State<_PlaybackStage>
             ? max<double>(0, c.maxHeight - (artSize + titleSpace))
             : 0.0;
         final artOrigin = Offset((c.maxWidth - artSize) / 2, slack / 2);
-        final stageHeight = widget.fill ? c.maxHeight : artSize + titleSpace;
         // Laid out once at full size and scaled, so the artwork keeps
         // its decoded image while it moves.
         final artwork = NowPlayingArtwork(
@@ -514,7 +512,6 @@ class _PlaybackStageState extends State<_PlaybackStage>
             final under = 1 - const Interval(0, 0.5).transform(t);
             final beside = const Interval(0.5, 1).transform(t);
             final scale = shown / artSize;
-            final clipAtTitle = isDesktopPlatform && under > 0 && !isLive;
             final cover = AbsorbPointer(absorbing: t > 0, child: artwork);
             return Stack(
               clipBehavior: Clip.none,
@@ -539,6 +536,23 @@ class _PlaybackStageState extends State<_PlaybackStage>
                       ),
                     ),
                   ),
+                // Under the song's title, so the shadow and the tilt of the
+                // cover pass behind it instead of being cut off.
+                Positioned(
+                  key: const ValueKey('artwork'),
+                  left: art.left,
+                  top: art.top,
+                  child: Transform.scale(
+                    scale: scale,
+                    alignment: Alignment.topLeft,
+                    // Same tree in both states, so the artwork keeps
+                    // its state; as the header it goes back.
+                    child: GestureDetector(
+                      onTap: t > 0 ? widget.onClosePanel : null,
+                      child: cover,
+                    ),
+                  ),
+                ),
                 if (under > 0 && !isLive)
                   Positioned(
                     key: const ValueKey('title'),
@@ -557,29 +571,6 @@ class _PlaybackStageState extends State<_PlaybackStage>
                     height: _headerSize,
                     child: Opacity(opacity: beside, child: headerTitle),
                   ),
-                Positioned(
-                  key: const ValueKey('artwork'),
-                  left: art.left,
-                  top: art.top,
-                  child: Transform.scale(
-                    scale: scale,
-                    alignment: Alignment.topLeft,
-                    // Same tree in both states, so the artwork keeps
-                    // its state; as the header it goes back.
-                    child: GestureDetector(
-                      onTap: t > 0 ? widget.onClosePanel : null,
-                      child: ClipRect(
-                        clipBehavior: clipAtTitle ? Clip.hardEdge : Clip.none,
-                        clipper: clipAtTitle
-                            ? _ArtworkBottomClip(
-                                (stageHeight - _titleHeight - art.top) / scale,
-                              )
-                            : null,
-                        child: cover,
-                      ),
-                    ),
-                  ),
-                ),
               ],
             );
           },
@@ -600,25 +591,6 @@ class _PlaybackStageState extends State<_PlaybackStage>
       ],
     );
   }
-}
-
-/// Keep perspective and shadow overflow away from the desktop song title.
-class _ArtworkBottomClip extends CustomClipper<Rect> {
-  const _ArtworkBottomClip(this.bottom);
-
-  final double bottom;
-
-  @override
-  Rect getClip(Size size) => Rect.fromLTRB(
-    -size.width,
-    -size.height,
-    size.width * 2,
-    max(-size.height, bottom),
-  );
-
-  @override
-  bool shouldReclip(_ArtworkBottomClip oldClipper) =>
-      bottom != oldClipper.bottom;
 }
 
 /// Wide listening stage: cover and transport beside lyrics or queue
