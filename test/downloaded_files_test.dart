@@ -51,6 +51,30 @@ void main() {
     expect(FilePaths.isOwnDownload('/data/custom-other/x.m4a'), isFalse);
   });
 
+  test('one file that cannot be deleted does not keep the others', () async {
+    final root = await Directory.systemTemp.createTemp('musify_downloads');
+    addTearDown(() => root.delete(recursive: true));
+    downloadsDirPath = root.path;
+    applicationDirPath = root.path;
+    final tracks = Directory('${root.path}/${FilePaths.tracksDir}')
+      ..createSync();
+    final locked = Directory('${root.path}/locked')..createSync();
+    final stuck = File('${locked.path}/aaaaaaaaaaa.m4a')..writeAsStringSync('');
+    final swept = File('${tracks.path}/dQw4w9WgXcQ.m4a')..writeAsStringSync('');
+    await Process.run('chmod', ['555', locked.path]);
+    addTearDown(() => Process.run('chmod', ['755', locked.path]));
+
+    await expectLater(
+      FilePaths.deleteDownloadedFiles([
+        {'ytid': 'aaaaaaaaaaa', 'audioPath': stuck.path},
+      ]),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    expect(stuck.existsSync(), isTrue);
+    expect(swept.existsSync(), isFalse);
+  }, skip: Platform.isWindows);
+
   test('deleteDownloadedFiles removes ours and keeps the user files', () async {
     final root = await Directory.systemTemp.createTemp('musify_downloads');
     addTearDown(() => root.delete(recursive: true));

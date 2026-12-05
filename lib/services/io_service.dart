@@ -145,10 +145,18 @@ class FilePaths {
       }
     }
 
+    // One locked file must not leave the others behind.
+    Object? firstError;
+    StackTrace? firstStack;
     for (final path in paths) {
-      final file = File(path);
-      if (await canDeleteDownload(path)) await file.delete();
+      try {
+        if (await canDeleteDownload(path)) await File(path).delete();
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStack ??= stackTrace;
+      }
     }
+    if (firstError != null) Error.throwWithStackTrace(firstError, firstStack!);
   }
 
   // Ensure directories exist
