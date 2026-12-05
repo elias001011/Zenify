@@ -28,7 +28,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/utilities/artwork_provider.dart';
 
-/// The most vivid colour of an artwork, for the dynamic background.
+/// The most vivid colour of an artwork, for the dynamic background; a grey
+/// one for artwork without colour.
 ///
 /// Artworks are read at 24×24, so this costs next to nothing, and every
 /// result (including "no colour") is cached for the session.
@@ -109,10 +110,13 @@ class ArtworkColors {
   /// lifts the result so it reads as a glow on black or white.
   @visibleForTesting
   static Color? vividColor(List<int> pixels) {
-    var r = 0.0, g = 0.0, b = 0.0, total = 0.0;
+    var r = 0.0, g = 0.0, b = 0.0, total = 0.0, light = 0.0;
+    var seen = 0;
     for (var i = 0; i + 3 < pixels.length; i += 4) {
       if (pixels[i + 3] < 128) continue;
       final red = pixels[i], green = pixels[i + 1], blue = pixels[i + 2];
+      light += (red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255;
+      seen++;
       final high = max(red, max(green, blue));
       final delta = high - min(red, min(green, blue));
       // saturation² × value, without constructing an HSV object per pixel.
@@ -131,8 +135,16 @@ class ArtworkColors {
         (b / total).round(),
       ),
     );
-    // Grey artwork has no colour worth spreading.
-    if (average.saturation < 0.12) return null;
+    // Grey artwork glows grey, as light as the artwork is, not in the app's
+    // colour; a dark one still gets enough to read as a glow.
+    if (average.saturation < 0.12) {
+      return HSVColor.fromAHSV(
+        1,
+        0,
+        0,
+        (light / seen).clamp(0.5, 0.85),
+      ).toColor();
+    }
     return average
         .withSaturation(average.saturation.clamp(0.45, 0.9))
         .withValue(average.value.clamp(0.6, 0.95))

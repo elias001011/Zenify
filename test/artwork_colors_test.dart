@@ -29,13 +29,24 @@ void main() {
     expect(hsv.value, greaterThanOrEqualTo(0.6));
   });
 
-  test('grey artwork has no glow colour', () {
+  test('grey artwork glows grey, not in the app colour', () {
     final pixels = _pixels([
       for (var i = 0; i < 50; i++) const Color(0xFF808080),
       for (var i = 0; i < 50; i++) const Color(0xFF101010),
     ]);
 
-    expect(ArtworkColors.vividColor(pixels), isNull);
+    final color = ArtworkColors.vividColor(pixels)!;
+    final hsv = HSVColor.fromColor(color);
+    expect(hsv.saturation, 0);
+    expect(hsv.value, inInclusiveRange(0.5, 0.85));
+
+    final black = _pixels([
+      for (var i = 0; i < 100; i++) const Color(0xFF050505),
+    ]);
+    expect(
+      HSVColor.fromColor(ArtworkColors.vividColor(black)!).value,
+      closeTo(0.5, 0.01),
+    );
   });
 
   test('transparent pixels are ignored', () {
