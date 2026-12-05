@@ -557,7 +557,7 @@ Future<String?> initialisation() async {
     unawaited(
       keepLocalFileCopies()
           .then((_) => loadLocalFileArtwork())
-          .then((_) => removeUnlistedLocalCopies()),
+          .then((_) => removeLocalFileLeftovers()),
     );
 
     // Nothing else removes cache entries nobody asks for again.
@@ -725,7 +725,19 @@ Future<String?> initialisation() async {
     await installConfig.applyDownloadsDir(log: logger.log);
     await DownloadsLocation.initialise();
     await FilePaths.ensureDirectoriesExist();
-    await offlinePlaylistService.validateStoredPlaylists();
+    // The first frame does not wait for one file check per offline song.
+    unawaited(
+      offlinePlaylistService.validateStoredPlaylists().catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        logger.log(
+          'Could not check offline playlists',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }),
+    );
   } catch (e, stackTrace) {
     logger.log(
       'Failed to create application directories',

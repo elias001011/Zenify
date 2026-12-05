@@ -384,27 +384,65 @@ List<Map>? _storedFiles() {
   return null;
 }
 
-/// Deletes the copies in the app's storage that no entry points to: what a
-/// removal could not delete (Windows keeps a playing file open) and what an
-/// interrupted copy left behind. A list that could not be read deletes
-/// nothing.
-Future<void> removeUnlistedLocalCopies() => _serialized(() async {
+/// Finishes what a removal or an import left behind: the copies a removal
+/// could not delete (Windows keeps a playing file open) and the temporary
+/// files of an interrupted copy. A finished copy is never deleted just
+/// because the list does not name it, so a list that was lost or could not be
+/// read costs the user no file.
+Future<void> removeLocalFileLeftovers() => _serialized(() async {
   final stored = _storedFiles();
-  if (stored == null || stored.any((entry) => _audioPath(entry) == null)) {
-    return;
-  }
   final directory = _storageDirectory();
+  if (stored != null && Hive.box('userNoBackup').get(_pendingKey) != null) {
+    final listed = _ownedCopyKeys(stored);
+    final stillPending = <String>[];
+    for (final path in _pendingDeletes()) {
+      final key = FilePaths.pathKey(path);
+      if (!_isKeptCopy(path) ||
+          listed.contains(key) ||
+          _awaitingUndo.contains(key)) {
+        continue;
+      }
+      await _deleteQuietly(File(path));
+      if (await File(path).exists()) stillPending.add(path);
+    }
+    await _savePendingDeletes(stillPending);
+  }
   if (!await directory.exists()) return;
-  final listed = _ownedCopyKeys(stored);
   await for (final entity in directory.list(followLinks: false)) {
-    final key = FilePaths.pathKey(entity.path);
-    if (entity is File &&
-        !listed.contains(key) &&
-        !_awaitingUndo.contains(key)) {
+    if (entity is File && entity.path.endsWith('.part')) {
       await _deleteQuietly(entity);
     }
   }
 });
+
+const _pendingKey = 'localFilesPendingDelete';
+
+List<String> _pendingDeletes() {
+  try {
+    final raw = Hive.box('userNoBackup').get(_pendingKey);
+    if (raw is List)
+      return [
+        for (final path in raw)
+          if (path is String) path,
+      ];
+  } catch (_) {
+    // A broken note means nothing is pending.
+  }
+  return const [];
+}
+
+Future<void> _savePendingDeletes(List<String> paths) async {
+  try {
+    final box = Hive.box('userNoBackup');
+    if (paths.isEmpty) {
+      await box.delete(_pendingKey);
+    } else {
+      await box.put(_pendingKey, paths);
+    }
+  } catch (_) {
+    // The next start tries again from what is on disk.
+  }
+}
 
 String _baseName(String path) => path.split(RegExp(r'[\\/]')).last;
 
@@ -494,8 +532,12 @@ Future<void> _deleteUnusedCopy(Map file, List<Map> listed) async {
   if (path != null &&
       _isKeptCopy(path) &&
       !_ownedCopyKeys(listed).contains(FilePaths.pathKey(path))) {
-    await _deleteQuietly(File(path));
-    await _deleteQuietly(File(_coverPath(path)));
+    for (final target in [path, _coverPath(path)]) {
+      await _deleteQuietly(File(target));
+      if (await File(target).exists()) {
+        await _savePendingDeletes({..._pendingDeletes(), target}.toList());
+      }
+    }
   }
 }
 

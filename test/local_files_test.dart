@@ -215,29 +215,40 @@ void main() {
     },
   );
 
-  test('copies no entry points to are deleted, listed ones are kept', () async {
-    await addLocalFiles([makeFile('listed.mp3', 'listed song')]);
-    final kept = File(localFiles.value.single['audioPath'].toString());
-    final stray = File('${kept.parent.path}/stray.mp3')
-      ..writeAsStringSync('left behind');
-    final partial = File('${kept.parent.path}/half.mp3.123.part')
-      ..writeAsStringSync('cut off');
+  test(
+    'startup deletes only what a removal left pending and temp files',
+    () async {
+      await addLocalFiles([makeFile('listed.mp3', 'listed song')]);
+      final kept = File(localFiles.value.single['audioPath'].toString());
+      final stray = File('${kept.parent.path}/stray.mp3')
+        ..writeAsStringSync('left behind');
+      final pending = File('${kept.parent.path}/pending.mp3')
+        ..writeAsStringSync('a removal could not delete it');
+      final partial = File('${kept.parent.path}/half.mp3.123.part')
+        ..writeAsStringSync('cut off');
+      await Hive.box('userNoBackup')
+          .put('localFilesPendingDelete', [pending.path, kept.path]);
 
-    await removeUnlistedLocalCopies();
+      await removeLocalFileLeftovers();
 
-    expect(kept.existsSync(), isTrue);
-    expect(stray.existsSync(), isFalse);
-    expect(partial.existsSync(), isFalse);
-  });
+      expect(kept.existsSync(), isTrue, reason: 'it is listed');
+      expect(stray.existsSync(), isTrue, reason: 'nobody left it pending');
+      expect(pending.existsSync(), isFalse);
+      expect(partial.existsSync(), isFalse);
+      expect(Hive.box('userNoBackup').get('localFilesPendingDelete'), isNull);
+    },
+  );
 
-  test('an unreadable list deletes nothing', () async {
+  test('a lost or unreadable list deletes no finished copy', () async {
     await addLocalFiles([makeFile('safe.mp3', 'safe song')]);
     final kept = File(localFiles.value.single['audioPath'].toString());
     await Hive.box('userNoBackup').put('localFiles', 'broken');
     localFiles.value = [];
+    await removeLocalFileLeftovers();
+    expect(kept.existsSync(), isTrue);
 
-    await removeUnlistedLocalCopies();
-
+    await Hive.box('userNoBackup').delete('localFiles');
+    await removeLocalFileLeftovers();
     expect(kept.existsSync(), isTrue);
   });
 
