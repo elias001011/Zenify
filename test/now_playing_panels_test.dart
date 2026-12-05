@@ -67,6 +67,14 @@ class _Handler extends MusifyAudioHandler {
   }
 
   @override
+  Future<void> removeFromQueueById(String entry) async {
+    final index = songs.value.indexWhere(
+      (song) => song['queueEntryId'] == entry,
+    );
+    if (index != -1) await removeFromQueue(index);
+  }
+
+  @override
   Future<void> reorderQueueById(String entry, int index) async {
     reordered = entry;
     reorderedTo = index;

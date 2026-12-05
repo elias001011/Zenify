@@ -1947,6 +1947,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
+  /// Removes the entry the user swiped, wherever it is by now: the queue may
+  /// have changed since the list on screen was drawn.
+  Future<void> removeFromQueueById(String queueEntryId) async {
+    final index = _queueList.indexWhere(
+      (song) => _queueEntryIds.ensureId(song) == queueEntryId,
+    );
+    if (index != -1) await removeFromQueue(index);
+  }
+
   Future<void> removeFromQueue(int index) async {
     try {
       if (index < 0 || index >= _queueList.length) return;

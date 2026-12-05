@@ -352,11 +352,16 @@ class _QueueWidgetState extends State<QueueWidget> {
                   _queueEntryKey(item, _queue.indexOf(item)) == queueEntryId,
             );
             if (actualIndex == -1) return;
+            final entryId = _queue[actualIndex]['queueEntryId']?.toString();
             setState(() {
               _isDismissing = false;
               _queue.removeAt(actualIndex);
             });
-            audioHandler.removeFromQueue(actualIndex);
+            if (entryId != null) {
+              unawaited(audioHandler.removeFromQueueById(entryId));
+            } else {
+              unawaited(audioHandler.removeFromQueue(actualIndex));
+            }
           },
         );
       },
