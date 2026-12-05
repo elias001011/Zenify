@@ -52,4 +52,27 @@ void main() {
   test('transparent pixels are ignored', () {
     expect(ArtworkColors.vividColor([255, 0, 0, 0]), isNull);
   });
+
+  test('opposite colours glow in the stronger one, not grey', () {
+    final pixels = _pixels([
+      for (var i = 0; i < 60; i++) const Color(0xFFE53935),
+      for (var i = 0; i < 40; i++) const Color(0xFF39E5E1),
+    ]);
+    final hsv = HSVColor.fromColor(ArtworkColors.vividColor(pixels)!);
+    expect(
+      hsv.hue,
+      closeTo(HSVColor.fromColor(const Color(0xFFE53935)).hue, 4),
+    );
+    expect(hsv.saturation, greaterThanOrEqualTo(0.45));
+  });
+
+  test('a faint tint still glows in its colour', () {
+    final pixels = _pixels([
+      for (var i = 0; i < 100; i++) const Color(0xFF8A7B6A),
+    ]);
+    expect(
+      HSVColor.fromColor(ArtworkColors.vividColor(pixels)!).saturation,
+      greaterThanOrEqualTo(0.45),
+    );
+  });
 }

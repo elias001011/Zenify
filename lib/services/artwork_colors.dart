@@ -38,6 +38,10 @@ class ArtworkColors {
 
   static const _sampleSize = 24;
   static const _maxEntries = 400;
+  static const _hues = 12;
+
+  /// Mean vividness per pixel under which an artwork counts as grey.
+  static const _greyBelow = 0.01;
 
   /// What a read that failed (no network, a missing file) answers: not kept,
   /// so the next ask tries again.
@@ -106,11 +110,15 @@ class ArtworkColors {
     return completer.future;
   }
 
-  /// Averages the RGBA [pixels] weighted by how vivid each one is, then
-  /// lifts the result so it reads as a glow on black or white.
+  /// The colour of the strongest hue of the RGBA [pixels], weighted by how
+  /// vivid each one is, then lifted so it reads as a glow on black or white.
+  /// Averaging every hue would turn a cover of opposite colours into grey.
   @visibleForTesting
   static Color? vividColor(List<int> pixels) {
-    var r = 0.0, g = 0.0, b = 0.0, total = 0.0, light = 0.0;
+    // Twelve hues of 30°: weight and colour sum of each.
+    final weights = List<double>.filled(_hues, 0);
+    final sums = List.generate(_hues, (_) => List<double>.filled(3, 0));
+    var vivid = 0.0, light = 0.0;
     var seen = 0;
     for (var i = 0; i + 3 < pixels.length; i += 4) {
       if (pixels[i + 3] < 128) continue;
@@ -119,25 +127,25 @@ class ArtworkColors {
       seen++;
       final high = max(red, max(green, blue));
       final delta = high - min(red, min(green, blue));
+      if (delta == 0) continue;
       // saturation² × value, without constructing an HSV object per pixel.
-      final weight = (high == 0 ? 0 : delta * delta / (high * 255)) + 0.002;
-      r += pixels[i] * weight;
-      g += pixels[i + 1] * weight;
-      b += pixels[i + 2] * weight;
-      total += weight;
+      final weight = delta * delta / (high * 255);
+      vivid += weight;
+      final sextant = high == red
+          ? (green - blue) / delta
+          : high == green
+          ? (blue - red) / delta + 2
+          : (red - green) / delta + 4;
+      final hue = ((sextant * 2).floor() % _hues + _hues) % _hues;
+      weights[hue] += weight;
+      sums[hue][0] += red * weight;
+      sums[hue][1] += green * weight;
+      sums[hue][2] += blue * weight;
     }
-    if (total == 0) return null;
-    final average = HSVColor.fromColor(
-      Color.fromARGB(
-        255,
-        (r / total).round(),
-        (g / total).round(),
-        (b / total).round(),
-      ),
-    );
-    // Grey artwork glows grey, as light as the artwork is, not in the app's
+    if (seen == 0) return null;
+    // Next to no colour: grey, as light as the artwork is, not in the app's
     // colour; a dark one still gets enough to read as a glow.
-    if (average.saturation < 0.12) {
+    if (vivid / seen < _greyBelow) {
       return HSVColor.fromAHSV(
         1,
         0,
@@ -145,6 +153,34 @@ class ArtworkColors {
         (light / seen).clamp(0.5, 0.85),
       ).toColor();
     }
+    // The strongest hue with its neighbours, so one shade split across two
+    // of the twelve still counts whole.
+    var best = 0, bestWeight = -1.0;
+    for (var hue = 0; hue < _hues; hue++) {
+      final weight =
+          weights[hue] +
+          weights[(hue + 1) % _hues] +
+          weights[(hue + _hues - 1) % _hues];
+      if (weight > bestWeight) {
+        best = hue;
+        bestWeight = weight;
+      }
+    }
+    var r = 0.0, g = 0.0, b = 0.0;
+    for (final hue in [best - 1, best, best + 1]) {
+      final sum = sums[(hue + _hues) % _hues];
+      r += sum[0];
+      g += sum[1];
+      b += sum[2];
+    }
+    final average = HSVColor.fromColor(
+      Color.fromARGB(
+        255,
+        (r / bestWeight).round(),
+        (g / bestWeight).round(),
+        (b / bestWeight).round(),
+      ),
+    );
     return average
         .withSaturation(average.saturation.clamp(0.45, 0.9))
         .withValue(average.value.clamp(0.6, 0.95))
