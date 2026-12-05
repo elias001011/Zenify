@@ -184,66 +184,72 @@ Future<String> _finishCopy(_StagedCopy copy, String extension) async {
 /// another extension, is added once and copied once; a song already in the
 /// list is not a failure. Files that are not audio, or cannot be read or
 /// copied, are counted as failed.
-Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
-    _serialized(() async {
-      final updated = List<Map>.of(localFiles.value);
-      final known = {
-        for (var index = 0; index < updated.length; index++)
-          _digestKey(updated[index]): index,
-      };
-      var added = 0;
-      var failed = 0;
-      for (final path in paths) {
-        final extension = _audioExtensionOf(path);
-        if (extension == null) {
-          failed++;
-          continue;
-        }
-        _StagedCopy? staged;
-        try {
-          staged = await _stageLocalCopy(path);
-          final key = staged.digest;
-          final index = known[key];
-          final existing = index == null ? null : updated[index];
-          final previousPath = existing == null ? null : _audioPath(existing);
-          if (previousPath != null && await File(previousPath).exists()) {
-            continue;
-          }
+Future<({int added, int failed})> addLocalFiles(
+  Iterable<String> paths,
+) => _serialized(() async {
+  final updated = List<Map>.of(localFiles.value);
+  final known = {
+    for (var index = 0; index < updated.length; index++)
+      _digestKey(updated[index]): index,
+  };
+  final added = <Map>[];
+  var failed = 0;
+  for (final path in paths) {
+    final extension = _audioExtensionOf(path);
+    if (extension == null) {
+      failed++;
+      continue;
+    }
+    _StagedCopy? staged;
+    try {
+      staged = await _stageLocalCopy(path);
+      final key = staged.digest;
+      final index = known[key];
+      final existing = index == null ? null : updated[index];
+      final previousPath = existing == null ? null : _audioPath(existing);
+      if (previousPath != null && await File(previousPath).exists()) {
+        continue;
+      }
 
-          final copy = await _finishCopy(staged, extension);
-          final name = _baseName(path);
-          final entry = {
-            'ytid': '$localSongPrefix$key',
-            'digest': key,
-            'title': name.substring(0, name.lastIndexOf('.')),
-            'artist': '',
-            ...?existing,
-            'audioPath': copy,
-            'hasLocalArtwork': await compute(_extractCover, copy),
-          };
-          if (index == null) {
-            known[key] = updated.length;
-            updated.add(entry);
-          } else {
-            updated[index] = entry;
-          }
-          added++;
-        } catch (_) {
-          failed++;
-        } finally {
-          if (staged != null) await _deleteQuietly(File(staged.path));
-        }
+      final copy = await _finishCopy(staged, extension);
+      final name = _baseName(path);
+      final entry = {
+        'ytid': '$localSongPrefix$key',
+        'digest': key,
+        'title': name.substring(0, name.lastIndexOf('.')),
+        'artist': '',
+        ...?existing,
+        'audioPath': copy,
+        'hasLocalArtwork': await compute(_extractCover, copy),
+      };
+      if (index == null) {
+        known[key] = updated.length;
+        updated.add(entry);
+      } else {
+        updated[index] = entry;
       }
-      if (added > 0) {
-        try {
-          await Hive.box('userNoBackup').put(_storageKey, updated);
-          localFiles.value = updated;
-        } catch (_) {
-          return (added: 0, failed: failed + added);
-        }
+      added.add(entry);
+    } catch (_) {
+      failed++;
+    } finally {
+      if (staged != null) await _deleteQuietly(File(staged.path));
+    }
+  }
+  if (added.isNotEmpty) {
+    try {
+      await Hive.box('userNoBackup').put(_storageKey, updated);
+      localFiles.value = updated;
+    } catch (_) {
+      // Nothing lists these copies, and the startup cleanup will not find them.
+      for (final file in added) {
+        final path = file['audioPath']?.toString() ?? '';
+        if (_isKeptCopy(path)) await _deleteQuietly(File(path));
       }
-      return (added: added, failed: failed);
-    });
+      return (added: 0, failed: failed + added.length);
+    }
+  }
+  return (added: added.length, failed: failed);
+});
 
 /// The entry of the local file [id], including ids saved in older queues.
 Map? localFileById(String id) {

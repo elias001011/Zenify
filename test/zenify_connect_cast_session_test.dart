@@ -5,6 +5,9 @@ import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/services/zenify_connect_service.dart';
+import 'package:musify/utilities/mediaitem.dart';
+
+import 'support/app_harness.dart';
 
 class _Transport implements ZenifyConnectService {
   List<Map<String, dynamic>> tracks = [];
@@ -77,6 +80,7 @@ class _Transport implements ZenifyConnectService {
 }
 
 void main() {
+  useAppSettings(inMemory: true);
   const peer = ZenifyConnectPeer(
     id: 'peer',
     name: 'Desktop',
@@ -144,6 +148,44 @@ void main() {
       ZenifyConnectCommand.seek,
       ZenifyConnectCommand.stop,
     ]);
+  });
+
+  test('a song of the listening recap goes to the other device', () async {
+    // As the recap stores it: empty strings for what it never saw.
+    final recapSong = {
+      'id': 'entry-9',
+      'ytid': 'abcdefghijk',
+      'title': 'Recap song',
+      'artist': 'Recap artist',
+      'image': '',
+      'lowResImage': '',
+      'highResImage': '',
+      'artworkPath': '',
+      'artWorkPath': '',
+      'seconds': 600,
+      'playCount': 4,
+      'lastPlayed': '2026-12-01T10:00:00.000',
+      'duration': 215,
+    };
+    final item = mapToMediaItem(recapSong);
+    expect(ZenifyConnectCastSession.supports(item), isTrue);
+
+    final transport = _Transport();
+    final session = ZenifyConnectCastSession(
+      peer,
+      transport,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    await session.loadQueue([item], item, from: Duration.zero, playing: true);
+    expect(transport.tracks.single, {
+      'ytid': 'abcdefghijk',
+      'title': 'Recap song',
+      'artist': 'Recap artist',
+      'album': null,
+      'duration': 215,
+    });
   });
 
   test('disconnect cancels a handoff before its response arrives', () async {
