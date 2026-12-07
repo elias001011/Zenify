@@ -38,6 +38,7 @@ import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/screens/local_sync_page.dart';
 import 'package:musify/services/audio_levels.dart';
 import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/desktop_window_service.dart';
 import 'package:musify/services/download_manager.dart';
@@ -162,6 +163,12 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
             : null,
         approveOutgoing: enabled
             ? (request) => _approveConnectPairing(request, incoming: false)
+            : null,
+        onSwapRequested: enabled
+            ? (peer) => CastManager.instance.connectZenify(peer).then((_) {})
+            : null,
+        onTakeoverFromPeer: enabled
+            ? () => CastManager.activeSession?.releaseForSwap() ?? Future.value()
             : null,
       );
     } catch (error, stackTrace) {

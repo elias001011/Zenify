@@ -13,6 +13,7 @@ class ZenifyConnectCastSession extends CastSession {
     this._service, {
     required this.onEntryChanged,
     this.onTrackCompleted,
+    this.onVolumeChanged,
     this._speed = 1,
     this._repeat = AudioServiceRepeatMode.none,
   }) : super(deviceFor(peer));
@@ -21,6 +22,7 @@ class ZenifyConnectCastSession extends CastSession {
   final void Function(ZenifyConnectCastSession, String) onEntryChanged;
   final void Function(ZenifyConnectCastSession, {required bool queueEnded})?
   onTrackCompleted;
+  final void Function(ZenifyConnectCastSession, double)? onVolumeChanged;
   final ZenifyConnectService _service;
 
   static final _youtubeId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -58,8 +60,12 @@ class ZenifyConnectCastSession extends CastSession {
   double _speed;
   AudioServiceRepeatMode _repeat;
   double? _receiverSpeed;
+  double? _receiverVolume;
+  double? _pendingVolume;
+  bool _volumeSendScheduled = false;
 
   double get playbackSpeed => _receiverSpeed ?? 1.0;
+  double? get remoteVolume => _receiverVolume;
 
   Future<void> _commandTail = Future.value();
 
@@ -104,6 +110,19 @@ class ZenifyConnectCastSession extends CastSession {
     return (tracks, index - offset);
   }
 
+  static String? _remoteCover(MediaItem item) {
+    for (final candidate in [
+      item.extras?['highResImage'],
+      item.artUri?.toString(),
+      item.extras?['lowResImage'],
+    ]) {
+      if (candidate is String && candidate.startsWith('https://')) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   List<Map<String, dynamic>> _encodeQueue(List<MediaItem> tracks) => [
     for (final item in tracks)
       {
@@ -111,7 +130,7 @@ class ZenifyConnectCastSession extends CastSession {
         'title': item.title,
         'artist': item.artist,
         'album': item.album,
-        if (item.artUri case final cover?) 'image': cover.toString(),
+        if (_remoteCover(item) case final cover?) 'image': cover,
         if (item.duration case final length?) 'duration': length.inSeconds,
       },
   ];
@@ -251,6 +270,12 @@ class ZenifyConnectCastSession extends CastSession {
     _completedTracks = reply.completedTracks;
     queueEnded = reply.queueEnded;
     _receiverSpeed = reply.speed;
+    if (reply.volume case final vol?) {
+      if (_receiverVolume != vol) {
+        _receiverVolume = vol;
+        onVolumeChanged?.call(this, vol);
+      }
+    }
     final index = reply.index;
     if (index >= 0 && index < _queue.length) {
       final entry = _queue[index];
@@ -335,13 +360,49 @@ class ZenifyConnectCastSession extends CastSession {
     }
   }
 
+  /// Asks the receiver to take over as controller and cast back here.
+  Future<void> swap() async {
+    _closed = true;
+    _polling?.cancel();
+    try {
+      await _commandTail;
+      await _service.swap(peer);
+    } finally {
+      _service.releaseOutgoingSession(peer);
+      stateMachine.transitionTo(SessionState.disconnected);
+    }
+  }
+
+  /// Releases this session locally without sending Stop to the receiver.
+  void detachWithoutStop() {
+    _closed = true;
+    _polling?.cancel();
+    _service.releaseOutgoingSession(peer);
+    stateMachine.transitionTo(SessionState.disconnected);
+  }
+
   @override
   Future<void> loadMedia(CastMedia media) async =>
       throw UnsupportedError('Zenify Connect expects a queue');
 
   @override
-  Future<void> setVolume(double volume) async =>
-      throw UnsupportedError('Zenify Connect does not control device volume');
+  Future<void> setVolume(double volume) {
+    final clamped = volume.clamp(0.0, 1.0);
+    _receiverVolume = clamped;
+    _pendingVolume = clamped;
+    onVolumeChanged?.call(this, clamped);
+    if (_volumeSendScheduled) return _commandTail;
+    _volumeSendScheduled = true;
+    return _run(() async {
+      while (!_closed) {
+        final target = _pendingVolume;
+        _pendingVolume = null;
+        if (target == null) break;
+        final reply = await _service.setVolume(peer, target);
+        if (!_closed && _pendingVolume == null) _apply(reply);
+      }
+    }).whenComplete(() => _volumeSendScheduled = false);
+  }
 
   @override
   Future<void> setSubtitle(CastSubtitle? subtitle) async =>

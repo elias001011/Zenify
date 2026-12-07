@@ -74,8 +74,14 @@ void main() {
       expect(handler.received.single['audioPath'], isNull);
       expect(
         handler.received.single['highResImage'],
-        'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+        'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
       );
+      final afterVolume = await playback.setVolume(
+        0.45,
+        stillValid: () => true,
+      );
+      expect(handler.localVolume, closeTo(0.45, 0.001));
+      expect(afterVolume.volume, closeTo(0.45, 0.001));
       await playback.control(
         ZenifyConnectCommand.pause,
         stillValid: () => true,

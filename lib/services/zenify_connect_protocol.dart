@@ -157,9 +157,10 @@ List<Map<String, dynamic>> _queue(Object? value) {
   return [for (final entry in value) _track(_jsonObject(entry))];
 }
 
-/// A cover the receiver may fetch: https, on a host YouTube serves covers from.
+/// A cover the receiver may fetch: https, on a host YouTube or Spotify serves
+/// covers from.
 String? _coverUrl(Object? value) {
-  if (value is! String || value.length > 300) return null;
+  if (value is! String || value.length > 512) return null;
   final uri = Uri.tryParse(value);
   if (uri == null ||
       uri.scheme != 'https' ||
@@ -168,7 +169,13 @@ String? _coverUrl(Object? value) {
     return null;
   }
   final host = uri.host.toLowerCase();
-  const hosts = ['googleusercontent.com', 'ggpht.com', 'ytimg.com'];
+  const hosts = [
+    'googleusercontent.com',
+    'ggpht.com',
+    'ytimg.com',
+    'img.youtube.com',
+    'i.scdn.co',
+  ];
   return hosts.any((known) => host == known || host.endsWith('.$known'))
       ? value
       : null;

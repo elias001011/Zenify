@@ -31,7 +31,6 @@ import 'package:musify/services/settings_manager.dart' show offlineMode;
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/utilities/flutter_toast.dart';
-import 'package:musify/utilities/formatter.dart';
 
 /// Opens the dialog to cast the song that is playing to a TV or a speaker on
 /// the network: the devices it finds, and the controls of the one that has
@@ -291,40 +290,7 @@ class _DeviceTile extends StatelessWidget {
   }
 }
 
-/// Where the device is in the song, in seconds. It seeks once, when the thumb
-/// is let go: a device is asked over the network, not on every pixel.
-class _SeekBar extends StatefulWidget {
-  const _SeekBar({required this.at, required this.total});
-
-  final int at;
-  final int total;
-
-  @override
-  State<_SeekBar> createState() => _SeekBarState();
-}
-
-class _SeekBarState extends State<_SeekBar> {
-  double? _dragging;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.total > 0;
-    return Slider(
-      value: (_dragging ?? widget.at.toDouble()).clamp(
-        0.0,
-        enabled ? widget.total.toDouble() : 1.0,
-      ),
-      max: enabled ? widget.total.toDouble() : 1,
-      onChanged: enabled ? (value) => setState(() => _dragging = value) : null,
-      onChangeEnd: (value) {
-        setState(() => _dragging = null);
-        unawaited(CastManager.instance.seek(Duration(seconds: value.round())));
-      },
-    );
-  }
-}
-
-/// The device that has the song: play or pause, where it is, and stop.
+/// The device that has the song: swap direction (for Zenify Connect) or stop.
 class _ActiveDevice extends StatelessWidget {
   const _ActiveDevice({required this.device});
 
@@ -356,69 +322,29 @@ class _ActiveDevice extends StatelessWidget {
                   color: scheme.onSecondaryContainer,
                 ),
               ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  ValueListenableBuilder<SessionState?>(
-                    valueListenable: cast.state,
-                    builder: (context, _, __) {
-                      final playing = cast.isPlaying;
-                      return IconButton(
-                        mouseCursor: WidgetStateMouseCursor.clickable,
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 36,
-                        ),
-                        onPressed: cast.togglePlay,
-                        tooltip: playing ? l10n.pause : l10n.play,
-                        icon: Icon(
-                          playing
-                              ? FluentIcons.pause_24_filled
-                              : FluentIcons.play_24_filled,
-                          color: scheme.onSecondaryContainer,
-                        ),
-                      );
-                    },
-                  ),
-                  Expanded(
-                    child: ListenableBuilder(
-                      listenable: Listenable.merge([
-                        cast.position,
-                        cast.duration,
-                      ]),
-                      builder: (context, _) {
-                        final total = cast.duration.value.inSeconds;
-                        final at = cast.position.value.inSeconds.clamp(
-                          0,
-                          total,
-                        );
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: _SeekBar(at: at, total: total),
-                            ),
-                            Text(
-                              formatDuration(at),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSecondaryContainer,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: TextButton.icon(
-                  onPressed: cast.disconnect,
-                  icon: const Icon(FluentIcons.dismiss_circle_24_regular),
-                  label: Text(l10n.castStop),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 4,
+                  children: [
+                    if (cast.isZenifyConnect)
+                      TextButton.icon(
+                        onPressed: () async {
+                          final ok = await cast.swapZenifyConnect();
+                          if (!ok && context.mounted) {
+                            showToast(context, l10n.castFailed);
+                          }
+                        },
+                        icon: const Icon(FluentIcons.arrow_swap_24_regular),
+                        label: Text(l10n.castSwap),
+                      ),
+                    TextButton.icon(
+                      onPressed: cast.disconnect,
+                      icon: const Icon(FluentIcons.dismiss_circle_24_regular),
+                      label: Text(l10n.castStop),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -429,7 +355,7 @@ class _ActiveDevice extends StatelessWidget {
   }
 }
 
-/// Another device plays on this one: it can be ended from here as well.
+/// Another device plays on this one: it can be swapped or ended from here.
 class _IncomingController extends StatelessWidget {
   const _IncomingController({required this.name});
 
@@ -439,6 +365,7 @@ class _IncomingController extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n!;
     final scheme = Theme.of(context).colorScheme;
+    final peer = ZenifyConnectService.instance.incomingControllerPeer;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: DecoratedBox(
@@ -462,12 +389,31 @@ class _IncomingController extends StatelessWidget {
               ),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: TextButton.icon(
-                  onPressed: () => unawaited(
-                    ZenifyConnectService.instance.stopReceiverSession(),
-                  ),
-                  icon: const Icon(FluentIcons.dismiss_circle_24_regular),
-                  label: Text(l10n.castStop),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 4,
+                  children: [
+                    if (peer != null)
+                      TextButton.icon(
+                        onPressed: () async {
+                          final result = await CastManager.instance
+                              .swapFromReceiver(peer);
+                          if (result == CastConnectResult.failed &&
+                              context.mounted) {
+                            showToast(context, l10n.castFailed);
+                          }
+                        },
+                        icon: const Icon(FluentIcons.arrow_swap_24_regular),
+                        label: Text(l10n.castSwap),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => unawaited(
+                        ZenifyConnectService.instance.stopReceiverSession(),
+                      ),
+                      icon: const Icon(FluentIcons.dismiss_circle_24_regular),
+                      label: Text(l10n.castStop),
+                    ),
+                  ],
                 ),
               ),
             ],

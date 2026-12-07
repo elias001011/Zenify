@@ -130,12 +130,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _playbackRepeatMode == AudioServiceRepeatMode.none &&
       audioPlayer.processingState == ProcessingState.completed;
   double _volumeBeforeMute = 1;
+  double _remoteVolumeBeforeMute = 1;
+  static const _remoteVolumeSteps = 20;
 
   // Volume. The user's choice is kept here (the sleep timer's fade moves it
   // too); the player gets it times the fade between songs.
   final BehaviorSubject<double> _volumeSubject = BehaviorSubject.seeded(
     _savedVolume(),
   );
+  late final BehaviorSubject<double> _effectiveVolumeSubject =
+      BehaviorSubject.seeded(_volumeSubject.value);
   Timer? _volumeSaveTimer;
   double? _pendingVolume;
   Future<void>? _volumeWrite;
@@ -172,7 +176,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   // Timers and sleep-timer state.
   late final _sleepTimer = SleepTimer(
-    readVolume: () => volume,
+    readVolume: () => localVolume,
     writeVolume: _setUserVolume,
     onExpired: () async {
       final command = _sleepTimerCommand;
@@ -267,15 +271,51 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Stream<PositionData> get positionDataStream => _positionDataStream;
 
-  Stream<double> get volumeStream => _volumeSubject.stream;
-  double get volume => _volumeSubject.value;
+  Stream<double> get volumeStream => _effectiveVolumeSubject.stream;
+  double get volume => _effectiveVolumeSubject.value;
+  double get localVolume => _volumeSubject.value;
+
+  void _syncEffectiveVolume() {
+    final cast = CastManager.activeSession;
+    final next = cast != null && cast.isZenifyConnect
+        ? (cast.remoteVolume.value ?? _volumeSubject.value)
+        : _volumeSubject.value;
+    if (!_effectiveVolumeSubject.isClosed &&
+        _effectiveVolumeSubject.value != next) {
+      _effectiveVolumeSubject.add(next);
+    }
+    _syncAndroidPlaybackInfo();
+  }
+
+  void _syncAndroidPlaybackInfo() {
+    if (!isAndroidPlatform || androidPlaybackInfo.isClosed) return;
+    final cast = CastManager.activeSession;
+    final remote = cast != null && cast.isZenifyConnect
+        ? cast.remoteVolume.value
+        : null;
+    final next = remote != null
+        ? RemoteAndroidPlaybackInfo(
+            volumeControlType: AndroidVolumeControlType.absolute,
+            maxVolume: _remoteVolumeSteps,
+            volume: (remote * _remoteVolumeSteps).round().clamp(
+              0,
+              _remoteVolumeSteps,
+            ),
+          )
+        : LocalAndroidPlaybackInfo();
+    if (androidPlaybackInfo.valueOrNull != next) {
+      androidPlaybackInfo.add(next);
+    }
+  }
 
   Future<void> _setUserVolume(double value) {
     _volumeSubject.add(value.clamp(0.0, 1.0));
+    _syncEffectiveVolume();
     return _applyVolume();
   }
 
-  Future<void> _applyVolume() => audioPlayer.setVolume(volume * _songFade.gain);
+  Future<void> _applyVolume() =>
+      audioPlayer.setVolume(localVolume * _songFade.gain);
 
   /// Keeps the fade in step with the player. While a song loads the player
   /// still holds the one before it: the fade waits for the new one.
@@ -1258,7 +1298,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   void notifyCastPlaybackChanged({bool positionOnly = false}) {
     _resumeSeeks.add(null);
     _updatePlaybackState(force: !positionOnly);
+    if (!positionOnly) _syncEffectiveVolume();
   }
+
+  /// Publishes receiver volume changes to the desktop bar and Android system
+  /// volume controls.
+  void notifyCastVolumeChanged() => _syncEffectiveVolume();
 
   void _handleProcessingStateChange(ProcessingState state) {
     try {
@@ -2627,11 +2672,46 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> toggleMute() {
+    final cast = CastManager.activeSession;
+    if (cast != null && cast.isZenifyConnect) {
+      final current = cast.remoteVolume.value ?? volume;
+      if (current > 0) {
+        _remoteVolumeBeforeMute = current;
+        return setVolume(0);
+      }
+      return setVolume(_remoteVolumeBeforeMute);
+    }
     if (volume > 0) {
       _volumeBeforeMute = volume;
       return setVolume(0);
     }
     return setVolume(_volumeBeforeMute);
+  }
+
+  @override
+  Future<void> androidSetRemoteVolume(int volumeIndex) async {
+    final cast = CastManager.activeSession;
+    if (cast == null || !cast.isZenifyConnect) return;
+    final target = (volumeIndex / _remoteVolumeSteps).clamp(0.0, 1.0);
+    await cast.setVolume(target);
+  }
+
+  @override
+  Future<void> androidAdjustRemoteVolume(
+    AndroidVolumeDirection direction,
+  ) async {
+    final cast = CastManager.activeSession;
+    if (cast == null || !cast.isZenifyConnect) return;
+    final current = cast.remoteVolume.value ?? 1.0;
+    final double delta;
+    if (direction == AndroidVolumeDirection.raise) {
+      delta = 1 / _remoteVolumeSteps;
+    } else if (direction == AndroidVolumeDirection.lower) {
+      delta = -1 / _remoteVolumeSteps;
+    } else {
+      return;
+    }
+    await cast.setVolume((current + delta).clamp(0.0, 1.0));
   }
 
   @override
@@ -2669,6 +2749,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> setVolume(double value) async {
+    final cast = CastManager.activeSession;
+    if (cast != null && cast.isZenifyConnect) {
+      await cast.setVolume(value);
+      return;
+    }
+    await setLocalVolume(value);
+  }
+
+  Future<void> setLocalVolume(double value) async {
     try {
       final applying = _setUserVolume(value);
       _saveVolume();
@@ -2687,7 +2776,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   // Once a drag settles; a mute is not kept, so the app never opens silent.
   void _saveVolume() {
-    final chosen = volume;
+    final chosen = localVolume;
     if (chosen <= 0 || !Hive.isBoxOpen('settings')) return;
     _pendingVolume = chosen;
     _volumeSaveTimer?.cancel();

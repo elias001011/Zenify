@@ -82,6 +82,7 @@ class ZenifyConnectState {
     this.completedTracks,
     this.queueEnded = false,
     this.speed,
+    this.volume,
   });
 
   final int index;
@@ -92,6 +93,7 @@ class ZenifyConnectState {
   final int? completedTracks;
   final bool queueEnded;
   final double? speed;
+  final double? volume;
 
   Map<String, dynamic> _toMap() => {
     'index': index,
@@ -102,6 +104,7 @@ class ZenifyConnectState {
     if (completedTracks != null) 'completedTracks': completedTracks,
     if (queueEnded) 'queueEnded': true,
     if (speed != null) 'speed': speed,
+    if (volume != null) 'volume': volume,
   };
 
   static ZenifyConnectState _fromMap(Map<String, dynamic> value) {
@@ -126,6 +129,7 @@ class ZenifyConnectState {
       completedTracks: completed as int?,
       queueEnded: value['queueEnded'] == true,
       speed: _playbackSpeed(value['speed']),
+      volume: _volumeLevel(value['volume']),
     );
   }
 }
@@ -156,6 +160,11 @@ typedef ZenifyConnectPlaybackOptions = ({
 
 double? _playbackSpeed(Object? value) =>
     value is num && value.isFinite && value >= 0.25 && value <= 3
+    ? value.toDouble()
+    : null;
+
+double? _volumeLevel(Object? value) =>
+    value is num && value.isFinite && value >= 0 && value <= 1
     ? value.toDouble()
     : null;
 
@@ -214,6 +223,13 @@ abstract interface class ZenifyConnectQueueReceiver {
     required List<Map<String, dynamic>> queue,
     required int index,
     required int previousIndex,
+    required bool Function() stillValid,
+  });
+}
+
+abstract interface class ZenifyConnectVolumeReceiver {
+  Future<ZenifyConnectState> setVolume(
+    double volume, {
     required bool Function() stillValid,
   });
 }
@@ -339,6 +355,24 @@ class ZenifyConnectService {
 
   /// The name of the device that is playing on this one, null when none is.
   ValueListenable<String?> get incomingController => _incomingController;
+
+  /// The discovered peer currently controlling this receiver, if reachable.
+  ZenifyConnectPeer? get incomingControllerPeer {
+    final owner = _incomingOwner;
+    if (owner == null) return null;
+    final entry = _discovered[owner];
+    if (entry == null || !entry.expires.isAfter(DateTime.now())) return null;
+    final peer = entry.peer;
+    return ZenifyConnectPeer(
+      id: peer.id,
+      name: peer.name,
+      host: peer.host,
+      port: peer.port,
+      epoch: peer.epoch,
+      paired: _keys[peer.id]?.outgoing != null,
+    );
+  }
+
   bool get isSupportedPlatform =>
       _testAddress != null || isAndroidPlatform || isDesktopPlatform;
   bool get hasIncomingSession => _incomingOwner != null;
@@ -373,6 +407,8 @@ class ZenifyConnectService {
   _ApprovePairing? _approvePairing;
   _ApprovePairing? _approveOutgoing;
   bool Function()? _canReceive;
+  Future<void> Function(ZenifyConnectPeer peer)? _onSwapRequested;
+  Future<void> Function()? _onTakeoverFromPeer;
   ZenifyConnectReceiver? _receiver;
   Future<void> _lifecycle = Future.value();
   Future<void> _storageOperations = Future.value();
@@ -398,12 +434,16 @@ class ZenifyConnectService {
     _ApprovePairing? approvePairing,
     _ApprovePairing? approveOutgoing,
     bool Function()? canReceive,
+    Future<void> Function(ZenifyConnectPeer peer)? onSwapRequested,
+    Future<void> Function()? onTakeoverFromPeer,
   }) {
     _name = _deviceName(name);
     _receiver = receiver;
     _approvePairing = approvePairing;
     _approveOutgoing = approveOutgoing;
     _canReceive = canReceive;
+    _onSwapRequested = onSwapRequested;
+    _onTakeoverFromPeer = onTakeoverFromPeer;
     final wantDiscover = discover && isSupportedPlatform;
     final wantReceive = receive && isSupportedPlatform && receiver != null;
     _discoverOnDemand = discoverOnDemand;
@@ -1420,6 +1460,35 @@ class ZenifyConnectService {
     'enabled': enabled,
   });
 
+  Future<ZenifyConnectState> setVolume(
+    ZenifyConnectPeer requested,
+    double volume,
+  ) {
+    final clamped = _volumeLevel(volume);
+    if (clamped == null) {
+      throw const FormatException('Invalid Zenify Connect volume');
+    }
+    return _sendCommand(_ownedPeer(requested), '/remote/control', {
+      'command': 'setVolume',
+      'volume': clamped,
+    });
+  }
+
+  /// Asks the active receiver to take over as controller and cast back to this
+  /// device, releasing this outgoing session without stopping playback.
+  Future<void> swap(ZenifyConnectPeer requested) async {
+    final peer = _ownedPeer(requested);
+    try {
+      await _sendSigned(peer, '/remote/control', {
+        'command': 'swap',
+        if (_server?.port case final port?) 'port': port,
+        if (_epoch case final epoch?) 'epoch': epoch,
+      });
+    } finally {
+      releaseOutgoingSession(peer);
+    }
+  }
+
   Future<ZenifyConnectState> syncQueue(
     ZenifyConnectPeer requested, {
     required List<Map<String, dynamic>> queue,
@@ -1609,7 +1678,7 @@ class ZenifyConnectService {
           throw const ZenifyConnectException('disabled');
         body = path == '/remote/pair'
             ? await _receivePair(data, address.address, generation)
-            : await _receiveCommand(path, data, generation);
+            : await _receiveCommand(path, data, address.address, generation);
       } finally {
         _inFlightRequests--;
       }
@@ -1667,6 +1736,7 @@ class ZenifyConnectService {
   Future<Map<String, dynamic>> _receiveCommand(
     String path,
     Map<String, dynamic> envelope,
+    String remoteHost,
     int generation,
   ) async {
     final sender = envelope['sender'];
@@ -1716,6 +1786,23 @@ class ZenifyConnectService {
         throw const ZenifyConnectException('invalid_request');
       _cancelIncomingHandoff(id, handoff as String, generation);
       result = {};
+    } else if (path == '/remote/control' && payload['command'] == 'swap') {
+      if (_incomingOwner != id || !_receivingAllowed) {
+        throw const ZenifyConnectException('not_controlling');
+      }
+      final target = _resolveSwapPeer(id, remoteHost, payload);
+      final onSwap = _onSwapRequested;
+      if (target == null || onSwap == null) {
+        throw const ZenifyConnectException('peer_unavailable');
+      }
+      _discovered[id] = (
+        peer: target,
+        expires: DateTime.now().add(_peerLifetime),
+      );
+      _publishPeers();
+      releaseReceiverSession();
+      unawaited(Future<void>.delayed(Duration.zero, () => onSwap(target)));
+      result = {};
     } else {
       final state = await _applyCommand(
         id,
@@ -1733,6 +1820,39 @@ class ZenifyConnectService {
         ...result,
       }, '$context|response'),
     };
+  }
+
+  ZenifyConnectPeer? _resolveSwapPeer(
+    String id,
+    String remoteHost,
+    Map<String, dynamic> payload,
+  ) {
+    final port = payload['port'];
+    final epoch = payload['epoch'];
+    if (port is int && port >= 1024 && port <= 65535) {
+      final existing = _discovered[id]?.peer;
+      return ZenifyConnectPeer(
+        id: id,
+        name: _keys[id]?.name ?? existing?.name ?? 'Zenify',
+        host: remoteHost,
+        port: port,
+        epoch: _isId(epoch) ? epoch as String : (existing?.epoch ?? ''),
+        paired: _keys[id]?.outgoing != null,
+      );
+    }
+    final existing = _discovered[id];
+    if (existing != null && existing.expires.isAfter(DateTime.now())) {
+      final peer = existing.peer;
+      return ZenifyConnectPeer(
+        id: peer.id,
+        name: peer.name,
+        host: peer.host,
+        port: peer.port,
+        epoch: peer.epoch,
+        paired: _keys[id]?.outgoing != null,
+      );
+    }
+    return null;
   }
 
   void _cancelIncomingHandoff(String sender, String handoff, int generation) {
@@ -1787,6 +1907,14 @@ class ZenifyConnectService {
 
     final result = _receiverOperations.then((_) async {
       final receiver = _receiver;
+      if (path == '/remote/play' && _outgoingOwner == sender) {
+        await _onTakeoverFromPeer?.call();
+        if (_outgoingOwner == sender) {
+          _outgoingOwner = null;
+          _outgoingHandoff = null;
+          _outgoingGeneration++;
+        }
+      }
       if (!_receivingAllowed ||
           receiver == null ||
           generation != _generation ||
@@ -1874,6 +2002,21 @@ class ZenifyConnectService {
         }
         final state = await receiver.setPlaybackOptions(
           options,
+          stillValid: stillValid,
+        );
+        if (!stillValid()) {
+          throw const ZenifyConnectException('not_controlling');
+        }
+        return state;
+      }
+      if (payload['command'] == 'setVolume' &&
+          receiver is ZenifyConnectVolumeReceiver) {
+        final volume = _volumeLevel(payload['volume']);
+        if (volume == null) {
+          throw const ZenifyConnectException('invalid_volume');
+        }
+        final state = await (receiver as ZenifyConnectVolumeReceiver).setVolume(
+          volume,
           stillValid: stillValid,
         );
         if (!stillValid()) {

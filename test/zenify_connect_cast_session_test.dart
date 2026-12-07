@@ -13,6 +13,8 @@ class _Transport implements ZenifyConnectService {
   List<Map<String, dynamic>> tracks = [];
   bool handoffPaused = false;
   int cancelled = 0;
+  int swaps = 0;
+  final volumes = <double>[];
   Completer<ZenifyConnectState>? pendingHandoff;
   final handoffStarted = Completer<void>();
   final commands = <ZenifyConnectCommand>[];
@@ -64,6 +66,27 @@ class _Transport implements ZenifyConnectService {
       playing: command == ZenifyConnectCommand.play,
       ytid: snapshot.ytid,
     );
+  }
+
+  @override
+  Future<ZenifyConnectState> setVolume(
+    ZenifyConnectPeer requested,
+    double volume,
+  ) async {
+    volumes.add(volume);
+    return snapshot = ZenifyConnectState(
+      index: snapshot.index,
+      position: snapshot.position,
+      duration: snapshot.duration,
+      playing: snapshot.playing,
+      ytid: snapshot.ytid,
+      volume: volume,
+    );
+  }
+
+  @override
+  Future<void> swap(ZenifyConnectPeer requested) async {
+    swaps++;
   }
 
   @override
@@ -212,4 +235,49 @@ void main() {
     expect(session.state, SessionState.disconnected);
     expect(entries, isEmpty);
   });
+
+  test(
+    'sends https highResImage instead of local file artUri, controls volume, and swaps without stop',
+    () async {
+      final transport = _Transport();
+      final reportedVolumes = <double>[];
+      final offlineSong = MediaItem(
+        id: 'entry-offline',
+        title: 'Offline Song',
+        artist: 'Artist',
+        artUri: Uri.file('/data/user/0/zenify/artwork.jpg'),
+        extras: const {
+          'ytid': 'abcdefghijk',
+          'highResImage': 'https://lh3.googleusercontent.com/clean-cover',
+        },
+      );
+      final session = ZenifyConnectCastSession(
+        peer,
+        transport,
+        onEntryChanged: (_, _) {},
+        onVolumeChanged: (_, vol) => reportedVolumes.add(vol),
+      );
+      addTearDown(session.dispose);
+      await session.connect();
+      await session.loadQueue(
+        [offlineSong],
+        offlineSong,
+        from: Duration.zero,
+        playing: true,
+      );
+      expect(
+        transport.tracks.single['image'],
+        'https://lh3.googleusercontent.com/clean-cover',
+      );
+      await session.setVolume(0.6);
+      expect(transport.volumes, [0.6]);
+      expect(session.remoteVolume, 0.6);
+      expect(reportedVolumes, [0.6]);
+
+      await session.swap();
+      expect(transport.swaps, 1);
+      expect(transport.commands, isNot(contains(ZenifyConnectCommand.stop)));
+      expect(session.state, SessionState.disconnected);
+    },
+  );
 }

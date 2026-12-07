@@ -875,6 +875,7 @@
     }
   },
   "castStop": "Stop casting",
+  "castSwap": "Swap devices",
   "castPlayingFrom": "Playing from {device}",
   "@castPlayingFrom": {
     "placeholders": {

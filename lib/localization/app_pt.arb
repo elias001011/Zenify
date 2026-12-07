@@ -681,6 +681,7 @@
     }
   },
   "castStop": "Parar de transmitir",
+  "castSwap": "Inverter",
   "castPlayingFrom": "Tocando de {device}",
   "@castPlayingFrom": {
     "placeholders": {

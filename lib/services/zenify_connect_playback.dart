@@ -10,7 +10,8 @@ class ZenifyConnectPlayback
     implements
         ZenifyConnectOptionsReceiver,
         ZenifyConnectSleepReceiver,
-        ZenifyConnectQueueReceiver {
+        ZenifyConnectQueueReceiver,
+        ZenifyConnectVolumeReceiver {
   ZenifyConnectPlayback(this._handler, {ZenifyConnectService? service})
     : _service = service ?? ZenifyConnectService.instance {
     _handler.zenifyConnectOwnsQueue = _ownsQueue;
@@ -67,10 +68,10 @@ class ZenifyConnectPlayback
       'title': _label(input['title'], id),
       'artist': _label(input['artist'], ''),
       // The cover the controller shows; an older controller sends none, and
-      // the video's own picture has bars on it.
+      // hqdefault has 4:3 letterbox bars while maxresdefault is 16:9 clean.
       'highResImage':
           input['image'] as String? ??
-          'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+          'https://i.ytimg.com/vi/$id/maxresdefault.jpg',
       if (duration is int && duration > 0) 'duration': duration,
     };
   }
@@ -205,6 +206,18 @@ class ZenifyConnectPlayback
   }
 
   @override
+  Future<ZenifyConnectState> setVolume(
+    double volume, {
+    required bool Function() stillValid,
+  }) async {
+    _checkAvailable(stillValid);
+    _checkQueue();
+    await _handler.setLocalVolume(volume);
+    _checkAvailable(stillValid);
+    return state();
+  }
+
+  @override
   ZenifyConnectState state() {
     _checkAvailable();
     _checkQueue();
@@ -231,6 +244,7 @@ class ZenifyConnectPlayback
       completedTracks: _handler.zenifyConnectCompletedTracks,
       queueEnded: _handler.zenifyConnectQueueEnded,
       speed: _handler.audioPlayer.speed,
+      volume: _handler.localVolume,
       ytid: item?.extras?['ytid']?.toString(),
     );
   }
