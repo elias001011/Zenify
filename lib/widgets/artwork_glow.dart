@@ -333,13 +333,16 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
   }
 
   void _syncDrift() {
-    final shouldAnimate = _enhancedActive && !widget.waiting && !_reduceMotion;
+    final shouldAnimate =
+        _enhancedActive && !widget.waiting && !_reduceMotion && _tickerEnabled;
     if (shouldAnimate) {
       (_drift ??= _GlowDrift()).start();
     } else {
       _drift?.stop();
     }
   }
+
+  bool _tickerEnabled = true;
 
   /// The settings the glow follows, as one listenable: the dynamic
   /// background, the network (the artwork may need it) and, in the player,
@@ -368,6 +371,7 @@ class _PageGlowState extends State<PageGlow> with TickerProviderStateMixin {
     super.didChangeDependencies();
     _themePrimary = Theme.of(context).colorScheme.primary;
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _updateGlow();
     _syncDrift();
   }

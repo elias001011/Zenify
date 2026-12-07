@@ -200,16 +200,23 @@ Future<ImportedUrlPlaylist> _importYoutube(
     abortTrigger,
   );
   var timedOut = false;
+  var aborted = false;
   final stop = Rx.merge([
     TimerStream(true, _requestTimeout),
     if (abortTrigger != null)
-      Stream.fromFuture(abortTrigger.then((_) => false)),
+      Stream.fromFuture(
+        abortTrigger.then((_) {
+          aborted = true;
+          return false;
+        }),
+      ),
   ]).doOnData((expired) => timedOut = expired);
   final videos = await ytClient.playlists
       .getVideos(listId)
       .takeUntil(stop)
       .take(_maxTracks + 1)
       .toList();
+  if (aborted) throw http.RequestAbortedException();
   return _youtubeTracks(
     title: playlist.title,
     artwork: playlist.thumbnails.highResUrl,
@@ -706,10 +713,16 @@ Future<ImportedUrlPlaylist> _importSoundCloud(
   _checkPlaylistResponse(response);
 
   final html = _utf8Body(response);
-  final hydrationMatch = RegExp(
-    r'window\.__sc_hydration\s*=\s*(\[.*?\]);',
-    dotAll: true,
-  ).firstMatch(html);
+  final hydrationMatch =
+      RegExp(
+        r'window\.__sc_hydration\s*=\s*(\[.*?\])\s*;\s*</script>',
+        dotAll: true,
+        caseSensitive: false,
+      ).firstMatch(html) ??
+      RegExp(
+        r'window\.__sc_hydration\s*=\s*(\[.*?\]);',
+        dotAll: true,
+      ).firstMatch(html);
   if (hydrationMatch == null) {
     throw const PlaylistUrlImportException(
       PlaylistUrlImportErrorCode.privateOrUnavailable,
@@ -847,7 +860,7 @@ Future<String?> _extractSoundCloudClientId(
 ) async {
   final scriptUrls = [
     for (final m in RegExp(
-      r'https://a-v2\.sndcdn\.com/assets/[^"<>]+\.js',
+      r'''https://a-v2\.sndcdn\.com/assets/[^"'<>\s]+\.js''',
     ).allMatches(html))
       m.group(0)!,
   ];
@@ -856,8 +869,12 @@ Future<String?> _extractSoundCloudClientId(
     final uri = Uri.tryParse(url);
     if (uri == null) continue;
     try {
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(_browserHeaders);
       final res = await client
-          .get(uri, headers: _browserHeaders)
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(_requestTimeout);
       if (res.statusCode != 200) continue;
       final match = RegExp(r'client_id\s*[:=]\s*"([A-Za-z0-9]{20,})"')

@@ -242,7 +242,10 @@ Future<({int added, int failed})> addLocalFiles(Iterable<String> paths) =>
           // Nothing lists these copies, and the startup cleanup will not find them.
           for (final file in added) {
             final path = file['audioPath']?.toString() ?? '';
-            if (_isKeptCopy(path)) await _deleteQuietly(File(path));
+            if (_isKeptCopy(path)) {
+              await _deleteQuietly(File(path));
+              await _deleteQuietly(File(_coverPath(path)));
+            }
           }
           return (added: 0, failed: failed + added.length);
         }

@@ -782,4 +782,35 @@ void main() {
     expect(result.rows.single.title, 'Known');
     expect(result.truncated, isTrue);
   });
+
+  test('SoundCloud hydration tolerates ]; inside track titles', () async {
+    final hydration = [
+      {
+        'hydratable': 'playlist',
+        'data': {
+          'title': 'Weird [title]; playlist',
+          'track_count': 1,
+          'tracks': [
+            {
+              'id': 1,
+              'title': 'Track [remix]; edit',
+              'user': {'username': 'DJ'},
+            },
+          ],
+        },
+      },
+    ];
+    final client = MockClient(
+      (_) async => http.Response(
+        '<script>window.__sc_hydration = ${jsonEncode(hydration)};</script>',
+        200,
+      ),
+    );
+    final result = await importPlaylistFromUrl(
+      'https://soundcloud.com/artist/sets/brackets',
+      client: client,
+    );
+    expect(result.title, 'Weird [title]; playlist');
+    expect(result.rows.single.title, 'Track [remix]; edit');
+  });
 }

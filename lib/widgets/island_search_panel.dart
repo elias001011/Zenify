@@ -71,6 +71,7 @@ class _IslandSearchPanelState extends State<IslandSearchPanel> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onText);
       widget.controller.addListener(_onText);
+      _onText();
     }
   }
 

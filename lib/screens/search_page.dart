@@ -187,6 +187,7 @@ class _SearchPageState extends State<SearchPage> {
   void _onMoodsChanged() {
     if (!_hasSubmittedSearch || _editingQuery || offlineMode.value) return;
     final query = _searchBar.text.trim();
+    final videoId = youtubeVideoIdFromUrl(query);
     final online = _playlistsSearchResult
         .whereType<Map>()
         .where((playlist) => !_inLibrary(playlist))
@@ -195,10 +196,11 @@ class _SearchPageState extends State<SearchPage> {
       _libraryResult = (
         songs: _libraryResult.songs,
         artists: _libraryResult.artists,
-        playlists: searchLibrary(query).playlists,
+        playlists: videoId == null ? searchLibrary(query).playlists : const [],
       );
-      _playlistsSearchResult = libraryFirst(_libraryAlbums(false), online);
-      final videoId = youtubeVideoIdFromUrl(query);
+      _playlistsSearchResult = videoId == null
+          ? libraryFirst(_libraryAlbums(false), online)
+          : const [];
       _updateSearchMix(
         query,
         videoId: videoId,

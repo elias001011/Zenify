@@ -88,15 +88,19 @@ void main() {
         required bool waiting,
         bool reduceMotion = false,
         bool allowEnhanced = true,
+        bool tickerEnabled = true,
       }) => MaterialApp(
-        home: MediaQuery(
-          data: MediaQueryData(disableAnimations: reduceMotion),
-          child: Scaffold(
-            body: PageGlow(
-              source: null,
-              waiting: waiting,
-              allowEnhanced: allowEnhanced,
-              cacheKey: 'motion-test-${defaultTargetPlatform.name}',
+        home: TickerMode(
+          enabled: tickerEnabled,
+          child: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduceMotion),
+            child: Scaffold(
+              body: PageGlow(
+                source: null,
+                waiting: waiting,
+                allowEnhanced: allowEnhanced,
+                cacheKey: 'motion-test-${defaultTargetPlatform.name}',
+              ),
             ),
           ),
         ),
@@ -132,6 +136,9 @@ void main() {
       expect(await moving(), isFalse);
 
       await tester.pumpWidget(glow(waiting: false, allowEnhanced: false));
+      expect(await moving(), isFalse);
+
+      await tester.pumpWidget(glow(waiting: false, tickerEnabled: false));
       expect(await moving(), isFalse);
 
       await tester.pumpWidget(glow(waiting: false));
