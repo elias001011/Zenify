@@ -8,11 +8,12 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:musify/services/zenify_connect_service.dart';
 
-class _Receiver implements ZenifyConnectReceiver {
+class _Receiver implements ZenifyConnectReceiver, ZenifyConnectVolumeReceiver {
   List<Map<String, dynamic>> queue = [];
   int index = -1;
   Duration position = Duration.zero;
   bool playing = false;
+  double volume = 0.8;
   bool? lastUpdating;
   int controls = 0;
   Future<void> Function()? beforePlay;
@@ -65,11 +66,22 @@ class _Receiver implements ZenifyConnectReceiver {
   }
 
   @override
+  Future<ZenifyConnectState> setVolume(
+    double volume, {
+    required bool Function() stillValid,
+  }) async {
+    if (!stillValid()) throw StateError('Playback authorization was revoked');
+    this.volume = volume;
+    return state();
+  }
+
+  @override
   ZenifyConnectState state() => ZenifyConnectState(
     index: index,
     position: position,
     duration: Duration(seconds: queue.isEmpty ? 0 : queue[index]['duration']),
     playing: playing,
+    volume: volume,
     ytid: queue.isEmpty ? null : queue[index]['ytid'] as String,
   );
 }
@@ -494,4 +506,107 @@ void main() {
     expect(playback.index, 0);
     expect(playback.controls, 1);
   });
+
+  test('remote volume updates receiver volume and state', () async {
+    await startReceiver();
+    final peer = await startSender(sender);
+    await sender.pair(peer);
+    final initial = await _play(sender, peer);
+    expect(initial.volume, closeTo(0.8, 0.001));
+
+    final updated = await sender.setVolume(peer, 0.35);
+    expect(playback.volume, closeTo(0.35, 0.001));
+    expect(updated.volume, closeTo(0.35, 0.001));
+  });
+
+  test(
+    'one-way paired devices can swap in both directions with discoverOnDemand',
+    () async {
+      final probe2 = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final senderUdpPort = probe2.port;
+      probe2.close();
+
+      final phone = ZenifyConnectService.testing(
+        storage: () => senderStorage,
+        discoveryPort: udpPort,
+        receiveDiscoveryPort: senderUdpPort,
+      );
+      final desktop = ZenifyConnectService.testing(
+        storage: () => receiverStorage,
+        discoveryPort: senderUdpPort,
+        receiveDiscoveryPort: udpPort,
+      );
+      addTearDown(() async {
+        await _disable(phone);
+        await _disable(desktop);
+      });
+
+      final phonePlayback = _Receiver();
+      final swappedTo = Completer<ZenifyConnectPeer>();
+      var takeovers = 0;
+
+      await desktop.configure(
+        discover: true,
+        receive: true,
+        discoverOnDemand: true,
+        name: 'Desktop',
+        receiver: playback,
+        approvePairing: (_) async => true,
+        approveOutgoing: (_) async => true,
+        onSwapRequested: (peer) async {
+          if (!swappedTo.isCompleted) swappedTo.complete(peer);
+        },
+        onTakeoverFromPeer: () async {
+          takeovers++;
+        },
+      );
+      await phone.configure(
+        discover: true,
+        receive: true,
+        discoverOnDemand: true,
+        name: 'Phone',
+        receiver: phonePlayback,
+        approvePairing: (_) async => true,
+        approveOutgoing: (_) async => true,
+        onTakeoverFromPeer: () async {
+          takeovers++;
+        },
+      );
+
+      final closePhoneDiscovery = phone.openDiscoveryView();
+      final peer = await _discover(phone);
+      await phone.pair(peer);
+      await _play(phone, peer);
+      closePhoneDiscovery();
+
+      // Controller -> Receiver swap (unpaired in reverse direction, desktop
+      // has no open discovery view).
+      await phone.swap(peer);
+      final reversePeer = await swappedTo.future.timeout(
+        const Duration(seconds: 5),
+      );
+      final closeDesktopDiscovery = desktop.openDiscoveryView();
+      await desktop.pair(reversePeer);
+      final reverseState = await _play(desktop, reversePeer);
+      closeDesktopDiscovery();
+      expect(reverseState.playing, isTrue);
+      expect(desktop.hasOutgoingSession, isTrue);
+      expect(phone.hasIncomingSession, isTrue);
+
+      // Receiver -> Controller takeover directly via /remote/play while the
+      // current controller still holds outgoing ownership.
+      phone.releaseReceiverSession();
+      final closePhoneAgain = phone.openDiscoveryView();
+      final desktopPeer = await _discover(phone);
+      final backState = await _play(phone, desktopPeer);
+      closePhoneAgain();
+      expect(backState.playing, isTrue);
+      expect(phone.hasOutgoingSession, isTrue);
+      expect(desktop.hasIncomingSession, isTrue);
+      expect(takeovers, greaterThanOrEqualTo(1));
+    },
+  );
 }

@@ -2673,7 +2673,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> toggleMute() {
     final cast = CastManager.activeSession;
-    if (cast != null && cast.isZenifyConnect) {
+    if (cast != null && cast.supportsRemoteVolume) {
       final current = cast.remoteVolume.value ?? volume;
       if (current > 0) {
         _remoteVolumeBeforeMute = current;
@@ -2691,7 +2691,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> androidSetRemoteVolume(int volumeIndex) async {
     final cast = CastManager.activeSession;
-    if (cast == null || !cast.isZenifyConnect) return;
+    if (cast == null || !cast.supportsRemoteVolume) return;
     final target = (volumeIndex / _remoteVolumeSteps).clamp(0.0, 1.0);
     await cast.setVolume(target);
   }
@@ -2701,7 +2701,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     AndroidVolumeDirection direction,
   ) async {
     final cast = CastManager.activeSession;
-    if (cast == null || !cast.isZenifyConnect) return;
+    if (cast == null || !cast.supportsRemoteVolume) return;
     final current = cast.remoteVolume.value ?? 1.0;
     final double delta;
     if (direction == AndroidVolumeDirection.raise) {
@@ -2750,7 +2750,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> setVolume(double value) async {
     final cast = CastManager.activeSession;
-    if (cast != null && cast.isZenifyConnect) {
+    if (cast != null && cast.supportsRemoteVolume) {
       await cast.setVolume(value);
       return;
     }

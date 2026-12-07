@@ -361,15 +361,25 @@ class ZenifyConnectCastSession extends CastSession {
   }
 
   /// Asks the receiver to take over as controller and cast back here.
+  /// Keeps this session alive if the receiver rejects the swap (e.g. older
+  /// receiver or transient error).
   Future<void> swap() async {
-    _closed = true;
     _polling?.cancel();
+    _polling = null;
     try {
       await _commandTail;
       await _service.swap(peer);
-    } finally {
+      _closed = true;
       _service.releaseOutgoingSession(peer);
       stateMachine.transitionTo(SessionState.disconnected);
+    } catch (_) {
+      if (!_closed && _hasLoaded) {
+        _polling ??= Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => unawaited(_poll()),
+        );
+      }
+      rethrow;
     }
   }
 
@@ -387,6 +397,8 @@ class ZenifyConnectCastSession extends CastSession {
 
   @override
   Future<void> setVolume(double volume) {
+    // Older receivers omit volume from their state and reject setVolume.
+    if (_receiverVolume == null) return Future.value();
     final clamped = volume.clamp(0.0, 1.0);
     _receiverVolume = clamped;
     _pendingVolume = clamped;
@@ -394,14 +406,18 @@ class ZenifyConnectCastSession extends CastSession {
     if (_volumeSendScheduled) return _commandTail;
     _volumeSendScheduled = true;
     return _run(() async {
-      while (!_closed) {
-        final target = _pendingVolume;
-        _pendingVolume = null;
-        if (target == null) break;
-        final reply = await _service.setVolume(peer, target);
-        if (!_closed && _pendingVolume == null) _apply(reply);
+      try {
+        while (!_closed) {
+          final target = _pendingVolume;
+          _pendingVolume = null;
+          if (target == null) break;
+          final reply = await _service.setVolume(peer, target);
+          if (!_closed && _pendingVolume == null) _apply(reply);
+        }
+      } finally {
+        _volumeSendScheduled = false;
       }
-    }).whenComplete(() => _volumeSendScheduled = false);
+    });
   }
 
   @override

@@ -14,6 +14,8 @@ class _Transport implements ZenifyConnectService {
   bool handoffPaused = false;
   int cancelled = 0;
   int swaps = 0;
+  bool failSwap = false;
+  double? initialVolume;
   final volumes = <double>[];
   Completer<ZenifyConnectState>? pendingHandoff;
   final handoffStarted = Completer<void>();
@@ -45,6 +47,7 @@ class _Transport implements ZenifyConnectService {
       duration: const Duration(minutes: 1),
       playing: playing,
       ytid: queue[index]['ytid'] as String,
+      volume: initialVolume,
     );
   }
 
@@ -87,6 +90,7 @@ class _Transport implements ZenifyConnectService {
   @override
   Future<void> swap(ZenifyConnectPeer requested) async {
     swaps++;
+    if (failSwap) throw const ZenifyConnectException('invalid_command');
   }
 
   @override
@@ -239,7 +243,7 @@ void main() {
   test(
     'sends https highResImage instead of local file artUri, controls volume, and swaps without stop',
     () async {
-      final transport = _Transport();
+      final transport = _Transport()..initialVolume = 0.8;
       final reportedVolumes = <double>[];
       final offlineSong = MediaItem(
         id: 'entry-offline',
@@ -269,15 +273,42 @@ void main() {
         transport.tracks.single['image'],
         'https://lh3.googleusercontent.com/clean-cover',
       );
+      expect(session.remoteVolume, 0.8);
       await session.setVolume(0.6);
       expect(transport.volumes, [0.6]);
       expect(session.remoteVolume, 0.6);
-      expect(reportedVolumes, [0.6]);
+      expect(reportedVolumes, [0.8, 0.6]);
 
       await session.swap();
       expect(transport.swaps, 1);
       expect(transport.commands, isNot(contains(ZenifyConnectCommand.stop)));
       expect(session.state, SessionState.disconnected);
+    },
+  );
+
+  test(
+    'legacy receiver without volume ignores setVolume and failed swap keeps session alive',
+    () async {
+      final transport = _Transport()..failSwap = true;
+      final reportedVolumes = <double>[];
+      final session = ZenifyConnectCastSession(
+        peer,
+        transport,
+        onEntryChanged: (_, _) {},
+        onVolumeChanged: (_, vol) => reportedVolumes.add(vol),
+      );
+      addTearDown(session.dispose);
+      await session.connect();
+      await session.loadQueue([first], first, from: Duration.zero, playing: true);
+      expect(session.remoteVolume, isNull);
+      await session.setVolume(0.4);
+      expect(transport.volumes, isEmpty);
+      expect(session.remoteVolume, isNull);
+      expect(reportedVolumes, isEmpty);
+
+      await expectLater(session.swap(), throwsA(isA<ZenifyConnectException>()));
+      expect(session.state, SessionState.playing);
+      await session.disconnect();
     },
   );
 }

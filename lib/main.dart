@@ -193,13 +193,13 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
         _connectStoragePaused) {
       return false;
     }
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed)
-      return false;
-
     // The device that asked consents by choosing the other one, and shows the
     // code in its cast list; only the device asked has to answer.
     if (!incoming) return true;
+
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed)
+      return false;
 
     final route = DialogRoute<bool>(
       context: navigator.context,

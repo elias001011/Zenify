@@ -121,6 +121,8 @@ class CastManager {
   static Future<void>? get pendingConnectCleanup => _instance?._connectCleanup;
 
   bool get isZenifyConnect => _session is ZenifyConnectCastSession;
+  bool get supportsRemoteVolume =>
+      isZenifyConnect && remoteVolume.value != null;
 
   double get playbackSpeed {
     final session = _session;
@@ -273,6 +275,7 @@ class CastManager {
   Future<void> _multicastWork = Future.value();
 
   CastSession? _session;
+  ZenifyConnectCastSession? _swappingSession;
   // Cancelled in [stopScan], through a local that is cleared first.
   // ignore: cancel_subscriptions
   StreamSubscription<List<CastDevice>>? _scanSubscription;
@@ -387,18 +390,25 @@ class CastManager {
     if (item == null || !ZenifyConnectCastSession.supports(item)) {
       return CastConnectResult.failed;
     }
-    return _connect(
-      ZenifyConnectCastSession.deviceFor(peer),
-      () => ZenifyConnectCastSession(
-        peer,
-        ZenifyConnectService.instance,
-        onEntryChanged: _onConnectEntry,
-        onTrackCompleted: _onConnectTrackCompleted,
-        onVolumeChanged: _onConnectVolumeChanged,
-        speed: audioHandler.audioPlayer.speed,
-        repeat: repeatNotifier.value,
-      ),
-    );
+    // Keep discovery polling active across pairing and handoff even when
+    // connectZenify is triggered without the cast dialog (e.g. via swap).
+    final closeDiscovery = ZenifyConnectService.instance.openDiscoveryView();
+    try {
+      return await _connect(
+        ZenifyConnectCastSession.deviceFor(peer),
+        () => ZenifyConnectCastSession(
+          peer,
+          ZenifyConnectService.instance,
+          onEntryChanged: _onConnectEntry,
+          onTrackCompleted: _onConnectTrackCompleted,
+          onVolumeChanged: _onConnectVolumeChanged,
+          speed: audioHandler.audioPlayer.speed,
+          repeat: repeatNotifier.value,
+        ),
+      );
+    } finally {
+      closeDiscovery();
+    }
   }
 
   Future<CastConnectResult> _connect(
@@ -771,6 +781,7 @@ class CastManager {
     );
     state.value = next;
     if (next == SessionState.disconnected) {
+      if (identical(_swappingSession, _session)) return;
       // The device left, or somebody else took it.
       unawaited(_release(resume: true));
       return;
@@ -840,7 +851,9 @@ class CastManager {
 
   Future<void> setVolume(double volume) async {
     final session = _session;
-    if (session is! ZenifyConnectCastSession) return;
+    if (session is! ZenifyConnectCastSession || session.remoteVolume == null) {
+      return;
+    }
     final clamped = volume.clamp(0.0, 1.0);
     remoteVolume.value = clamped;
     audioHandler.notifyCastVolumeChanged();
@@ -856,52 +869,60 @@ class CastManager {
   }
 
   /// Inverts an active Zenify Connect session so the receiver becomes the
-  /// controller and hands playback back to this device.
+  /// controller and hands playback back to this device. Keeps the session
+  /// active if the receiver rejects the swap.
   Future<bool> swapZenifyConnect() async {
     final session = _session;
-    if (session is! ZenifyConnectCastSession) return false;
-    _invalidateConnection();
-    final subscriptions = _sessionSubscriptions;
-    _session = null;
-    _connectQueueSync?.cancel();
-    _connectQueueSync = null;
-    _sessionSubscriptions = [];
-    _latestCast = null;
-    _loadMediaTail = null;
-    _requestedItemId = null;
-    _loadedItemId = null;
-    _pendingSeek = null;
-    _lastProgress = null;
-    _endedNaturally = false;
-    _previousState = null;
-    _loadingMedia = false;
-    _switchingItem = false;
-    _playWhenLoaded = null;
-    _loadGeneration++;
-    _switchGeneration++;
-    active.value = null;
-    state.value = null;
-    position.value = Duration.zero;
-    duration.value = Duration.zero;
-    remoteVolume.value = null;
-    audioHandler
-      ..notifyCastPlaybackChanged()
-      ..notifyCastVolumeChanged();
-    await Future.wait(
-      subscriptions.map((subscription) => subscription.cancel()),
-    );
-    try {
-      await session.swap();
-      return true;
-    } catch (error, stackTrace) {
-      logger.log(
-        'Swapping Zenify Connect direction failed',
-        error: error,
-        stackTrace: stackTrace,
-      );
+    if (session is! ZenifyConnectCastSession || _swappingSession != null) {
       return false;
-    } finally {
+    }
+    _swappingSession = session;
+    try {
+      try {
+        await session.swap();
+      } catch (error, stackTrace) {
+        logger.log(
+          'Swapping Zenify Connect direction failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return false;
+      }
+      if (!identical(_session, session)) return true;
+      _invalidateConnection();
+      final subscriptions = _sessionSubscriptions;
+      _session = null;
+      _connectQueueSync?.cancel();
+      _connectQueueSync = null;
+      _sessionSubscriptions = [];
+      _latestCast = null;
+      _loadMediaTail = null;
+      _requestedItemId = null;
+      _loadedItemId = null;
+      _pendingSeek = null;
+      _lastProgress = null;
+      _endedNaturally = false;
+      _previousState = null;
+      _loadingMedia = false;
+      _switchingItem = false;
+      _playWhenLoaded = null;
+      _loadGeneration++;
+      _switchGeneration++;
+      active.value = null;
+      state.value = null;
+      position.value = Duration.zero;
+      duration.value = Duration.zero;
+      remoteVolume.value = null;
+      audioHandler
+        ..notifyCastPlaybackChanged()
+        ..notifyCastVolumeChanged();
+      await Future.wait(
+        subscriptions.map((subscription) => subscription.cancel()),
+      );
       session.dispose();
+      return true;
+    } finally {
+      if (identical(_swappingSession, session)) _swappingSession = null;
     }
   }
 

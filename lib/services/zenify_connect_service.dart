@@ -304,16 +304,19 @@ class ZenifyConnectService {
   ZenifyConnectService._({
     required this._storage,
     this._discoveryPort = discoveryPortNumber,
+    int? receiveDiscoveryPort,
     this._testAddress,
-  });
+  }) : _receiveDiscoveryPort = receiveDiscoveryPort ?? _discoveryPort;
 
   @visibleForTesting
   factory ZenifyConnectService.testing({
     required Box<dynamic> Function() storage,
     required int discoveryPort,
+    int? receiveDiscoveryPort,
   }) => ZenifyConnectService._(
     storage: storage,
     discoveryPort: discoveryPort,
+    receiveDiscoveryPort: receiveDiscoveryPort,
     testAddress: InternetAddress.loopbackIPv4,
   );
 
@@ -333,6 +336,7 @@ class ZenifyConnectService {
 
   final Box<dynamic> Function() _storage;
   final int _discoveryPort;
+  final int _receiveDiscoveryPort;
   final InternetAddress? _testAddress;
   final _peers = ValueNotifier<List<ZenifyConnectPeer>>([]);
   final _pairedDevices = ValueNotifier<List<ZenifyConnectPairing>>([]);
@@ -538,7 +542,10 @@ class ZenifyConnectService {
       _server = server;
       _epoch = _newId();
       server.listen((request) => unawaited(_handle(request, generation)));
-      final socket = await RawDatagramSocket.bind(address, _discoveryPort);
+      final socket = await RawDatagramSocket.bind(
+        address,
+        _receiveDiscoveryPort,
+      );
       if (generation != _generation) {
         socket.close();
         return;
@@ -579,7 +586,10 @@ class ZenifyConnectService {
   // Active sends still need fresh announcements to track the receiver's
   // address and epoch, even after dismissing the picker.
   bool get _wantsDiscovery =>
-      !_discoverOnDemand || _discoveryViews > 0 || hasOutgoingSession;
+      !_discoverOnDemand ||
+      _discoveryViews > 0 ||
+      hasOutgoingSession ||
+      _outgoingApproval != null;
 
   void _syncDiscoveryPolling() {
     final socket = _senderSocket;
@@ -947,6 +957,7 @@ class ZenifyConnectService {
     final generation = _generation;
     final ended = _outgoingApproval = Completer<void>();
     _outgoingApprovalId = peer.id;
+    _syncDiscoveryPolling();
     try {
       final client = _localId!;
       final local = await _exchange.newKeyPair();
@@ -1054,6 +1065,7 @@ class ZenifyConnectService {
         _outgoingApprovalId = null;
         _outgoingProof = null;
         _outgoingPairing.value = null;
+        _syncDiscoveryPolling();
       }
     }
   }
@@ -1121,6 +1133,25 @@ class ZenifyConnectService {
     _challenges.removeWhere((_, value) => !value.expires.isAfter(now));
     _approvedChallenges.removeWhere((_, value) => !value.expires.isAfter(now));
     final step = message['step'];
+    if (step == 'begin' &&
+        _receive &&
+        _outgoingApproval == null &&
+        _approvePairing != null &&
+        message['sender'] is String &&
+        _outgoingOwner == message['sender'] &&
+        _keys[message['sender']]?.outgoing != null &&
+        message['receiver'] == _localId &&
+        message['epoch'] == _epoch &&
+        message['publicKey'] is String &&
+        _discovered[message['sender']]?.peer.host == host) {
+      await _onTakeoverFromPeer?.call();
+      if (_outgoingOwner == message['sender']) {
+        _outgoingOwner = null;
+        _outgoingHandoff = null;
+        _outgoingGeneration++;
+        _syncDiscoveryPolling();
+      }
+    }
     if (step != 'cancel' && (!_receivingAllowed || _approvePairing == null)) {
       throw const ZenifyConnectException('busy');
     }
@@ -1334,6 +1365,7 @@ class ZenifyConnectService {
     _outgoingOwner = null;
     _outgoingHandoff = null;
     _outgoingGeneration++;
+    _syncDiscoveryPolling();
   }
 
   ZenifyConnectOptionsReceiver? _ownedOptionsReceiver;
@@ -1387,6 +1419,7 @@ class ZenifyConnectService {
     }
     final updating = _outgoingOwner == peer.id;
     _outgoingOwner = peer.id;
+    _syncDiscoveryPolling();
     final commandGeneration = ++_outgoingGeneration;
     final requestId = _newId();
     _outgoingHandoff = (peer: peer, requestId: requestId);
@@ -1475,18 +1508,16 @@ class ZenifyConnectService {
   }
 
   /// Asks the active receiver to take over as controller and cast back to this
-  /// device, releasing this outgoing session without stopping playback.
+  /// device. Leaves outgoing ownership intact on error so the caller can keep
+  /// the current session alive.
   Future<void> swap(ZenifyConnectPeer requested) async {
     final peer = _ownedPeer(requested);
-    try {
-      await _sendSigned(peer, '/remote/control', {
-        'command': 'swap',
-        if (_server?.port case final port?) 'port': port,
-        if (_epoch case final epoch?) 'epoch': epoch,
-      });
-    } finally {
-      releaseOutgoingSession(peer);
-    }
+    await _sendSigned(peer, '/remote/control', {
+      'command': 'swap',
+      if (_server?.port case final port?) 'port': port,
+      if (_epoch case final epoch?) 'epoch': epoch,
+    }, requireOwner: false);
+    releaseOutgoingSession(peer);
   }
 
   Future<ZenifyConnectState> syncQueue(
@@ -1913,6 +1944,7 @@ class ZenifyConnectService {
           _outgoingOwner = null;
           _outgoingHandoff = null;
           _outgoingGeneration++;
+          _syncDiscoveryPolling();
         }
       }
       if (!_receivingAllowed ||
