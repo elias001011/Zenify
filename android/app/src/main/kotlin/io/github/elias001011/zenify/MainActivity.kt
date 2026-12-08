@@ -182,11 +182,12 @@ class MainActivity : AudioServiceActivity() {
   }
 
   private fun stopVisualizer() {
-    visualizer?.run {
-      enabled = false
-      release()
-    }
+    val current = visualizer
     visualizer = null
+    current?.let {
+      runCatching { it.enabled = false }
+      runCatching { it.release() }
+    }
   }
 
   private companion object {

@@ -123,18 +123,33 @@ class DownloadManager {
   /// The saver writing each song's file, until it lets go of it.
   final _saving = <String, Completer<void>>{};
   Completer<void>? _storageRelease;
+  Completer<void>? _registryRelease;
 
   bool get storageBusy => _storageRelease != null;
   bool get hasPendingTransfers => _inFlight.isNotEmpty || _saving.isNotEmpty;
+
+  /// Serializes per-song offline metadata and cleanup operations while still
+  /// waiting for any exclusive bulk storage operation, without setting
+  /// [storageBusy] and rejecting unrelated concurrent downloads.
+  Future<T> withOfflineRegistryLock<T>(Future<T> Function() operation) async {
+    while (_registryRelease != null || _storageRelease != null) {
+      await (_storageRelease ?? _registryRelease)!.future;
+    }
+    final release = _registryRelease = Completer<void>();
+    try {
+      return await operation();
+    } finally {
+      if (identical(_registryRelease, release)) _registryRelease = null;
+      release.complete();
+    }
+  }
 
   /// Runs [operation] with the download storage to itself: no transfer
   /// starts and no other folder change or bulk deletion runs meanwhile. A
   /// caller that arrives during one waits for it instead of failing.
   Future<T> withExclusiveStorage<T>(Future<T> Function() operation) async {
-    var busy = _storageRelease;
-    while (busy != null) {
-      await busy.future;
-      busy = _storageRelease;
+    while (_storageRelease != null || _registryRelease != null) {
+      await (_storageRelease ?? _registryRelease)!.future;
     }
     final release = _storageRelease = Completer<void>();
     try {

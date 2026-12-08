@@ -237,14 +237,54 @@ class AudioLevels {
   // either visualizer; stream forwarding awaits the old native release first.
   static Stream<dynamic> _recoveringSessionFrames(int session) async* {
     while (true) {
-      yield* _sessionFrames(session).timeout(
-        const Duration(seconds: 2),
-        onTimeout: (sink) {
-          if (audioHandler.playbackState.value.playing) sink.close();
-        },
-      );
+      yield* _watchedSessionFrames(session);
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
+  }
+
+  /// Watches [_sessionFrames] with a repeating stall watchdog so pausing for
+  /// >= 2s never permanently disarms recovery on resume.
+  static Stream<dynamic> _watchedSessionFrames(int session) {
+    late final StreamController<dynamic> controller;
+    StreamSubscription<dynamic>? sub;
+    Timer? watchdog;
+    var lastActivity = DateTime.now();
+
+    controller = StreamController<dynamic>(
+      onListen: () {
+        lastActivity = DateTime.now();
+        sub = _sessionFrames(session).listen(
+          (event) {
+            lastActivity = DateTime.now();
+            if (!controller.isClosed) controller.add(event);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!controller.isClosed) controller.addError(error, stack);
+          },
+          onDone: () {
+            watchdog?.cancel();
+            if (!controller.isClosed) unawaited(controller.close());
+          },
+        );
+        watchdog = Timer.periodic(const Duration(milliseconds: 500), (_) {
+          if (!audioHandler.playbackState.value.playing) {
+            lastActivity = DateTime.now();
+            return;
+          }
+          if (DateTime.now().difference(lastActivity) >=
+              const Duration(seconds: 2)) {
+            watchdog?.cancel();
+            unawaited(sub?.cancel());
+            if (!controller.isClosed) unawaited(controller.close());
+          }
+        });
+      },
+      onCancel: () {
+        watchdog?.cancel();
+        return sub?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   /// A single-subscription channel so cancel() waits for the native release.

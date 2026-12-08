@@ -290,8 +290,11 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       widget.pageSearch?.controller ?? _ownController;
   FocusNode get _focusNode => widget.pageSearch?.focusNode ?? _ownFocusNode;
 
+  Timer? _leaveTimer;
+
   @override
   void dispose() {
+    _leaveTimer?.cancel();
     if (_usesOnlineSearch(widget))
       offlineMode.removeListener(_onOfflineChanged);
     _fieldCurve.dispose();
@@ -302,6 +305,11 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   }
 
   void _openSearch() {
+    if (_leaveTimer != null) {
+      _leaveTimer!.cancel();
+      _leaveTimer = null;
+      _ownController.clear();
+    }
     setState(() => _searching = true);
     _field.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -315,8 +323,10 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     openSearch(query);
     _ownFocusNode.unfocus();
     setState(() => _searching = false);
-    Future<void>.delayed(Motion.long, () {
-      if (!mounted || _searching) return;
+    _leaveTimer?.cancel();
+    _leaveTimer = Timer(Motion.long, () {
+      _leaveTimer = null;
+      if (!mounted || _searching || widget.pageSearch != null) return;
       _ownController.clear();
       unawaited(_field.reverse());
     });

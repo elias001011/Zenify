@@ -405,9 +405,11 @@ Future<void> removeLocalFileLeftovers() => _serialized(() async {
     final stillPending = <String>[];
     for (final path in _pendingDeletes()) {
       final key = FilePaths.pathKey(path);
-      if (!_isKeptCopy(path) ||
-          listed.contains(key) ||
-          _awaitingUndo.contains(key)) {
+      if (!_isKeptCopy(path) || listed.contains(key)) {
+        continue;
+      }
+      if (_awaitingUndo.contains(key)) {
+        stillPending.add(path);
         continue;
       }
       await _deleteQuietly(File(path));

@@ -363,20 +363,23 @@ class OfflinePlaylistService {
       await _storeOfflinePlaylists(updated);
 
       List<dynamic>? lastSnapshots;
-      var retained = <String>{};
+      var snapshotRetained = <String>{};
       await removeUnneededPlaylistDownloads(
         _songIds(playlist['list']),
         retainedSongIds: () {
           final snapshots = offlinePlaylists.value;
           if (!identical(lastSnapshots, snapshots)) {
             lastSnapshots = snapshots;
-            retained = {
+            snapshotRetained = {
               for (final snapshot in snapshots.whereType<Map>())
                 ..._songIds(snapshot['list']),
-              for (final run in _playlistRuns.values) ...run.songs,
             };
           }
-          return retained;
+          if (_playlistRuns.isEmpty) return snapshotRetained;
+          return {
+            ...snapshotRetained,
+            for (final run in _playlistRuns.values) ...run.songs,
+          };
         },
       );
     } catch (e, stackTrace) {

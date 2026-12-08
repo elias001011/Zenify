@@ -61,30 +61,53 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
   String? _image;
   bool _loading = false;
   int _generation = 0;
+  late bool _lastOffline;
 
   bool get _effectiveOffline => widget.isOffline ?? offlineMode.value;
 
   @override
   void initState() {
     super.initState();
+    _lastOffline = _effectiveOffline;
+    if (widget.isOffline == null) {
+      offlineMode.addListener(_onOfflineModeChanged);
+    }
     _resolve();
+  }
+
+  void _onOfflineModeChanged() {
+    if (!mounted) return;
+    final offline = _effectiveOffline;
+    if (offline == _lastOffline) return;
+    _lastOffline = offline;
+    setState(_resolve);
   }
 
   @override
   void didUpdateWidget(covariant RecapArtistAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isOffline == null && widget.isOffline != null) {
+      offlineMode.removeListener(_onOfflineModeChanged);
+    } else if (oldWidget.isOffline != null && widget.isOffline == null) {
+      offlineMode.addListener(_onOfflineModeChanged);
+    }
     final artistChanged =
         oldWidget.artist.id != widget.artist.id ||
         oldWidget.artist.name != widget.artist.name ||
         oldWidget.artist.topSong['ytid'] != widget.artist.topSong['ytid'];
-    final offlineChanged = oldWidget.isOffline != widget.isOffline;
-    if (artistChanged || (offlineChanged && _image == null)) {
+    final offline = _effectiveOffline;
+    final offlineChanged = offline != _lastOffline;
+    _lastOffline = offline;
+    if (artistChanged || (offlineChanged && (_image == null || offline))) {
       _resolve();
     }
   }
 
   @override
   void dispose() {
+    if (widget.isOffline == null) {
+      offlineMode.removeListener(_onOfflineModeChanged);
+    }
     _generation++;
     super.dispose();
   }
@@ -162,7 +185,7 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
         preferredName: name,
         preferredVerified: id != null && id.isNotEmpty,
       );
-      if (!mounted || gen != _generation) return;
+      if (!mounted || gen != _generation || _effectiveOffline) return;
       final image = profile?['image']?.toString();
       setState(() {
         _loading = false;
@@ -215,7 +238,8 @@ class _RecapArtistAvatarState extends State<RecapArtistAvatar> {
   @override
   Widget build(BuildContext context) {
     final image = _image;
-    if (image != null) {
+    if (image != null &&
+        (!_effectiveOffline || !image.startsWith('http'))) {
       return ClipOval(
         child: Image(
           image: ArtworkProvider.thumbnail(image, widget.size, context),

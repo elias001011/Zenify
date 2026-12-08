@@ -1045,7 +1045,7 @@ Future<bool> hasStoredOfflineAudio(String ytid, Map song) async {
 Future<bool> _keepStoredOfflineDownload(
   String ytid, {
   bool Function()? cancelled,
-}) => DownloadManager.instance.withExclusiveStorage(() async {
+}) => DownloadManager.instance.withOfflineRegistryLock(() async {
   final song = getOfflineSongByYtid(ytid);
   if (song.isEmpty) return false;
   if (!await hasStoredOfflineAudio(ytid, song) || cancelled?.call() == true) {
@@ -1250,13 +1250,54 @@ Future<bool> removeSongFromOffline(dynamic songId) => DownloadManager.instance
 Future<void> removeUnneededPlaylistDownloads(
   Set<String> songIds, {
   required Set<String> Function() retainedSongIds,
-}) => DownloadManager.instance.withExclusiveStorage(() async {
-  for (final id in songIds) {
-    if (isPlaylistOnlyDownload(getOfflineSongByYtid(id)) &&
-        !retainedSongIds().contains(id)) {
-      await _removeSongFromOffline(id);
-    }
+}) => DownloadManager.instance.withOfflineRegistryLock(() async {
+  final retained = retainedSongIds();
+  final toRemove = <String>{
+    for (final id in songIds)
+      if (isPlaylistOnlyDownload(getOfflineSongByYtid(id)) &&
+          !retained.contains(id))
+        id,
+  };
+  if (toRemove.isEmpty) return;
+
+  final deletions = <(String, String)>[
+    for (final ytid in toRemove)
+      for (final (path, description) in [
+        (
+          _storedOfflinePath(ytid, 'audioPath', FilePaths.getAudioPath(ytid)),
+          'audio file',
+        ),
+        (
+          _storedOfflinePath(
+            ytid,
+            'artworkPath',
+            FilePaths.getArtworkPath(ytid),
+          ),
+          'artwork file',
+        ),
+      ])
+        if (await FilePaths.canDeleteDownload(path)) (path, description),
+  ];
+
+  // Update the offline registry once before removing files from disk.
+  try {
+    final updatedList = List<dynamic>.from(userOfflineSongs.value)
+      ..removeWhere((song) => toRemove.contains(song['ytid']?.toString()));
+    userOfflineSongs.value = updatedList;
+    await addOrUpdateData<List>('userNoBackup', 'offlineSongs', updatedList);
+  } catch (e, st) {
+    logger.log(
+      'Error updating offline songs registry after playlist removal',
+      error: e,
+      stackTrace: st,
+    );
+    return;
   }
+
+  await Future.wait([
+    for (final (path, description) in deletions)
+      _deleteFileIfExists(File(path), description),
+  ]);
 });
 
 Future<bool> _removeSongFromOffline(dynamic songId) async {
