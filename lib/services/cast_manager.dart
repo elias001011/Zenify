@@ -403,6 +403,9 @@ class CastManager {
           onTrackCompleted: _onConnectTrackCompleted,
           onVolumeChanged: _onConnectVolumeChanged,
           onQueueSynced: _onConnectQueueSynced,
+          onSwappedAway: (session) {
+            if (identical(_session, session)) unawaited(releaseForSwap());
+          },
           speed: audioHandler.audioPlayer.speed,
           repeat: repeatNotifier.value,
         ),
@@ -950,7 +953,7 @@ class CastManager {
     if (item == null || !ZenifyConnectCastSession.supports(item)) {
       return Future.value(CastConnectResult.failed);
     }
-    ZenifyConnectService.instance.releaseReceiverSession();
+    ZenifyConnectService.instance.releaseReceiverSession(endedReason: 'swap');
     return connectZenify(peer);
   }
 

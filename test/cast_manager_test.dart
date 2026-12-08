@@ -428,4 +428,23 @@ void main() {
       expect(CastManager.mediaTypeFor('/music/track.m4a'), CastMediaType.mp4);
     });
   });
+
+  test('a receiver repeating the duration republishes nothing', () async {
+    final handler = audioHandler = MusifyAudioHandler();
+    addTearDown(handler.audioPlayer.dispose);
+    handler.mediaItem.add(
+      const MediaItem(id: 'entry', title: 'Track', extras: {'ytid': 'abc'}),
+    );
+    handler.updateCastMediaDuration(const Duration(minutes: 3));
+    await Future<void>.delayed(Duration.zero);
+    var states = 0;
+    final watch = handler.playbackState.skip(1).listen((_) => states++);
+    addTearDown(watch.cancel);
+    handler
+      ..updateCastMediaDuration(const Duration(minutes: 3))
+      ..updateCastMediaDuration(const Duration(minutes: 3));
+    await Future<void>.delayed(Duration.zero);
+    expect(states, 0);
+    expect(handler.mediaItem.value?.duration, const Duration(minutes: 3));
+  });
 }

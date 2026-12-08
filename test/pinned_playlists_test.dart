@@ -93,6 +93,8 @@ void main() {
     );
     userCustomPlaylists.value = [];
     pinnedPlaylistIds.value = [];
+    moodsEnabled.value = true;
+    addTearDown(() => moodsEnabled.value = false);
 
     expect(togglePinnedPlaylist('zenify:daily', context), isTrue);
     // Another pin later must not sweep it away as a playlist that is gone.

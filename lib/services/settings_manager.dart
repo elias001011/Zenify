@@ -45,7 +45,7 @@ final useSystemColor = ValueNotifier<bool>(
 
 /// Album colours glowing softly in the page background.
 final dynamicBackground = ValueNotifier<bool>(
-  Hive.box('settings').get('dynamicBackground', defaultValue: true),
+  Hive.box('settings').get('dynamicBackground', defaultValue: false),
 );
 
 /// Richer, slowly drifting multi-blob ambient glow (v2).
@@ -73,7 +73,7 @@ Future<void> setPlayerVisualizer(bool value) async {
 /// The Moods row and Zenify's own playlists. Off, none of them
 /// shows and nothing is fetched for them.
 final moodsEnabled = ValueNotifier<bool>(
-  Hive.box('settings').get('moodsEnabled', defaultValue: true),
+  Hive.box('settings').get('moodsEnabled', defaultValue: false),
 );
 
 /// How the waves move: on their own (simple), or following the audio's
@@ -107,9 +107,8 @@ FloatingEffect _readFloatingEffect() {
   for (final effect in FloatingEffect.values) {
     if (effect.name == stored) return effect;
   }
-  // Blur and translucency cost GPU time on every scrolled frame: phones
-  // default to solid.
-  return isDesktopPlatform ? FloatingEffect.blurred : FloatingEffect.solid;
+  // Blur and translucency cost GPU time on every scrolled frame: opt-in.
+  return FloatingEffect.solid;
 }
 
 /// How the floating island, dock and rail let the content behind show.
@@ -296,14 +295,14 @@ void reloadSettingsFromStorage() {
   );
   useSystemColor.value = settings.get('useSystemColor', defaultValue: true);
   floatingEffect.value = _readFloatingEffect();
-  moodsEnabled.value = settings.get('moodsEnabled', defaultValue: true);
+  moodsEnabled.value = settings.get('moodsEnabled', defaultValue: false);
   showPlayerVisualizer.value = settings.get(
     'showPlayerVisualizer',
     defaultValue: false,
   );
   dynamicBackground.value = settings.get(
     'dynamicBackground',
-    defaultValue: true,
+    defaultValue: false,
   );
   dynamicBackgroundV2.value = settings.get(
     'dynamicBackgroundV2',

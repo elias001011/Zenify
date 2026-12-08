@@ -227,6 +227,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _resumePosition = saved.position;
     _resumeEntryId = _queueEntryIds.ensureId(currentSong!);
     _rebuildOriginalQueueEntryIndex();
+    _queueMemory.restored(
+      _queueList,
+      _originalQueueList,
+      keepGoing: _queueKeepsGoing,
+    );
     _updateQueueMediaItems();
     _updatePlaybackState(force: true);
   }
@@ -439,7 +444,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             'album': tracks[i]['album'].toString().trim(),
           'highResImage':
               tracks[i]['image'] as String? ??
-              'https://i.ytimg.com/vi/${tracks[i]['ytid']}/maxresdefault.jpg',
+              'https://i.ytimg.com/vi/${tracks[i]['ytid']}/mqdefault.jpg',
           if (i == index && duration > Duration.zero)
             'duration': duration.inSeconds
           else if (tracks[i]['duration'] is int &&
@@ -485,12 +490,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     final song = currentSong;
     if (song != null) song['duration'] = duration.inSeconds;
     final current = mediaItem.valueOrNull;
-    if (current != null &&
-        (current.duration == null ||
-            !durationEquals(current.duration, duration))) {
-      mediaItem.add(current.copyWith(duration: duration));
+    // Receivers repeat the duration on every status: republish only a new one.
+    if (current == null ||
+        (current.duration != null &&
+            durationEquals(current.duration, duration))) {
+      return;
     }
-    final ytid = current?.extras?['ytid']?.toString();
+    mediaItem.add(current.copyWith(duration: duration));
+    final ytid = current.extras?['ytid']?.toString();
     if (ytid != null && ytid.isNotEmpty) {
       listeningStatsService.updateListeningSessionDuration(ytid, duration);
     }
@@ -500,9 +507,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Map? get _mirroredCastSong {
     if (_playsRadio) return null;
     final song = currentSong;
-    if (song == null ||
-        song['isLive'] == true ||
-        isLocalSongId(song['ytid'])) {
+    if (song == null || song['isLive'] == true || isLocalSongId(song['ytid'])) {
       return null;
     }
     return song;

@@ -221,4 +221,54 @@ void main() {
       original.map((s) => s['queueEntryId']),
     );
   });
+
+  test('a long queue is not rewritten on every track', () async {
+    final songs = [for (var i = 0; i < 1200; i++) song(i)];
+    memory.saveQueue(songs, songs, 600);
+    await memory.flush();
+    var writes = 0;
+    final watch = Hive.box('userNoBackup')
+        .watch(key: QueuePersistenceService.queueKey)
+        .listen((_) => writes++);
+    addTearDown(watch.cancel);
+    for (var index = 601; index < 700; index++) {
+      memory.saveQueue(songs, songs, index);
+      await memory.flush();
+    }
+    expect(writes, 0);
+    expect(
+      memory.read()!.songs[memory.read()!.index]['queueEntryId'],
+      'entry699',
+    );
+    // Near the edge of the saved window it moves, once.
+    memory.saveQueue(songs, songs, 840);
+    await memory.flush();
+    await Future<void>.delayed(Duration.zero);
+    expect(writes, 1);
+    expect(
+      memory.read()!.songs[memory.read()!.index]['queueEntryId'],
+      'entry840',
+    );
+  });
+
+  test('opening a restored queue and pausing again write nothing', () async {
+    final songs = [for (var i = 0; i < 4; i++) song(i)];
+    memory
+      ..saveQueue(songs, songs, 1)
+      ..savePosition('entry1', const Duration(seconds: 12));
+    await memory.flush();
+
+    final next = QueuePersistenceService();
+    final saved = next.read()!;
+    var writes = 0;
+    final watch = Hive.box('userNoBackup').watch().listen((_) => writes++);
+    addTearDown(watch.cancel);
+    next
+      ..restored(saved.songs, saved.original)
+      ..saveQueue(saved.songs, saved.original, saved.index)
+      ..savePosition('entry1', const Duration(seconds: 12));
+    await next.flush();
+    await Future<void>.delayed(Duration.zero);
+    expect(writes, 0);
+  });
 }

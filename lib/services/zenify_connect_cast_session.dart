@@ -20,6 +20,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     this.onTrackCompleted,
     this.onVolumeChanged,
     this.onQueueSynced,
+    this.onSwappedAway,
     this._speed = 1,
     this._repeat = AudioServiceRepeatMode.none,
   }) : super(deviceFor(peer));
@@ -36,6 +37,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     Duration duration,
   )?
   onQueueSynced;
+  final void Function(ZenifyConnectCastSession)? onSwappedAway;
   final ZenifyConnectService _service;
 
   static final _youtubeId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -253,6 +255,17 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     stateMachine.transitionTo(SessionState.disconnected);
   }
 
+  // A swapping receiver plays here next: ending as usual would resume locally.
+  void _peerEnded(String? reason) {
+    final swapped = onSwappedAway;
+    if (reason == 'swap' && swapped != null) {
+      _detachLink(closeSocket: true);
+      swapped(this);
+    } else {
+      _endSession();
+    }
+  }
+
   void _attachLink(ZenifyConnectLink link) {
     _detachLink(closeSocket: true);
     _link = link;
@@ -269,15 +282,15 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       _apply(state);
     });
     _linkEndedSub = link.ended.listen(
-      (_) {
-        if (!_closed && identical(_link, link)) _endSession();
+      (reason) {
+        if (!_closed && identical(_link, link)) _peerEnded(reason);
       },
       onDone: () {
         if (_closed || !identical(_link, link)) return;
         final ended = link.endedByPeer;
         _detachLink(closeSocket: false);
         if (ended) {
-          _endSession();
+          _peerEnded(link.endReason);
         } else {
           // Unexpected socket drop (e.g. mobile Doze / Wi-Fi blip): keep the
           // session alive and reconnect automatically.

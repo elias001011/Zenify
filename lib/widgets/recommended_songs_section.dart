@@ -81,7 +81,6 @@ class RecommendedSongsSection extends StatelessWidget {
             child: ListView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              addRepaintBoundaries: false,
               itemCount: songs.length,
               padding: EdgeInsets.zero,
               itemBuilder: (context, index) {

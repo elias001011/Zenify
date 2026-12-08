@@ -48,6 +48,9 @@ class QueuePersistenceService {
   /// The entries and order last saved; a track change within the same queue
   /// only moves the small position record.
   String? _savedShape;
+  int _start = 0;
+  // Something was put in the box since it was last flushed to disk.
+  bool _unflushed = false;
 
   Map _song(Map song) => {
     for (final key in const [
@@ -74,28 +77,62 @@ class QueuePersistenceService {
       'duration': duration.inMilliseconds / 1000,
   };
 
-  void saveQueue(
-    List<Map> songs,
-    List<Map> original,
-    int index, {
-    bool keepGoing = false,
-  }) {
-    final start = max(0, min(index - limit ~/ 2, songs.length - limit));
+  // The window only moves when the current song gets near its edge, so a long
+  // queue is not rewritten on every track.
+  int _windowStart(int index, int length) {
+    final last = max(0, length - limit);
+    const margin = limit ~/ 10;
+    final inside =
+        _start <= last &&
+        (_start == 0 || index >= _start + margin) &&
+        (_start == last || index < _start + limit - margin);
+    return inside ? _start : (index - limit ~/ 2).clamp(0, last);
+  }
+
+  ({List<Map> window, List<Map> original, bool shuffled, String shape})
+  _snapshot(List<Map> songs, List<Map> original, int start, bool keepGoing) {
     final window = songs.skip(start).take(limit).toList();
     final ids = [for (final song in window) song['queueEntryId']];
     final idSet = ids.toSet();
-    final originalIds = [
+    final kept = [
       for (final song in original)
-        if (idSet.contains(song['queueEntryId'])) song['queueEntryId'],
+        if (idSet.contains(song['queueEntryId'])) song,
     ];
+    final originalIds = [for (final song in kept) song['queueEntryId']];
     // Unshuffled, the original order is the queue itself: not saved twice.
     final shuffled = !listEquals(ids, originalIds);
     // A duration found after the first save must be saved too.
     final durations = [
       for (final song in window) readMediaDuration(song['duration'])?.inSeconds,
     ];
-    final shape =
-        '$start|$keepGoing|${ids.join(',')}|${shuffled ? originalIds.join(',') : ''}|${durations.join(',')}';
+    return (
+      window: window,
+      original: kept,
+      shuffled: shuffled,
+      shape:
+          '$start|$keepGoing|${ids.join(',')}|${shuffled ? originalIds.join(',') : ''}|${durations.join(',')}',
+    );
+  }
+
+  /// Marks a queue just read from the box as saved, so opening writes nothing.
+  void restored(List<Map> songs, List<Map> original, {bool keepGoing = false}) {
+    _start = 0;
+    _savedShape = _snapshot(songs, original, 0, keepGoing).shape;
+  }
+
+  void saveQueue(
+    List<Map> songs,
+    List<Map> original,
+    int index, {
+    bool keepGoing = false,
+  }) {
+    final start = _start = _windowStart(index, songs.length);
+    final (:window, original: kept, :shuffled, :shape) = _snapshot(
+      songs,
+      original,
+      start,
+      keepGoing,
+    );
 
     if (shape == _savedShape && _pending == null) {
       // Same queue, another song: remember which, cheaply.
@@ -122,12 +159,7 @@ class QueuePersistenceService {
     _pending = (
       keepGoing: keepGoing,
       songs: window,
-      original: shuffled
-          ? [
-              for (final song in original)
-                if (idSet.contains(song['queueEntryId'])) song,
-            ]
-          : null,
+      original: shuffled ? kept : null,
       index: window.isEmpty ? 0 : (index - start).clamp(0, window.length - 1),
     );
     _timer?.cancel();
@@ -136,12 +168,13 @@ class QueuePersistenceService {
 
   void savePosition(String entryId, Duration position) {
     if (!Hive.isBoxOpen('userNoBackup')) return;
+    final ms = max(0, position.inMilliseconds);
+    final saved = Hive.box('userNoBackup').get(positionKey);
+    if (saved is Map && saved['entry'] == entryId && saved['ms'] == ms) return;
+    _unflushed = true;
     unawaited(
       Hive.box('userNoBackup')
-          .put(positionKey, {
-            'entry': entryId,
-            'ms': max(0, position.inMilliseconds),
-          })
+          .put(positionKey, {'entry': entryId, 'ms': ms})
           .catchError((Object error, StackTrace stack) {
             logger.log(
               'Could not remember playback position',
@@ -221,6 +254,7 @@ class QueuePersistenceService {
     _timer = null;
     final pending = _pending;
     _pending = null;
+    if (pending == null && !_unflushed) return;
     if (!Hive.isBoxOpen('userNoBackup')) {
       if (pending != null) _savedShape = null;
       return;
@@ -237,8 +271,10 @@ class QueuePersistenceService {
           'keepGoing': pending.keepGoing,
         });
       }
+      _unflushed = false;
       await box.flush();
     } catch (error, stack) {
+      _unflushed = true;
       // Forgotten, so the next change writes the queue again.
       if (pending != null) _savedShape = null;
       logger.log(

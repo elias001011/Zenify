@@ -69,7 +69,9 @@ class ZenifyConnectPlayback
       _handler.playbackState.skip(1).listen((_) => _schedulePush()),
       _handler.mediaItem.skip(1).listen((_) => _onLocalQueueOrItemChanged()),
       _handler.queue.skip(1).listen((_) => _onLocalQueueOrItemChanged()),
-      _handler.audioPlayer.durationStream.skip(1).listen((_) => _schedulePush()),
+      _handler.audioPlayer.durationStream
+          .skip(1)
+          .listen((_) => _schedulePush()),
       _handler.audioPlayer.speedStream.skip(1).listen((_) => _schedulePush()),
       _handler.volumeStream.skip(1).listen((_) => _schedulePush()),
     ];
@@ -242,10 +244,10 @@ class ZenifyConnectPlayback
       'artist': _label(input['artist'], ''),
       if (album.isNotEmpty) 'album': album,
       // The cover the controller shows; an older controller sends none, and
-      // hqdefault has 4:3 letterbox bars while maxresdefault is 16:9 clean.
+      // mqdefault exists for every video and has no letterbox bars.
       'highResImage':
           input['image'] as String? ??
-          'https://i.ytimg.com/vi/$id/maxresdefault.jpg',
+          'https://i.ytimg.com/vi/$id/mqdefault.jpg',
       if (duration is int && duration > 0) 'duration': duration,
     };
   }
@@ -458,7 +460,9 @@ class ZenifyConnectPlayback
     }
 
     final sourceSynced = _handler.isCurrentSourceSynced;
-    final position = sourceSynced ? _handler.audioPlayer.position : Duration.zero;
+    final position = sourceSynced
+        ? _handler.audioPlayer.position
+        : Duration.zero;
     final duration = sourceSynced
         ? (_handler.audioPlayer.duration ?? item?.duration ?? Duration.zero)
         : (item?.duration ?? Duration.zero);

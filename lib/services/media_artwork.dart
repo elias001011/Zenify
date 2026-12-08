@@ -67,13 +67,11 @@ class MediaArtworkCache {
     Future<Directory> Function()? cacheDirectory,
     Future<List<int>> Function(Uri)? read,
     this.allowNetwork,
-    this.cropToSquare = true,
     this.onError,
   }) : _directory = cacheDirectory ?? getTemporaryDirectory,
        _read = read ?? _readSource;
 
   static const _maxSide = 512;
-  final bool cropToSquare;
   final bool Function()? allowNetwork;
   final Future<Directory> Function() _directory;
   final Future<List<int>> Function(Uri) _read;
@@ -119,10 +117,7 @@ class MediaArtworkCache {
   Future<Uri?> _resolve(Uri source, String key) async {
     try {
       final root = await _directory();
-      final subdirectory = cropToSquare
-          ? 'musify-media-artwork'
-          : 'musify-notification-artwork';
-      final directory = await Directory('${root.path}/$subdirectory')
+      final directory = await Directory('${root.path}/musify-media-artwork')
           .create(recursive: true);
       final file = File('${directory.path}/$key.png');
       final needsThumbnail = !await file.exists();
@@ -234,7 +229,7 @@ class MediaArtworkCache {
     try {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       final landscape = descriptor.width >= descriptor.height;
-      final decodeSide = cropToSquare ? _maxSide * 2 : _maxSide;
+      const decodeSide = _maxSide * 2;
       codec = await descriptor.instantiateCodec(
         targetWidth: landscape ? math.min(descriptor.width, decodeSide) : null,
         targetHeight: landscape
@@ -242,10 +237,6 @@ class MediaArtworkCache {
             : math.min(descriptor.height, decodeSide),
       );
       image = (await codec.getNextFrame()).image;
-      if (!cropToSquare) {
-        final png = await image.toByteData(format: ui.ImageByteFormat.png);
-        return png!.buffer.asUint8List();
-      }
       final side = (image.width < image.height ? image.width : image.height)
           .toDouble();
       final source = ui.Rect.fromLTWH(

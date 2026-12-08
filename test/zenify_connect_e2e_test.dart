@@ -341,4 +341,53 @@ void main() {
       );
     },
   );
+
+  test('a receiver that swaps does not end the controller as usual', () async {
+    await desktop.configure(
+      discover: true,
+      receive: true,
+      discoverOnDemand: true,
+      name: 'Desktop',
+      receiver: desktopReceiver,
+      approvePairing: (_) async => true,
+      approveOutgoing: (_) async => true,
+    );
+    await phone.configure(
+      discover: true,
+      receive: true,
+      discoverOnDemand: true,
+      name: 'Phone',
+      receiver: phoneReceiver,
+      approvePairing: (_) async => true,
+      approveOutgoing: (_) async => true,
+    );
+    final closeDiscovery = phone.openDiscoveryView();
+    final peer = await _waitPeer(phone);
+    final swapped = Completer<void>();
+    final session = ZenifyConnectCastSession(
+      peer,
+      phone,
+      onEntryChanged: (_, _) {},
+      onSwappedAway: (_) => swapped.complete(),
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    closeDiscovery();
+    const item = MediaItem(
+      id: 'entry',
+      title: 'Song',
+      extras: {'ytid': 'abcdefghijk'},
+    );
+    await session.loadQueue(
+      [item],
+      item,
+      from: Duration.zero,
+      playing: true,
+    );
+
+    desktop.releaseReceiverSession(endedReason: 'swap');
+
+    await swapped.future.timeout(const Duration(seconds: 5));
+    expect(session.state, isNot(SessionState.disconnected));
+  });
 }

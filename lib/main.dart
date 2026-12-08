@@ -164,11 +164,10 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
         approveOutgoing: enabled
             ? (request) => _approveConnectPairing(request, incoming: false)
             : null,
-        onSwapRequested: enabled
-            ? (peer) => CastManager.instance.connectZenify(peer).then((_) {})
-            : null,
+        onSwapRequested: enabled ? _takeOverFrom : null,
         onTakeoverFromPeer: enabled
-            ? () => CastManager.activeSession?.releaseForSwap() ?? Future.value()
+            ? () =>
+                  CastManager.activeSession?.releaseForSwap() ?? Future.value()
             : null,
       );
     } catch (error, stackTrace) {
@@ -178,6 +177,16 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
         stackTrace: stackTrace,
       );
       if (_connectStoragePaused && !shuttingDown) rethrow;
+    }
+  }
+
+  Future<void> _takeOverFrom(ZenifyConnectPeer peer) async {
+    final result = await CastManager.instance.connectZenify(peer);
+    final context = NavigationManager.parentNavigatorKey.currentContext;
+    if (result == CastConnectResult.failed &&
+        context != null &&
+        context.mounted) {
+      showToast(context, context.l10n!.castFailed);
     }
   }
 
@@ -590,9 +599,7 @@ Future<String?> initialisation() async {
       await AudioService.init(
         builder: () {
           handler = MusifyAudioHandler();
-          return isAndroidPlatform
-              ? NotificationAudioHandler(handler)
-              : handler;
+          return handler;
         },
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'io.github.elias001011.zenify',
@@ -600,6 +607,8 @@ Future<String?> initialisation() async {
           androidNotificationIcon: 'drawable/ic_launcher_foreground',
           androidShowNotificationBadge: true,
           androidStopForegroundOnPause: false,
+          artDownscaleWidth: 512,
+          artDownscaleHeight: 512,
           // Handed to Android Auto on the browsable root. Without the search
           // flag the car never offers a search box, and without the content
           // style keys it falls back to an undifferentiated list of everything.

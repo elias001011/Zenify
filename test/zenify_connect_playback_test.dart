@@ -74,7 +74,7 @@ void main() {
       expect(handler.received.single['audioPath'], isNull);
       expect(
         handler.received.single['highResImage'],
-        'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
+        'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
       );
       final afterVolume = await playback.setVolume(
         0.45,

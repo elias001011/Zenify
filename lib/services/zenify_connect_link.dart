@@ -43,6 +43,7 @@ class ZenifyConnectLink {
   int _expectedInSeq = 0;
   bool _closed = false;
   bool endedByPeer = false;
+  String? endReason;
 
   bool get isClosed => _closed;
   Stream<ZenifyConnectState> get states => _statesController.stream;
@@ -147,6 +148,7 @@ class ZenifyConnectLink {
       final reason = message['reason'] is String
           ? message['reason'] as String
           : 'stopped';
+      endReason = reason;
       if (!_endedController.isClosed) _endedController.add(reason);
       unawaited(close());
     }
