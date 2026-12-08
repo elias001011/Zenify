@@ -113,6 +113,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool zenifyConnectSleepAtTrackEnd = false;
   double? _speedBeforeConnect;
   AudioServiceRepeatMode? _connectRepeatMode;
+  String? _lastMirroredHistoryEntryId;
+  bool _castStatsPlaying = false;
   Future<void> _speedChange = Future.value();
 
   AudioServiceRepeatMode get _playbackRepeatMode {
@@ -401,7 +403,177 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       index,
       keepGoing: _queueKeepsGoing,
     );
+    syncCastListeningStats(
+      playing: CastManager.activeSession?.isPlaying ?? false,
+      trackChanged: true,
+    );
     _updatePlaybackState(force: true);
+  }
+
+  /// Whether the local player currently holds the source for [currentSong]
+  /// (and is not mid-transition loading another track).
+  bool get isCurrentSourceSynced =>
+      _currentLoadingIndex < 0 && _playerSourceMatchesCurrentSong();
+
+  /// Replaces the mirrored queue when the active Connect receiver switches to
+  /// a different song or playlist locally, keeping both devices synchronized
+  /// without loading local audio.
+  List<MediaItem> syncMirrorFromZenifyConnect(
+    List<Map<String, dynamic>> tracks, {
+    required int index,
+    required Duration duration,
+  }) {
+    if (tracks.isEmpty || index < 0 || index >= tracks.length) {
+      return queue.value;
+    }
+    final nextQueue = <Map>[
+      for (var i = 0; i < tracks.length; i++)
+        _queueEntryIds.createSong({
+          'id': tracks[i]['ytid'],
+          'ytid': tracks[i]['ytid'],
+          'title': (tracks[i]['title']?.toString().trim().isNotEmpty ?? false)
+              ? tracks[i]['title'].toString().trim()
+              : tracks[i]['ytid'],
+          'artist': tracks[i]['artist'] ?? '',
+          if (tracks[i]['album']?.toString().trim().isNotEmpty ?? false)
+            'album': tracks[i]['album'].toString().trim(),
+          'highResImage':
+              tracks[i]['image'] as String? ??
+              'https://i.ytimg.com/vi/${tracks[i]['ytid']}/maxresdefault.jpg',
+          if (i == index && duration > Duration.zero)
+            'duration': duration.inSeconds
+          else if (tracks[i]['duration'] is int &&
+              (tracks[i]['duration'] as int) > 0)
+            'duration': tracks[i]['duration'],
+        }),
+    ];
+    _queueList
+      ..clear()
+      ..addAll(nextQueue);
+    _originalQueueList.clear();
+    _originalQueueEntriesById.clear();
+    _currentQueueIndex = index;
+    _resumeEntryId = null;
+    _resumePosition = null;
+    _resetPreloadingState();
+    _updateQueueMediaItems();
+    if (duration > Duration.zero) {
+      final current = mediaItem.valueOrNull;
+      if (current != null && !durationEquals(current.duration, duration)) {
+        mediaItem.add(current.copyWith(duration: duration));
+      }
+    }
+    _queueMemory.saveQueue(
+      _queueList,
+      _originalQueueList,
+      index,
+      keepGoing: _queueKeepsGoing,
+    );
+    syncCastListeningStats(
+      playing: CastManager.activeSession?.isPlaying ?? false,
+      trackChanged: true,
+    );
+    _updatePlaybackState(force: true);
+    return queue.value;
+  }
+
+  /// Updates the published media item's duration from an active Cast/Connect
+  /// receiver so Android notifications and desktop media controls show the real
+  /// track length instead of 00:00.
+  void updateCastMediaDuration(Duration duration) {
+    if (duration <= Duration.zero) return;
+    final song = currentSong;
+    if (song != null) song['duration'] = duration.inSeconds;
+    final current = mediaItem.valueOrNull;
+    if (current != null &&
+        (current.duration == null ||
+            !durationEquals(current.duration, duration))) {
+      mediaItem.add(current.copyWith(duration: duration));
+    }
+    final ytid = current?.extras?['ytid']?.toString();
+    if (ytid != null && ytid.isNotEmpty) {
+      listeningStatsService.updateListeningSessionDuration(ytid, duration);
+    }
+    _updatePlaybackState(force: true);
+  }
+
+  Map? get _mirroredCastSong {
+    if (_playsRadio) return null;
+    final song = currentSong;
+    if (song == null ||
+        song['isLive'] == true ||
+        isLocalSongId(song['ytid'])) {
+      return null;
+    }
+    return song;
+  }
+
+  /// Keeps listening stats (Recap) and Recently Played history accurate on the
+  /// mirrored controller device while playback runs on a Connect receiver.
+  void syncCastListeningStats({
+    required bool playing,
+    bool trackChanged = false,
+    bool ended = false,
+  }) {
+    if (ended) {
+      if (_castStatsPlaying || _lastMirroredHistoryEntryId != null) {
+        listeningStatsService.finishListeningSession(
+          countCurrentTick: true,
+          wasPlaying: _castStatsPlaying,
+        );
+        unawaited(listeningStatsService.flush());
+      }
+      _castStatsPlaying = false;
+      _lastMirroredHistoryEntryId = null;
+      return;
+    }
+    final song = _mirroredCastSong;
+    if (song == null) {
+      if (trackChanged || !playing) {
+        listeningStatsService.pauseListeningSession();
+        if (trackChanged) {
+          listeningStatsService.finishListeningSession(wasPlaying: false);
+        }
+        _castStatsPlaying = false;
+      }
+      return;
+    }
+    final entryId =
+        song['queueEntryId']?.toString() ?? song['ytid']?.toString();
+    if (playing && entryId != null && _lastMirroredHistoryEntryId != entryId) {
+      final alreadyTopRecent =
+          _lastMirroredHistoryEntryId == null &&
+          userRecentlyPlayed.value.isNotEmpty &&
+          userRecentlyPlayed.value.first['ytid'] == song['ytid'];
+      _lastMirroredHistoryEntryId = entryId;
+      if (!alreadyTopRecent) {
+        unawaited(updateRecentlyPlayed(song['ytid'], songFallback: song));
+      }
+    }
+    if (trackChanged) {
+      listeningStatsService
+        ..finishListeningSession(
+          countCurrentTick: true,
+          wasPlaying: _castStatsPlaying,
+        )
+        ..startListeningSession(
+          song,
+          duration: mediaItem.valueOrNull?.duration,
+          isPlaying: playing,
+        );
+      _castStatsPlaying = playing;
+      return;
+    }
+    if (playing == _castStatsPlaying) return;
+    if (playing) {
+      listeningStatsService
+        ..startListeningSessionIfNeeded(currentSong: song, isPlaying: true)
+        ..resumeListeningSession(currentSong: song);
+    } else {
+      listeningStatsService.pauseListeningSession();
+      unawaited(listeningStatsService.flush());
+    }
+    _castStatsPlaying = playing;
   }
 
   /// The local player remains paused on disconnect; Play reloads this entry
@@ -1298,7 +1470,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   void notifyCastPlaybackChanged({bool positionOnly = false}) {
     _resumeSeeks.add(null);
     _updatePlaybackState(force: !positionOnly);
-    if (!positionOnly) _syncEffectiveVolume();
+    if (!positionOnly) {
+      _syncEffectiveVolume();
+      final cast = CastManager.activeSession;
+      if (cast != null && cast.isZenifyConnect) {
+        syncCastListeningStats(playing: cast.isPlaying);
+      } else if (_castStatsPlaying || _lastMirroredHistoryEntryId != null) {
+        syncCastListeningStats(playing: false, ended: true);
+      }
+    }
   }
 
   /// Publishes receiver volume changes to the desktop bar and Android system
@@ -1793,6 +1973,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           duration: loadedDuration,
           isPlaying: false,
         );
+      if (playing) {
+        unawaited(updateRecentlyPlayed(entry['ytid'], songFallback: entry));
+      }
       if (playing &&
           ownsRequest() &&
           !offlineMode.value &&
@@ -2286,10 +2469,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             _currentQueueIndex,
             keepGoing: _queueKeepsGoing,
           );
-          if (!remote) _preloadUpcomingSongs();
-          // Trigger background song addition if auto-play is enabled
-          if (!remote && _continuesQueue) {
-            unawaited(_backgroundAddSongsToQueue());
+          if (remote) {
+            syncCastListeningStats(
+              playing: session.isPlaying,
+              trackChanged: true,
+            );
+          } else {
+            _preloadUpcomingSongs();
+            // Trigger background song addition if auto-play is enabled
+            if (_continuesQueue) {
+              unawaited(_backgroundAddSongsToQueue());
+            }
           }
         } else if (remote) {
           _currentQueueIndex = previousQueueIndex;
@@ -3815,6 +4005,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> _repeatCurrentSong() async {
+    if (_reloadOnPlay ||
+        _resumeEntryId != null ||
+        audioPlayer.audioSource == null) {
+      _reloadOnPlay = false;
+      _resumeEntryId = null;
+      _resumePosition = null;
+      if (_hasCurrentQueueIndex) {
+        await _playFromQueue(_currentQueueIndex);
+      }
+      return;
+    }
     final transition = _songTransitionCounter;
     try {
       listeningStatsService.finishListeningSession(

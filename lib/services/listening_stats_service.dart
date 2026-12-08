@@ -291,6 +291,15 @@ class ListeningStatsService {
     _sessionLastAudioPlayerPlaying = playing;
   }
 
+  /// Pauses the active listening session, recording elapsed playback time up to
+  /// now and marking the session paused so idle time is never counted on sync.
+  void pauseListeningSession() {
+    if (_sessionLastAudioPlayerPlaying) {
+      recordListeningSessionProgress(wasPlaying: true);
+    }
+    _sessionLastAudioPlayerPlaying = false;
+  }
+
   void finishListeningSession({
     bool countCurrentTick = false,
     bool flushStats = true,

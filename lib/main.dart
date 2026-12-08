@@ -371,6 +371,9 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    ZenifyConnectService.instance.setAppForeground(
+      state == AppLifecycleState.resumed,
+    );
     if (state == AppLifecycleState.resumed) {
       unawaited(LocalSyncService.instance.syncOnResume());
       _onConnectSettingChanged();
@@ -384,7 +387,9 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       listeningStatsService.recordListeningSessionProgress(
-        wasPlaying: audioHandler.audioPlayer.playing,
+        wasPlaying:
+            audioHandler.audioPlayer.playing ||
+            (CastManager.activeSession?.isPlaying ?? false),
       );
       unawaited(listeningStatsService.flush());
       unawaited(audioHandler.persistPlaybackState());
@@ -406,6 +411,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     LocalSyncService.instance.incomingPairingRequest.removeListener(
       showIncomingPairingDialog,
     );
+    _connectPlayback?.dispose();
     unawaited(LocalSyncService.instance.dispose());
     unawaited(linuxMediaControls?.dispose());
     unawaited(windowsMediaControls?.dispose());

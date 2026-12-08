@@ -402,6 +402,7 @@ class CastManager {
           onEntryChanged: _onConnectEntry,
           onTrackCompleted: _onConnectTrackCompleted,
           onVolumeChanged: _onConnectVolumeChanged,
+          onQueueSynced: _onConnectQueueSynced,
           speed: audioHandler.audioPlayer.speed,
           repeat: repeatNotifier.value,
         ),
@@ -618,7 +619,8 @@ class CastManager {
         }
         // Loading starts playback. If the user changes their mind while the
         // receiver is answering a command, apply their latest choice too.
-        var requested = _playWhenLoaded;
+        var requested =
+            _playWhenLoaded ?? (connect == null ? playWhenReady : null);
         while (requested != null && requested != playing) {
           await (requested ? session.play() : session.pause()).timeout(
             _loadMediaTimeout,
@@ -756,15 +758,20 @@ class CastManager {
         audioHandler.notifyCastPlaybackChanged(positionOnly: true);
       }),
       session.durationStream.listen((value) {
-        if (duration.value == value || value <= Duration.zero) return;
-        duration.value = value;
-        audioHandler.notifyCastPlaybackChanged(positionOnly: true);
+        if (value <= Duration.zero) return;
+        final changed = duration.value != value;
+        if (changed) duration.value = value;
+        audioHandler.updateCastMediaDuration(value);
+        if (changed) audioHandler.notifyCastPlaybackChanged(positionOnly: true);
       }),
       audioHandler.mediaItem.skip(1).listen((_) {
         _onItem(audioHandler.mediaItem.value);
       }),
       if (session is ZenifyConnectCastSession)
-        audioHandler.queue.skip(1).listen((_) => _scheduleConnectQueueSync()),
+        audioHandler.queue.skip(1).listen((currentQueue) {
+          if (identical(currentQueue, _lastMirroredQueue)) return;
+          _scheduleConnectQueueSync();
+        }),
     ];
   }
 
@@ -881,11 +888,17 @@ class CastManager {
       try {
         await session.swap();
       } catch (error, stackTrace) {
+        // If the peer's reverse takeover already detached this session,
+        // the swap succeeded despite the aborted reply.
+        if (!identical(_session, session)) return true;
         logger.log(
           'Swapping Zenify Connect direction failed',
           error: error,
           stackTrace: stackTrace,
         );
+        if (session.state == SessionState.disconnected) {
+          unawaited(_release(resume: true));
+        }
         return false;
       }
       if (!identical(_session, session)) return true;
@@ -930,6 +943,13 @@ class CastManager {
   /// releasing receiver ownership (keeping the current queue/position) and
   /// connecting back to the controller peer.
   Future<CastConnectResult> swapFromReceiver(ZenifyConnectPeer peer) {
+    if (!remoteControlEnabled.value) {
+      return Future.value(CastConnectResult.cancelled);
+    }
+    final item = audioHandler.mediaItem.value;
+    if (item == null || !ZenifyConnectCastSession.supports(item)) {
+      return Future.value(CastConnectResult.failed);
+    }
     ZenifyConnectService.instance.releaseReceiverSession();
     return connectZenify(peer);
   }
@@ -972,6 +992,28 @@ class CastManager {
     session
       ..detachWithoutStop()
       ..dispose();
+  }
+
+  List<MediaItem>? _lastMirroredQueue;
+
+  List<MediaItem> _onConnectQueueSynced(
+    ZenifyConnectCastSession session,
+    List<Map<String, dynamic>> tracks,
+    int index,
+    Duration trackDuration,
+  ) {
+    if (!identical(_session, session) || _loadingMedia) return const [];
+    final mirrored = audioHandler.syncMirrorFromZenifyConnect(
+      tracks,
+      index: index,
+      duration: trackDuration,
+    );
+    _lastMirroredQueue = mirrored;
+    final currentId = mirrored.elementAtOrNull(index)?.id;
+    if (currentId != null) {
+      _requestedItemId = _loadedItemId = currentId;
+    }
+    return mirrored;
   }
 
   void _onConnectEntry(ZenifyConnectCastSession session, String id) {

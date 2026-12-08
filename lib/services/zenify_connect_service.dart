@@ -5,12 +5,14 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/services/lan_multicast_lock.dart';
 import 'package:musify/utilities/platform_utils.dart';
 
+part 'zenify_connect_link.dart';
 part 'zenify_connect_protocol.dart';
 
 class ZenifyConnectPeer {
@@ -83,6 +85,8 @@ class ZenifyConnectState {
     this.queueEnded = false,
     this.speed,
     this.volume,
+    this.queue,
+    this.queueVersion,
   });
 
   final int index;
@@ -94,6 +98,8 @@ class ZenifyConnectState {
   final bool queueEnded;
   final double? speed;
   final double? volume;
+  final List<Map<String, dynamic>>? queue;
+  final int? queueVersion;
 
   Map<String, dynamic> _toMap() => {
     'index': index,
@@ -105,18 +111,23 @@ class ZenifyConnectState {
     if (queueEnded) 'queueEnded': true,
     if (speed != null) 'speed': speed,
     if (volume != null) 'volume': volume,
+    if (queue != null) 'queue': queue,
+    if (queueVersion != null) 'queueVersion': queueVersion,
   };
 
-  static ZenifyConnectState _fromMap(Map<String, dynamic> value) {
+  static ZenifyConnectState fromMap(Map<String, dynamic> value) {
     final index = value['index'];
     final id = value['ytid'];
     final playing = value['playing'];
     final completed = value['completedTracks'];
+    final rawQueue = value['queue'];
+    final queueVersion = value['queueVersion'];
     if (index is! int ||
         index < -1 ||
         index >= ZenifyConnectService.maxQueueItems ||
         playing is! bool ||
         (completed != null && (completed is! int || completed < 0)) ||
+        (queueVersion != null && (queueVersion is! int || queueVersion < 0)) ||
         (id != null && (id is! String || !_youtubeIdPattern.hasMatch(id)))) {
       throw const FormatException('Invalid Zenify Connect playback state');
     }
@@ -130,6 +141,8 @@ class ZenifyConnectState {
       queueEnded: value['queueEnded'] == true,
       speed: _playbackSpeed(value['speed']),
       volume: _volumeLevel(value['volume']),
+      queue: rawQueue == null ? null : _queue(rawQueue),
+      queueVersion: queueVersion as int?,
     );
   }
 }
@@ -342,6 +355,7 @@ class ZenifyConnectService {
   final _pairedDevices = ValueNotifier<List<ZenifyConnectPairing>>([]);
   final _outgoingPairing = ValueNotifier<ZenifyConnectPairingRequest?>(null);
   final _incomingController = ValueNotifier<String?>(null);
+  final _incomingLinkActive = ValueNotifier<bool>(false);
   final _discovered = <String, ({ZenifyConnectPeer peer, DateTime expires})>{};
   final _keys = <String, _PairingKeys>{};
   final _challenges = <String, _PairingChallenge>{};
@@ -360,13 +374,16 @@ class ZenifyConnectService {
   /// The name of the device that is playing on this one, null when none is.
   ValueListenable<String?> get incomingController => _incomingController;
 
-  /// The discovered peer currently controlling this receiver, if reachable.
+  /// The discovered or handshake-advertised peer currently controlling this
+  /// receiver, if reachable.
   ZenifyConnectPeer? get incomingControllerPeer {
     final owner = _incomingOwner;
     if (owner == null) return null;
     final entry = _discovered[owner];
-    if (entry == null || !entry.expires.isAfter(DateTime.now())) return null;
-    final peer = entry.peer;
+    final peer = (entry != null && entry.expires.isAfter(DateTime.now()))
+        ? entry.peer
+        : (_incomingPeer?.id == owner ? _incomingPeer : null);
+    if (peer == null) return null;
     return ZenifyConnectPeer(
       id: peer.id,
       name: peer.name,
@@ -376,6 +393,17 @@ class ZenifyConnectService {
       paired: _keys[peer.id]?.outgoing != null,
     );
   }
+
+  /// Whether the active receiver session has an open bidirectional WebSocket
+  /// link capable of receiving receiver-initiated track/queue updates.
+  bool get hasLiveIncomingLink =>
+      _incomingOwner != null &&
+      _incomingLink != null &&
+      !_incomingLink!.isClosed &&
+      _incomingLinkOwner == _incomingOwner;
+
+  /// Notifies listeners whenever the incoming WebSocket link opens or closes.
+  ValueListenable<bool> get incomingLinkActive => _incomingLinkActive;
 
   bool get isSupportedPlatform =>
       _testAddress != null || isAndroidPlatform || isDesktopPlatform;
@@ -398,8 +426,14 @@ class ZenifyConnectService {
   String? _incomingHandoff;
   int _incomingGeneration = 0;
   String? _outgoingOwner;
+  ZenifyConnectPeer? _pinnedOutgoingPeer;
   ({ZenifyConnectPeer peer, String requestId})? _outgoingHandoff;
   int _outgoingGeneration = 0;
+  ZenifyConnectLink? _incomingLink;
+  String? _incomingLinkOwner;
+  ZenifyConnectPeer? _incomingPeer;
+  bool _appForeground = true;
+  Future<void> _multicastWork = Future.value();
   String? _incomingApprovalId;
   String? _incomingChallengeId;
   _PairingChallenge? _incomingChallenge;
@@ -519,18 +553,6 @@ class ZenifyConnectService {
 
   Future<void> _startNetwork(int generation) async {
     final address = _testAddress ?? InternetAddress.anyIPv4;
-    if (isAndroidPlatform && _testAddress == null) {
-      try {
-        final lock = await LanMulticastLock.acquire();
-        if (generation != _generation) {
-          await lock.release();
-          return;
-        }
-        _multicast = lock;
-      } on Object {
-        // Some devices let broadcasts through without this Android lock.
-      }
-    }
 
     if (_receive && generation == _generation) {
       final server = await HttpServer.bind(address, 0);
@@ -568,6 +590,47 @@ class ZenifyConnectService {
       socket.listen(_receiveDiscovery);
       _syncDiscoveryPolling();
     }
+    _syncMulticastLock();
+  }
+
+  /// Tracks app foreground/background state so Android releases the Wi-Fi
+  /// multicast lock and pauses UDP discovery while backgrounded.
+  void setAppForeground(bool foreground) {
+    if (_appForeground == foreground) return;
+    _appForeground = foreground;
+    _syncDiscoveryPolling();
+  }
+
+  void _syncMulticastLock() {
+    if (!isAndroidPlatform || _testAddress != null) return;
+    final generation = _generation;
+    final wantLock =
+        (_receive && _appForeground) || (_discover && _wantsDiscovery);
+    _multicastWork = _multicastWork.then((_) async {
+      final shouldHold =
+          generation == _generation &&
+          wantLock &&
+          ((_receive && _appForeground) || (_discover && _wantsDiscovery));
+      if (shouldHold == (_multicast != null)) return;
+      try {
+        if (shouldHold) {
+          final lock = await LanMulticastLock.acquire();
+          if (generation != _generation ||
+              !((_receive && _appForeground) ||
+                  (_discover && _wantsDiscovery))) {
+            await lock.release();
+          } else {
+            _multicast = lock;
+          }
+        } else {
+          final lock = _multicast;
+          _multicast = null;
+          await lock?.release();
+        }
+      } on Object {
+        // Some devices let broadcasts through without this Android lock.
+      }
+    });
   }
 
   /// Keeps the device list fresh until the returned callback is called.
@@ -583,20 +646,20 @@ class ZenifyConnectService {
     };
   }
 
-  // Active sends still need fresh announcements to track the receiver's
-  // address and epoch, even after dismissing the picker.
+  // Only poll UDP discovery while foregrounded and the picker is open or a
+  // pairing is in flight; active sessions use the pinned peer over WebSocket.
   bool get _wantsDiscovery =>
-      !_discoverOnDemand ||
-      _discoveryViews > 0 ||
-      hasOutgoingSession ||
-      _outgoingApproval != null;
+      _appForeground &&
+      (!_discoverOnDemand || _discoveryViews > 0 || _outgoingApproval != null);
 
   void _syncDiscoveryPolling() {
     final socket = _senderSocket;
     if (socket == null || !_wantsDiscovery) {
       _stopDiscoveryPolling();
+      _syncMulticastLock();
       return;
     }
+    _syncMulticastLock();
     if (_discoveryTimer != null) return;
     _discoveryTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (_wantsDiscovery) {
@@ -619,11 +682,9 @@ class ZenifyConnectService {
   Future<void> _stopNetwork() async {
     final server = _server;
     final client = _client;
-    final multicast = _multicast;
     final proof = _outgoingProof;
     final handoff = _outgoingHandoff;
     _server = null;
-    _multicast = null;
     _epoch = null;
     _receiverSocket?.close();
     _receiverSocket = null;
@@ -639,10 +700,14 @@ class ZenifyConnectService {
     _stopDiscoveryPolling();
     _end(_incomingApproval);
     _end(_outgoingApproval);
-    releaseReceiverSession();
+    releaseReceiverSession(endedReason: 'stopped');
     _outgoingOwner = null;
+    _pinnedOutgoingPeer = null;
     _outgoingHandoff = null;
     _outgoingGeneration++;
+    await _multicastWork;
+    final multicast = _multicast;
+    _multicast = null;
     final closingServer = server?.close(force: true);
     if (client != null) {
       try {
@@ -902,9 +967,10 @@ class ZenifyConnectService {
   Future<void> forgetPairing(String id) async {
     _revoked.add(id);
     try {
-      if (_incomingOwner == id) releaseReceiverSession();
+      if (_incomingOwner == id) releaseReceiverSession(endedReason: 'stopped');
       if (_outgoingOwner == id) {
         _outgoingOwner = null;
+        _pinnedOutgoingPeer = null;
         _outgoingHandoff = null;
         _outgoingGeneration++;
       }
@@ -927,10 +993,16 @@ class ZenifyConnectService {
       throw const ZenifyConnectException('disabled');
     }
     final discovered = _discovered[requested.id];
-    if (discovered == null || !discovered.expires.isAfter(DateTime.now())) {
-      throw const ZenifyConnectException('peer_unavailable');
+    if (discovered != null && discovered.expires.isAfter(DateTime.now())) {
+      return discovered.peer;
     }
-    return discovered.peer;
+    final pinned = _pinnedOutgoingPeer;
+    if (pinned != null &&
+        pinned.id == requested.id &&
+        _outgoingOwner == requested.id) {
+      return pinned;
+    }
+    throw const ZenifyConnectException('peer_unavailable');
   }
 
   String _pairContext({
@@ -1135,6 +1207,7 @@ class ZenifyConnectService {
     final step = message['step'];
     if (step == 'begin' &&
         _receive &&
+        _appForeground &&
         _outgoingApproval == null &&
         _approvePairing != null &&
         message['sender'] is String &&
@@ -1143,10 +1216,13 @@ class ZenifyConnectService {
         message['receiver'] == _localId &&
         message['epoch'] == _epoch &&
         message['publicKey'] is String &&
-        _discovered[message['sender']]?.peer.host == host) {
+        (_discovered[message['sender']]?.peer.host == host ||
+            (_pinnedOutgoingPeer?.id == message['sender'] &&
+                _pinnedOutgoingPeer?.host == host))) {
       await _onTakeoverFromPeer?.call();
       if (_outgoingOwner == message['sender']) {
         _outgoingOwner = null;
+        _pinnedOutgoingPeer = null;
         _outgoingHandoff = null;
         _outgoingGeneration++;
         _syncDiscoveryPolling();
@@ -1363,6 +1439,7 @@ class ZenifyConnectService {
   void releaseOutgoingSession(ZenifyConnectPeer peer) {
     if (_outgoingOwner != peer.id) return;
     _outgoingOwner = null;
+    _pinnedOutgoingPeer = null;
     _outgoingHandoff = null;
     _outgoingGeneration++;
     _syncDiscoveryPolling();
@@ -1370,13 +1447,47 @@ class ZenifyConnectService {
 
   ZenifyConnectOptionsReceiver? _ownedOptionsReceiver;
 
-  void releaseReceiverSession() {
+  /// Pushes a live playback or queue update from this receiver to its active
+  /// controller over the persistent WebSocket link (no-op when disconnected).
+  void pushReceiverState(ZenifyConnectState state) {
+    final link = _incomingLink;
+    if (link == null ||
+        link.isClosed ||
+        _incomingOwner == null ||
+        _incomingOwner != _incomingLinkOwner) {
+      return;
+    }
+    unawaited(
+      link
+          .send({'type': 'state', 'state': state._toMap()})
+          .catchError((Object _, StackTrace _) {}),
+    );
+  }
+
+  void releaseReceiverSession({String? endedReason}) {
     _incomingLease?.cancel();
     _incomingLease = null;
     _incomingOwner = null;
     _incomingController.value = null;
     _incomingHandoff = null;
     _incomingGeneration++;
+    final link = _incomingLink;
+    _incomingLink = null;
+    _incomingLinkOwner = null;
+    _incomingPeer = null;
+    _incomingLinkActive.value = false;
+    if (link != null && !link.isClosed) {
+      if (endedReason != null) {
+        unawaited(
+          link
+              .send({'type': 'ended', 'reason': endedReason})
+              .catchError((Object _, StackTrace _) {})
+              .whenComplete(link.close),
+        );
+      } else {
+        unawaited(link.close());
+      }
+    }
     final receiver = _ownedOptionsReceiver;
     _ownedOptionsReceiver = null;
     receiver?.releasePlaybackOptions();
@@ -1387,7 +1498,7 @@ class ZenifyConnectService {
   Future<void> stopReceiverSession() async {
     if (_incomingOwner == null) return;
     final receiver = _receiver;
-    releaseReceiverSession();
+    releaseReceiverSession(endedReason: 'stopped');
     try {
       await receiver?.control(
         ZenifyConnectCommand.stop,
@@ -1396,6 +1507,182 @@ class ZenifyConnectService {
     } on Object {
       // Local playback may already be gone; the control is released anyway.
     }
+  }
+
+  /// Runs a brief discovery burst to pick up a restarted peer's updated port
+  /// and epoch if the pinned endpoint stopped answering.
+  Future<ZenifyConnectPeer?> refreshPeerOnce(ZenifyConnectPeer requested) async {
+    if (!_discover || _senderSocket == null || !_appForeground) return null;
+    final close = openDiscoveryView();
+    try {
+      final deadline = DateTime.now().add(const Duration(milliseconds: 1500));
+      while (DateTime.now().isBefore(deadline)) {
+        final found = _discovered[requested.id];
+        if (found != null &&
+            found.expires.isAfter(DateTime.now()) &&
+            (found.peer.port != requested.port ||
+                found.peer.epoch != requested.epoch ||
+                found.peer.host != requested.host)) {
+          return found.peer;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      final found = _discovered[requested.id];
+      return found != null && found.expires.isAfter(DateTime.now())
+          ? found.peer
+          : null;
+    } finally {
+      close();
+    }
+  }
+
+  static const _wsMagicGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+  /// Opens an authenticated, encrypted bidirectional WebSocket link to [requested].
+  /// Performs a manual HTTP upgrade so non-101 JSON errors (e.g. `unknown_route`
+  /// on v0.4.0 receivers, `not_paired`, `busy`, `not_controlling`) are surfaced
+  /// as exact [ZenifyConnectException] codes instead of opaque [WebSocketException].
+  Future<ZenifyConnectLink> connectLink(
+    ZenifyConnectPeer requested, {
+    bool resume = false,
+  }) async {
+    if (!_discover || _client == null) {
+      throw const ZenifyConnectException('disabled');
+    }
+    final discovered = _discovered[requested.id];
+    final peer =
+        (discovered != null && discovered.expires.isAfter(DateTime.now()))
+        ? discovered.peer
+        : (_pinnedOutgoingPeer?.id == requested.id
+              ? _pinnedOutgoingPeer!
+              : requested);
+    final address = InternetAddress.tryParse(peer.host);
+    if (address == null ||
+        !_isLan(address) ||
+        peer.port < 1024 ||
+        peer.port > 65535) {
+      throw const ZenifyConnectException('invalid_peer');
+    }
+    final key = _keys[peer.id]?.outgoing;
+    final clientId = _localId;
+    if (key == null || clientId == null || _revoked.contains(peer.id)) {
+      throw const ZenifyConnectException('not_paired');
+    }
+    if (hasIncomingSession ||
+        _incomingApproval != null ||
+        _outgoingApproval != null ||
+        (_outgoingOwner != null && _outgoingOwner != peer.id)) {
+      throw const ZenifyConnectException('busy');
+    }
+    final generation = _generation;
+    const path = '/remote/ws';
+    final nonce = _newId();
+    final context = _requestContext(path, clientId, peer.id, peer.epoch);
+    final envelope = {
+      'sender': clientId,
+      'receiver': peer.id,
+      'epoch': peer.epoch,
+      'payload': await _seal(key, {
+        'id': nonce,
+        'issued': DateTime.now().millisecondsSinceEpoch,
+        'payload': {
+          if (resume) 'resume': true,
+          if (_server?.port case final port?) 'port': port,
+          if (_epoch case final epoch?) 'epoch': epoch,
+        },
+      }, '$context|request'),
+    };
+    if (generation != _generation ||
+        _keys[peer.id]?.outgoing != key ||
+        _revoked.contains(peer.id)) {
+      throw const ZenifyConnectException('disabled');
+    }
+    final client = _client;
+    if (client == null) throw const ZenifyConnectException('disabled');
+    final bytes = utf8.encode(jsonEncode(envelope));
+    final wsKey = base64Encode(
+      List<int>.generate(16, (_) => _random.nextInt(256)),
+    );
+    final expectedAccept = base64Encode(
+      sha1.convert(utf8.encode('$wsKey$_wsMagicGuid')).bytes,
+    );
+    final uri = Uri(
+      scheme: 'http',
+      host: peer.host,
+      port: peer.port,
+      path: path,
+    );
+    final request = await client.getUrl(uri).timeout(_ioTimeout);
+    request
+      ..followRedirects = false
+      ..headers.set(HttpHeaders.connectionHeader, 'Upgrade')
+      ..headers.set(HttpHeaders.upgradeHeader, 'websocket')
+      ..headers.set('Sec-WebSocket-Key', wsKey)
+      ..headers.set('Sec-WebSocket-Version', '13')
+      ..headers.set(
+        HttpHeaders.authorizationHeader,
+        '$_stateAuthScheme${base64UrlEncode(bytes)}',
+      );
+    final HttpClientResponse response;
+    try {
+      response = await request.close().timeout(_ioTimeout);
+    } on TimeoutException {
+      request.abort();
+      throw const ZenifyConnectException('timeout');
+    }
+    if (response.statusCode != HttpStatus.switchingProtocols) {
+      String? code;
+      try {
+        final reply = await _readObject(response);
+        final err = reply['error'];
+        if (err is String && err.length <= 40) code = err;
+      } on Object {
+        // Older or non-JSON error response.
+      }
+      if (code != null) throw ZenifyConnectException(code);
+      if (response.statusCode == HttpStatus.notFound) {
+        throw const ZenifyConnectException('unknown_route');
+      }
+      throw const ZenifyConnectException('request_failed');
+    }
+    final accept = response.headers.value('sec-websocket-accept');
+    if (accept != expectedAccept) {
+      final raw = await response.detachSocket();
+      raw.destroy();
+      throw const ZenifyConnectException('invalid_reply');
+    }
+    final socket = await response.detachSocket();
+    final ws = WebSocket.fromUpgradedSocket(socket, serverSide: false);
+    if (generation != _generation ||
+        _keys[peer.id]?.outgoing != key ||
+        _revoked.contains(peer.id)) {
+      await ws.close();
+      throw const ZenifyConnectException('disabled');
+    }
+    _outgoingOwner = peer.id;
+    _pinnedOutgoingPeer = peer;
+    _outgoingGeneration++;
+    _syncDiscoveryPolling();
+    return ZenifyConnectLink._(
+      socket: ws,
+      key: key,
+      sessionId: nonce,
+      isClient: true,
+    );
+  }
+
+  /// Sends a swap request over an active [link], including this device's
+  /// receiver port/epoch so the peer can connect back immediately.
+  Future<void> swapOverLink(
+    ZenifyConnectPeer peer,
+    ZenifyConnectLink link,
+  ) async {
+    await link.request({
+      'type': 'swap',
+      if (_server?.port case final port?) 'port': port,
+      if (_epoch case final epoch?) 'epoch': epoch,
+    });
+    releaseOutgoingSession(peer);
   }
 
   Future<ZenifyConnectState> play(
@@ -1419,6 +1706,7 @@ class ZenifyConnectService {
     }
     final updating = _outgoingOwner == peer.id;
     _outgoingOwner = peer.id;
+    _pinnedOutgoingPeer = peer;
     _syncDiscoveryPolling();
     final commandGeneration = ++_outgoingGeneration;
     final requestId = _newId();
@@ -1556,7 +1844,7 @@ class ZenifyConnectService {
     String? id,
   }) async {
     final clear = await _sendSigned(peer, path, payload, id: id);
-    return ZenifyConnectState._fromMap(_jsonObject(clear['state']));
+    return ZenifyConnectState.fromMap(_jsonObject(clear['state']));
   }
 
   Future<Map<String, dynamic>> _sendSigned(
@@ -1682,6 +1970,20 @@ class ZenifyConnectService {
           generation != _generation ||
           !_receive) {
         throw const ZenifyConnectException('disabled');
+      }
+      if (path == '/remote/ws') {
+        if (request.method != 'GET') {
+          response.headers.set(HttpHeaders.allowHeader, 'GET');
+          throw const ZenifyConnectException('wrong_method');
+        }
+        if (_inFlightRequests >= 8) throw const ZenifyConnectException('busy');
+        _inFlightRequests++;
+        try {
+          await _handleWebSocket(request, address, generation);
+        } finally {
+          _inFlightRequests--;
+        }
+        return;
       }
       if (!const {
         '/remote/pair',
@@ -1832,7 +2134,12 @@ class ZenifyConnectService {
       );
       _publishPeers();
       releaseReceiverSession();
-      unawaited(Future<void>.delayed(Duration.zero, () => onSwap(target)));
+      unawaited(
+        Future<void>.delayed(
+          const Duration(milliseconds: 50),
+          () => onSwap(target),
+        ),
+      );
       result = {};
     } else {
       final state = await _applyCommand(
@@ -1920,12 +2227,15 @@ class ZenifyConnectService {
     String path,
     Map<String, dynamic> payload,
     int generation,
-    String nonce,
-  ) {
+    String nonce, {
+    bool releaseOnStop = true,
+    ZenifyConnectLink? sourceLink,
+  }) {
     final ownerGeneration = _incomingGeneration;
     final handoffClock = path == '/remote/play' ? (Stopwatch()..start()) : null;
     bool cancelled() =>
         _cancelledHandoffs[sender]?.containsKey(nonce) == true ||
+        (sourceLink != null && sourceLink.isClosed && path == '/remote/play') ||
         (handoffClock?.elapsed ?? Duration.zero) >= _receiverHandoffTimeout;
     bool stillValid() =>
         generation == _generation &&
@@ -1942,6 +2252,7 @@ class ZenifyConnectService {
         await _onTakeoverFromPeer?.call();
         if (_outgoingOwner == sender) {
           _outgoingOwner = null;
+          _pinnedOutgoingPeer = null;
           _outgoingHandoff = null;
           _outgoingGeneration++;
           _syncDiscoveryPolling();
@@ -2098,15 +2409,264 @@ class ZenifyConnectService {
         stillValid: stillValid,
       );
       if (!stillValid()) throw const ZenifyConnectException('not_controlling');
-      if (command == ZenifyConnectCommand.stop) releaseReceiverSession();
+      if (command == ZenifyConnectCommand.stop && releaseOnStop) {
+        releaseReceiverSession();
+      }
       return state;
     });
     _receiverOperations = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
+  static const _disconnectedLease = Duration(minutes: 2);
+
   void _refreshLease() {
     _incomingLease?.cancel();
+    // While a live WebSocket link is open, the session stays alive without
+    // polling; a dropped link gets a generous grace window for mobile Doze.
+    if (_incomingLink != null &&
+        !_incomingLink!.isClosed &&
+        _incomingLinkOwner == _incomingOwner) {
+      _incomingLease = null;
+      return;
+    }
     _incomingLease = Timer(const Duration(seconds: 20), releaseReceiverSession);
+  }
+
+  Future<void> _handleWebSocket(
+    HttpRequest request,
+    InternetAddress address,
+    int generation,
+  ) async {
+    final envelope = _stateEnvelope(request.headers);
+    final sender = envelope['sender'];
+    final epoch = _epoch;
+    if (!_isId(sender) ||
+        epoch == null ||
+        envelope['epoch'] != epoch ||
+        envelope['receiver'] != _localId) {
+      throw const ZenifyConnectException('invalid_request');
+    }
+    final id = sender as String;
+    final key = _keys[id]?.incoming;
+    if (key == null || _revoked.contains(id)) {
+      throw const ZenifyConnectException('not_paired');
+    }
+    final context = _requestContext('/remote/ws', id, _localId!, epoch);
+    final message = await _open(key, envelope['payload'], '$context|request');
+    final nonce = message['id'];
+    final issued = message['issued'];
+    if (!_isId(nonce) || issued is! int) {
+      throw const ZenifyConnectException('invalid_request');
+    }
+    if (generation != _generation ||
+        _keys[id]?.incoming != key ||
+        _revoked.contains(id)) {
+      throw const ZenifyConnectException('disabled');
+    }
+    final expiryMs = _replayLifetime.inMilliseconds;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final seen = _seenNonces.putIfAbsent(id, () => {})
+      ..removeWhere((_, recorded) => now - recorded > expiryMs);
+    if ((now - issued).abs() > expiryMs ||
+        seen.containsKey(nonce) ||
+        seen.length >= _maxNoncesPerPeer) {
+      throw const ZenifyConnectException('invalid_nonce');
+    }
+    seen[nonce as String] = issued;
+
+    if (_outgoingOwner == id) {
+      await _onTakeoverFromPeer?.call();
+      if (_outgoingOwner == id) {
+        _outgoingOwner = null;
+        _pinnedOutgoingPeer = null;
+        _outgoingHandoff = null;
+        _outgoingGeneration++;
+        _syncDiscoveryPolling();
+      }
+    }
+    if (!_receivingAllowed) {
+      throw const ZenifyConnectException('disabled');
+    }
+    if (_incomingOwner != null && _incomingOwner != id) {
+      throw const ZenifyConnectException('busy');
+    }
+
+    // Record the peer's advertised receiver endpoint if provided, so swap
+    // works even without UDP discovery running.
+    final handshakePayload = message['payload'];
+    final isResume =
+        handshakePayload is Map<String, dynamic> &&
+        handshakePayload['resume'] == true;
+    if (isResume && _incomingOwner != id) {
+      throw const ZenifyConnectException('not_controlling');
+    }
+    if (handshakePayload is Map<String, dynamic>) {
+      final peer = _resolveSwapPeer(id, address.address, handshakePayload);
+      if (peer != null) {
+        _incomingPeer = peer;
+        _discovered[id] = (
+          peer: peer,
+          expires: DateTime.now().add(_peerLifetime),
+        );
+      }
+    }
+
+    final ws = await WebSocketTransformer.upgrade(request);
+    if (generation != _generation ||
+        _keys[id]?.incoming != key ||
+        _revoked.contains(id) ||
+        !_receivingAllowed ||
+        (_incomingOwner != null && _incomingOwner != id) ||
+        (isResume && _incomingOwner != id)) {
+      await ws.close();
+      return;
+    }
+
+    final previous = _incomingLink;
+    late final ZenifyConnectLink link;
+    link = ZenifyConnectLink._(
+      socket: ws,
+      key: key,
+      sessionId: nonce,
+      isClient: false,
+      onMessage: (msg) => unawaited(
+        _handleLinkMessage(link, id, key, address.address, msg, generation),
+      ),
+      onClosed: () {
+        if (!identical(_incomingLink, link)) return;
+        _incomingLink = null;
+        _incomingLinkOwner = null;
+        _incomingLinkActive.value = false;
+        if (_incomingOwner == id) {
+          _incomingLease?.cancel();
+          _incomingLease = Timer(_disconnectedLease, releaseReceiverSession);
+        }
+      },
+    );
+    _incomingLink = link;
+    _incomingLinkOwner = id;
+    _incomingLinkActive.value = true;
+    if (previous != null && !previous.isClosed) {
+      unawaited(previous.close());
+    }
+    _incomingLease?.cancel();
+    _incomingLease = null;
+
+    // On reconnect to an existing session, immediately push fresh receiver state.
+    if (_incomingOwner == id && _receiver != null) {
+      try {
+        final current = await _receiver!.state();
+        if (identical(_incomingLink, link) && !link.isClosed) {
+          unawaited(
+            link
+                .send({'type': 'state', 'state': current._toMap()})
+                .catchError((Object _, StackTrace _) {}),
+          );
+        }
+      } on Object {
+        // Receiver may have cleared its queue while disconnected.
+      }
+    }
+  }
+
+  Future<void> _handleLinkMessage(
+    ZenifyConnectLink link,
+    String sender,
+    String key,
+    String remoteHost,
+    Map<String, dynamic> msg,
+    int generation,
+  ) async {
+    final reqId = msg['reqId'];
+    final type = msg['type'];
+    Future<void> replyOk([ZenifyConnectState? state]) {
+      if (reqId is! String || link.isClosed) return Future.value();
+      return link.send({
+        'type': 'reply',
+        'reqId': reqId,
+        'ok': true,
+        if (state != null) 'state': state._toMap(),
+      });
+    }
+
+    Future<void> replyError(String code) {
+      if (reqId is! String || link.isClosed) return Future.value();
+      return link.send({
+        'type': 'reply',
+        'reqId': reqId,
+        'ok': false,
+        'error': code,
+      });
+    }
+
+    try {
+      if (type == 'ping') {
+        await replyOk();
+        return;
+      }
+      if (type == 'swap') {
+        if (_incomingOwner != sender || !_receivingAllowed) {
+          throw const ZenifyConnectException('not_controlling');
+        }
+        final target = _resolveSwapPeer(sender, remoteHost, msg);
+        final onSwap = _onSwapRequested;
+        if (target == null || onSwap == null) {
+          throw const ZenifyConnectException('peer_unavailable');
+        }
+        _discovered[sender] = (
+          peer: target,
+          expires: DateTime.now().add(_peerLifetime),
+        );
+        _publishPeers();
+        await replyOk();
+        releaseReceiverSession();
+        unawaited(
+          Future<void>.delayed(
+            const Duration(milliseconds: 50),
+            () => onSwap(target),
+          ),
+        );
+        return;
+      }
+      final String path;
+      final Map<String, dynamic> payload;
+      switch (type) {
+        case 'play':
+          path = '/remote/play';
+          payload = msg;
+        case 'state':
+          path = '/remote/state';
+          payload = const {};
+        case 'control':
+        case 'playbackOptions':
+        case 'sleepAtTrackEnd':
+        case 'syncQueue':
+        case 'setVolume':
+          path = '/remote/control';
+          payload = type == 'control' ? msg : {...msg, 'command': type};
+        default:
+          throw const ZenifyConnectException('invalid_command');
+      }
+      final isStop = type == 'control' && msg['command'] == 'stop';
+      final state = await _applyCommand(
+        sender,
+        key,
+        path,
+        payload,
+        generation,
+        _newId(),
+        releaseOnStop: !isStop,
+        sourceLink: link,
+      );
+      await replyOk(state);
+      if (isStop) releaseReceiverSession();
+    } on ZenifyConnectException catch (error) {
+      await replyError(error.code);
+    } on FormatException {
+      await replyError('invalid_request');
+    } on Object {
+      await replyError('request_failed');
+    }
   }
 }
