@@ -49,6 +49,27 @@ void main() {
     },
   );
 
+  test('a translation identical to the original is a failure', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode([
+          [
+            ['Mesmo texto', 'Mesmo texto'],
+          ],
+        ]),
+        200,
+      ),
+    );
+    final result = await LyricsTranslator.translate(
+      const ['Mesmo texto'],
+      targetLanguage: 'pt',
+      cacheKey: 'identical',
+      client: client,
+    );
+    expect(result, isNull);
+    expect(LyricsTranslator.cached('identical', 'pt'), isNull);
+  });
+
   test('retries reflowed lines without misaligning translations', () async {
     final queries = <String>[];
     final client = MockClient((request) async {

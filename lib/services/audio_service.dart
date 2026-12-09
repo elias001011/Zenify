@@ -491,6 +491,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // Unknown length: do not keep showing the previous track's total.
       final current = mediaItem.valueOrNull;
       if (current?.duration != null) {
+        // ignore: avoid_redundant_argument_values
         mediaItem.add(current!.copyWith(duration: null));
         _updatePlaybackState(force: true);
       }

@@ -236,8 +236,15 @@ class AudioLevels {
   // audio session. Recreate that capture after a stall, without remounting
   // either visualizer; stream forwarding awaits the old native release first.
   static Stream<dynamic> _recoveringSessionFrames(int session) async* {
+    var failures = 0;
     while (true) {
-      yield* _watchedSessionFrames(session);
+      try {
+        yield* _watchedSessionFrames(session);
+        failures = 0;
+      } on Object {
+        // One Visualizer error must not kill the precise reading.
+        if (++failures >= 5) rethrow;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   }
@@ -259,7 +266,11 @@ class AudioLevels {
             if (!controller.isClosed) controller.add(event);
           },
           onError: (Object error, StackTrace stack) {
-            if (!controller.isClosed) controller.addError(error, stack);
+            watchdog?.cancel();
+            if (!controller.isClosed) {
+              controller.addError(error, stack);
+              unawaited(controller.close());
+            }
           },
           onDone: () {
             watchdog?.cancel();

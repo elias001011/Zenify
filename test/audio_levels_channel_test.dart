@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_levels.dart';
@@ -56,4 +57,28 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     },
   );
+
+  test('a Visualizer error does not kill the precise reading', () async {
+    h.permission = true;
+    final levels = <AudioLevel>[];
+    final reading = AudioLevels.listen().listen(levels.add);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(h.listens, 1);
+    const codec = StandardMethodCodec();
+    await h.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zenify/audio_levels/frames',
+      codec.encodeErrorEnvelope(code: 'visualizer', message: 'failed'),
+      (_) {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(h.listens, 2);
+    await h.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zenify/audio_levels/frames',
+      codec.encodeSuccessEnvelope([0.5, 0.4, 0.3, 0.2, 0.1, 0.05]),
+      (_) {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(levels, isNotEmpty);
+    await reading.cancel();
+  });
 }

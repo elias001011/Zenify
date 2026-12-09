@@ -146,6 +146,8 @@ class LyricsTranslator {
         encodedLen += encoded + 3;
       }
       if (!await flush()) return null;
+      // Nothing actually changed: report failure instead of an empty success.
+      if (result.every((line) => line == null)) return null;
       return result;
     } catch (_) {
       return null;

@@ -113,6 +113,7 @@ Future<bool> _extractCover(String path) async {
         images.firstOrNull;
     if (image == null) return false;
     await partial.writeAsBytes(image.bytes, flush: true);
+    if (await cover.exists()) await _deleteQuietly(cover);
     await partial.rename(cover.path);
     return true;
   } catch (_) {
@@ -175,6 +176,15 @@ Future<_StagedCopy> _stageLocalCopy(String source) async {
 
 Future<String> _finishCopy(_StagedCopy copy, String extension) async {
   final target = '${_storageDirectory().path}/${copy.digest}.$extension';
+  final existing = File(target);
+  if (await existing.exists()) {
+    // An orphaned copy of the same content: Windows rename would fail.
+    if (await existing.length() == await File(copy.path).length()) {
+      await _deleteQuietly(File(copy.path));
+      return target;
+    }
+    await _deleteQuietly(existing);
+  }
   await File(copy.path).rename(target);
   return target;
 }

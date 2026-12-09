@@ -98,6 +98,22 @@ void main() {
     expect(copy.existsSync(), isFalse);
   });
 
+  test('reimporting reuses an orphaned copy already on disk', () async {
+    final original = makeFile('orphan.mp3', 'orphan audio');
+    await addLocalFiles([original]);
+    final copy = localFiles.value.single['audioPath'].toString();
+    // The entry is gone but the copy stayed, as an undo window leaves it.
+    localFiles.value = [];
+    await Hive.box('userNoBackup').delete('localFiles');
+
+    final result = await addLocalFiles([original]);
+
+    expect(result.added, 1);
+    expect(result.failed, 0);
+    expect(localFiles.value.single['audioPath'], copy);
+    expect(File(copy).readAsStringSync(), 'orphan audio');
+  });
+
   test('entries from an older build move their copy off the cache', () async {
     final original = makeFile('old.mp3', 'old audio');
     localFiles.value = [
