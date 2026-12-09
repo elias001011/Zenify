@@ -906,7 +906,7 @@ class ZenifyConnectService {
         await _sendSigned(
           candidate,
           '/remote/state',
-          const {},
+          const {'probe': true},
           requireOwner: false,
         );
       } on Object {
@@ -2405,7 +2405,9 @@ class ZenifyConnectService {
         }
       }
 
-      if (path == '/remote/state' && _incomingOwner != sender) {
+      if (path == '/remote/state' &&
+          payload['probe'] == true &&
+          _incomingOwner != sender) {
         // Signed address probe from a paired sender: prove identity only.
         return const ZenifyConnectState(
           index: -1,

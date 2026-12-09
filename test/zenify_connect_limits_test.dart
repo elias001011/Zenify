@@ -166,7 +166,7 @@ void main() {
         'payload': await _seal(_pairKey, {
           'id': 'DDDDDDDDDDDDDDDDDDDDDD',
           'issued': DateTime.now().millisecondsSinceEpoch,
-          'payload': <String, dynamic>{},
+          'payload': <String, dynamic>{'probe': true},
         }, '$context|$epoch|request'),
       };
       final request = await client.getUrl(uri('/remote/state'));
