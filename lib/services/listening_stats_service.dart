@@ -87,6 +87,12 @@ class ListeningStatsService {
     return annualTotalSecondsFromStats(_readStats(now), now);
   }
 
+  /// The months of the recap year, as used by the annual recap and Wrapped.
+  Map<String, dynamic> get yearMonths {
+    final now = _now();
+    return annualListeningMonthsFromStats(_readStats(now), now);
+  }
+
   List<String> get availableMonthKeys {
     final now = _now();
     return visibleListeningStatsMonthKeys(_readStats(now), now);
@@ -214,7 +220,7 @@ class ListeningStatsService {
     }
 
     final ytid = song['ytid']?.toString();
-    if (ytid == null || ytid.isEmpty) return;
+    if (ytid == null || ytid.isEmpty || isLocalSongId(ytid)) return;
 
     if (_sessionSongId != ytid) {
       finishListeningSession(countCurrentTick: true);

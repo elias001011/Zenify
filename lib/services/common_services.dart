@@ -126,6 +126,7 @@ void reloadSongLibraryStateFromStorage() {
 const Duration _manifestTimeout = Duration(seconds: 30);
 const Duration _cacheValidationDuration = Duration(hours: 1);
 const Duration _urlValidationTimeout = Duration(seconds: 5);
+const Duration _urlExpiryMargin = Duration(minutes: 1);
 
 /// Whether another address could get what this one was refused: a refused
 /// stream (a 403 is a plain [YoutubeExplodeException]), a limit, a block, a
@@ -184,6 +185,12 @@ Future<String?> _getCachedSongUrl(
     return null;
   }
 
+  if (_isUrlExpired(cachedUrl)) {
+    await deleteData('cache', cacheKey);
+    await deleteData('cache', '${cacheKey}_date');
+    return null;
+  }
+
   final cacheBox = await Hive.openBox('cache');
   final cacheDate = cacheBox.get('${cacheKey}_date') as DateTime?;
   final now = DateTime.now();
@@ -201,6 +208,18 @@ Future<String?> _getCachedSongUrl(
   await deleteData('cache', cacheKey);
   await deleteData('cache', '${cacheKey}_date');
   return null;
+}
+
+/// Whether a stream URL's `expire` timestamp (Unix seconds) has passed.
+/// URLs without a parsable `expire` are reported as not expired.
+bool _isUrlExpired(String url) {
+  final expire = int.tryParse(
+    Uri.tryParse(url)?.queryParameters['expire'] ?? '',
+  );
+  if (expire == null) return false;
+  final expiresAt = DateTime.fromMillisecondsSinceEpoch(expire * 1000)
+      .subtract(_urlExpiryMargin);
+  return DateTime.now().isAfter(expiresAt);
 }
 
 /// Checks if a cached URL still responds successfully.

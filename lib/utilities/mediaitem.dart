@@ -57,12 +57,12 @@ MediaItem mapToMediaItem(Map song) {
       : offlineSong['artworkPath']?.toString();
   final artUri = storedArtwork != null
       ? Uri.file(storedArtwork)
-      : highResImage == null || highResImage.isEmpty
+      : local || highResImage == null || highResImage.isEmpty
       ? null
-      : Uri.parse(highResImage);
+      : Uri.tryParse(highResImage);
 
   return MediaItem(
-    id: song['id'].toString(),
+    id: (song['id'] ?? song['ytid'] ?? '').toString(),
     artist: song['artist'].toString().trim(),
     title: song['title'].toString(),
     artUri: artUri,

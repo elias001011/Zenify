@@ -115,6 +115,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _onOfflineModeChanged() {
+    if (!offlineMode.value) _invalidateAddedPlaylists();
     setState(() {
       if (offlineMode.value &&
           (_filter == _LibraryFilter.youtube ||

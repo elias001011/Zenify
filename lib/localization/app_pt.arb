@@ -838,5 +838,17 @@
         "type": "String"
       }
     }
-  }
+  },
+  "wrappedIntro": "Vamos rever o seu ano no Zenify",
+  "wrappedListenedFor": "Você ouviu por",
+  "wrappedNoPlays": "Seu Wrapped vai aparecer aqui quando você tiver ouvido música este ano",
+  "wrappedOpen": "Seu Wrapped de {year}",
+  "wrappedPlays": "{count, plural, =1{1 reprodução} other{{count} reproduções}}",
+  "wrappedSongOfTheMonth": "Música do mês",
+  "wrappedTopArtist": "Seu artista mais ouvido",
+  "wrappedTopArtists": "Artistas mais ouvidos",
+  "wrappedTopMonth": "Seu maior mês: {month}",
+  "wrappedTopSongs": "Suas músicas mais ouvidas",
+  "localFileUnavailable": "Arquivo local indisponível. Ele pode ter sido movido, renomeado ou apagado.",
+  "shareTimeMachineText": "Meu resumo do Zenify"
 }

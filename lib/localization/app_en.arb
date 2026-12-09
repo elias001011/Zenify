@@ -380,21 +380,31 @@
   "zenifyConnectPairMessage": "{device} wants to control playback. Check that its pairing code matches {code}.",
   "@zenifyConnectPairMessage": {
     "placeholders": {
-      "device": {"type": "String"},
-      "code": {"type": "String"}
+      "device": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
     }
   },
   "zenifyConnectPairOnOtherDevice": "Check code {code} and confirm on the other device.",
   "@zenifyConnectPairOnOtherDevice": {
     "placeholders": {
-      "code": {"type": "String"}
+      "code": {
+        "type": "String"
+      }
     }
   },
   "zenifyConnectConfirmCode": "Does {device} show the same pairing code, {code}?",
   "@zenifyConnectConfirmCode": {
     "placeholders": {
-      "device": {"type": "String"},
-      "code": {"type": "String"}
+      "device": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
     }
   },
   "zenifyConnectAllow": "Yes",
@@ -958,5 +968,39 @@
         "type": "int"
       }
     }
-  }
+  },
+  "wrappedIntro": "Let's look back at your year on Zenify",
+  "wrappedListenedFor": "You listened for",
+  "wrappedNoPlays": "Your Wrapped will show up here once you have listened to some music this year",
+  "wrappedOpen": "Your {year} Wrapped",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "wrappedPlays": "{count, plural, =1{1 play} other{{count} plays}}",
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "wrappedSongOfTheMonth": "Song of the month",
+  "wrappedTopArtist": "Your top artist",
+  "wrappedTopArtists": "Top artists",
+  "wrappedTopMonth": "Your biggest month: {month}",
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "wrappedTopSongs": "Your top songs",
+  "localFileUnavailable": "Local file unavailable. It may have been moved, renamed, or deleted.",
+  "shareTimeMachineText": "My Zenify recap"
 }

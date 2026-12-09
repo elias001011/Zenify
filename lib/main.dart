@@ -646,6 +646,15 @@ Future<String?> initialisation() async {
       }
     }
 
+    if (audioHandlerReady) {
+      audioHandler.onLocalFileUnavailable = () {
+        final context = NavigationManager.parentNavigatorKey.currentContext;
+        final l10n = context?.l10n;
+        if (context == null || l10n == null) return;
+        showToast(context, l10n.localFileUnavailable);
+      };
+    }
+
     // Desktop media controls need a working audio handler. If desktop audio
     // initialization failed, startupError is shown instead and the handler
     // must not be touched.

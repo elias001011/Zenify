@@ -112,10 +112,18 @@ void reloadPlaylistLibraryStateFromStorage() {
 
 void _updateOnlineCache(Map? p) {
   final playlistId = _playlistId(p?['ytid']);
-  if (p != null &&
-      playlistId != null &&
-      !onlinePlaylists.value.any((x) => _playlistId(x['ytid']) == playlistId)) {
-    onlinePlaylists.value = [...onlinePlaylists.value, p];
+  if (p == null || playlistId == null) return;
+
+  final current = onlinePlaylists.value;
+  final index = current.indexWhere((x) => _playlistId(x['ytid']) == playlistId);
+  if (index == -1) {
+    onlinePlaylists.value = [...current, p];
+  } else if (current[index]['title'] != p['title'] ||
+      current[index]['image'] != p['image']) {
+    // Only notify when the content changed, so listeners don't refetch in a loop.
+    final updated = [...current];
+    updated[index] = p;
+    onlinePlaylists.value = updated;
   }
 }
 

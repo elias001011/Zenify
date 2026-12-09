@@ -44,6 +44,7 @@ import 'package:musify/screens/search_page.dart';
 import 'package:musify/screens/settings_page.dart';
 import 'package:musify/screens/time_machine_page.dart';
 import 'package:musify/screens/user_songs_page.dart';
+import 'package:musify/screens/wrapped_page.dart';
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -158,6 +159,7 @@ class NavigationManager {
   static const String homePath = '/home';
   static const String timeMachinePath = '$homePath/timeMachine';
   static const String topArtistsPath = '$timeMachinePath/artists';
+  static const String wrappedPath = '$timeMachinePath/wrapped';
   static const String settingsPath = '/settings';
   static const String searchPath = '/search';
   static const String libraryPath = '/library';
@@ -197,6 +199,12 @@ class NavigationManager {
                 pageBuilder: (context, state) =>
                     _pushPage(child: const TimeMachinePage(), state: state),
                 routes: [
+                  GoRoute(
+                    path: 'wrapped',
+                    parentNavigatorKey: parentNavigatorKey,
+                    pageBuilder: (context, state) =>
+                        _pushPage(child: const WrappedPage(), state: state),
+                  ),
                   GoRoute(
                     path: 'artists',
                     pageBuilder: (context, state) =>

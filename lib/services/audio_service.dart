@@ -164,6 +164,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool _completionEventPending = false;
   bool _completionHandlerLoadStarted = false;
   String? _lastError;
+  void Function()? onLocalFileUnavailable;
   int _consecutiveErrors = 0;
 
   /// A song of the queue failed to load. The player still holds the one
@@ -1552,8 +1553,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
-  bool _canRetryPlayback() =>
-      hasNext ||
+  bool _canRetryPlayback(int index) =>
+      (index >= 0 && index + 1 < _queueList.length) ||
       (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) ||
       _continuesQueue;
@@ -1581,7 +1582,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return;
     }
 
-    if (_canRetryPlayback()) {
+    if (_canRetryPlayback(failedIndex ?? _currentQueueIndex)) {
       final currentIndexWhenFailed = _currentQueueIndex;
       final transition = _songTransitionCounter;
       final retryIndex = failedIndex ?? _currentQueueIndex;
@@ -3325,7 +3326,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
     // A local file that is missing has no online copy to play from, and its
     // id is never sent to a stream lookup.
-    if (!isOffline && isLocalSongId(songData['ytid'])) return null;
+    if (!isOffline && isLocalSongId(songData['ytid'])) {
+      onLocalFileUnavailable?.call();
+      return null;
+    }
 
     final songUrl = await _getPlaybackUrl(songData, isOffline);
 
@@ -3352,7 +3356,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       }
 
       // A local file has no online copy, and its id is never sent out.
-      if (isLocalSongId(songData['ytid'])) return null;
+      if (isLocalSongId(songData['ytid'])) {
+        onLocalFileUnavailable?.call();
+        return null;
+      }
       logger.log(
         'Offline file missing for ${songData['ytid']}, switching to online',
       );
@@ -3506,12 +3513,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           }),
         );
       unawaited(updateRecentlyPlayed(song['ytid'], songFallback: song));
-
-      if (!isOffline) {
-        final cacheKey =
-            'song_${song['ytid']}_${audioQualitySetting.value}_url';
-        unawaited(addOrUpdateData<String>('cache', cacheKey, songUrl));
-      }
 
       _updatePlaybackState();
 

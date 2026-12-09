@@ -31,6 +31,7 @@ import 'package:musify/constants/app_constants.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/screens/user_songs_page.dart';
+import 'package:musify/screens/wrapped_page.dart';
 import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -252,15 +253,19 @@ class _TimeMachinePageState extends State<TimeMachinePage> {
         topArtist: listeningStatsService.yearTopArtists().firstOrNull,
         onArtistTap: _openTopArtists,
       ),
-      footer: songs.length > previewSongs.length
-          ? RecapSeeAllButton(
+      footer: Column(
+        children: [
+          if (songs.length > previewSongs.length)
+            RecapSeeAllButton(
               onPressed: () => _showMoreSongs(
                 context,
                 '${context.l10n!.annualRecap} $year',
                 songs,
               ),
-            )
-          : null,
+            ),
+          const WrappedButton(),
+        ],
+      ),
     );
   }
 
