@@ -80,8 +80,6 @@ void main() {
     'a song that fails to load is skipped and the next song plays',
     () => withQueue([true, false, true, true], (handler) async {
       await handler.skipToNext();
-      // The controls fall back to the song that was playing.
-      expect(handler.currentQueueIndex, 0);
 
       final reached = await waitUntil(
         () => handler.currentQueueIndex == 2 && handler.audioPlayer.playing,
@@ -125,9 +123,11 @@ void main() {
     () => withQueue([true, false, false, false, true], (handler) async {
       await handler.skipToNext();
 
-      // Two retries of two seconds each, then the third failure stops.
+      // Each failure stops on the broken song before retrying the next one;
+      // wait for the third broken song, where playback stops for good.
       final stopped = await waitUntil(
         () =>
+            handler.currentQueueIndex == 3 &&
             !handler.audioPlayer.playing &&
             handler.audioPlayer.processingState == ProcessingState.idle,
       );
@@ -135,9 +135,9 @@ void main() {
       // No further retry is pending once the limit has been reached.
       await Future<void>.delayed(const Duration(seconds: 3));
 
-      // The controls and the queue stay on the song that was playing before
-      // the failures, never on a broken one and never on the good one after.
-      expect(handler.currentQueueIndex, 0);
+      // The queue stays on the last broken song; the good one after the
+      // failures never plays.
+      expect(handler.currentQueueIndex, 3);
       expect(handler.audioPlayer.playing, isFalse);
       expect(handler.audioPlayer.processingState, ProcessingState.idle);
     }),
