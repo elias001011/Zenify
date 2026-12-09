@@ -692,6 +692,7 @@
   },
   "castFailed": "Não deu para transmitir esta música",
   "castNothingPlaying": "Toque uma música primeiro, depois transmita",
+  "castLiveNotSupported": "Transmissões ao vivo ainda não podem ser transmitidas",
   "madeForYou": "Feito para você",
   "zenifyDaily": "Playlist do dia",
   "zenifyChangesDaily": "Muda todos os dias",

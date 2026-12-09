@@ -487,7 +487,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// receiver so Android notifications and desktop media controls show the real
   /// track length instead of 00:00.
   void updateCastMediaDuration(Duration duration) {
-    if (duration <= Duration.zero) return;
+    if (duration <= Duration.zero) {
+      // Unknown length: do not keep showing the previous track's total.
+      final current = mediaItem.valueOrNull;
+      if (current?.duration != null) {
+        mediaItem.add(current!.copyWith(duration: null));
+        _updatePlaybackState(force: true);
+      }
+      return;
+    }
     final song = currentSong;
     if (song != null) song['duration'] = duration.inSeconds;
     final current = mediaItem.valueOrNull;

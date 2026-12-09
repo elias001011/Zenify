@@ -896,6 +896,7 @@
   },
   "castFailed": "Couldn't cast this song",
   "castNothingPlaying": "Play a song first, then cast it",
+  "castLiveNotSupported": "Live streams can't be cast yet",
   "madeForYou": "Made for you",
   "zenifyDaily": "Playlist of the day",
   "zenifyChangesDaily": "Changes every day",

@@ -41,6 +41,11 @@ Future<void> showCastDialog(BuildContext context) async {
     showToast(context, context.l10n!.castNothingPlaying);
     return;
   }
+  if (!CastManager.hasActiveSession &&
+      audioHandler.mediaItem.value?.extras?['isLive'] == true) {
+    showToast(context, context.l10n!.castLiveNotSupported);
+    return;
+  }
   final cast = CastManager.instance;
   // Looking costs a few seconds of network: only when none has the song.
   if (!cast.isCasting) unawaited(cast.scan());

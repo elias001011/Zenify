@@ -297,6 +297,7 @@ class CastManager {
   Future<void>? _connectCleanup;
   Future<void>? _loadMediaTail;
   Future<bool>? _latestCast;
+  bool _connectResumeLocal = false;
   int _generation = 0;
   int _scanGeneration = 0;
   int _loadGeneration = 0;
@@ -424,9 +425,15 @@ class CastManager {
         ZenifyConnectService.instance.hasIncomingSession) {
       return CastConnectResult.cancelled;
     }
+    // Live streams cannot be cast: refuse before touching any session.
+    if (audioHandler.mediaItem.value?.extras?['isLive'] == true) {
+      return CastConnectResult.failed;
+    }
     final generation = ++_generation;
     final cancelled = _cancelConnection = Completer<void>();
     final wasPlayingOnReceiver = isCasting ? isPlaying : null;
+    _connectResumeLocal =
+        wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
     connecting.value = device;
     CastSession? pendingSession;
     Future<void>? handshake;
@@ -482,7 +489,8 @@ class CastManager {
       if (sent && identical(_session, session)) {
         return CastConnectResult.connected;
       }
-      await _release(resume: false);
+      await _release(resume: true, stopPlayback: true);
+      await _resumeLocalAfterFailure();
       return CastConnectResult.failed;
     } catch (e, stackTrace) {
       if (generation != _generation) return CastConnectResult.cancelled;
@@ -491,7 +499,8 @@ class CastManager {
         error: e,
         stackTrace: stackTrace,
       );
-      await _release(resume: false);
+      await _release(resume: true, stopPlayback: true);
+      await _resumeLocalAfterFailure();
       return CastConnectResult.failed;
     } finally {
       if (pendingSession case final session?) {
@@ -528,11 +537,22 @@ class CastManager {
     return sent;
   }
 
+  /// A failed or cancelled handoff must not leave silence behind.
+  Future<void> _resumeLocalAfterFailure() async {
+    if (!_connectResumeLocal || isCasting) return;
+    _connectResumeLocal = false;
+    await audioHandler.play();
+  }
+
   /// Cancels an in-flight [connect] attempt (e.g. when the dialog closes).
   void cancelConnect() {
     if (_cancelConnection == null) return;
     _invalidateConnection();
-    unawaited(_release(resume: false, stopPlayback: true));
+    unawaited(
+      _release(resume: true, stopPlayback: true).then(
+        (_) => _resumeLocalAfterFailure(),
+      ),
+    );
   }
 
   void _invalidateConnection() {
@@ -754,6 +774,8 @@ class CastManager {
     _sessionSubscriptions = [
       session.stateStream.listen(_onState),
       session.positionStream.listen((value) {
+        // The old track still reports while the new one loads.
+        if (_loadingMedia && session is! ZenifyConnectCastSession) return;
         // Receivers may reset their position to zero on stopping or ending.
         if (value > Duration.zero && !_loadingMedia) _lastProgress = value;
         if (position.value == value) return;
@@ -761,9 +783,10 @@ class CastManager {
         audioHandler.notifyCastPlaybackChanged(positionOnly: true);
       }),
       session.durationStream.listen((value) {
-        if (value <= Duration.zero) return;
+        if (_loadingMedia && session is! ZenifyConnectCastSession) return;
         final changed = duration.value != value;
         if (changed) duration.value = value;
+        // Zero means unknown: clear the previous track's total.
         audioHandler.updateCastMediaDuration(value);
         if (changed) audioHandler.notifyCastPlaybackChanged(positionOnly: true);
       }),
@@ -815,7 +838,14 @@ class CastManager {
     // Radio streams cannot be cast yet: release the cast session so the
     // station plays locally instead of fighting with the TV.
     if (item == null || item.extras?['isLive'] == true) {
-      unawaited(_release(resume: false, stopPlayback: true));
+      final wasPlaying = isPlaying;
+      unawaited(
+        _release(resume: true, stopPlayback: true).then((_) async {
+          if (wasPlaying && item != null && !isCasting) {
+            await audioHandler.play();
+          }
+        }),
+      );
       return;
     }
     // Queue selection and mirrored receiver updates have their own entry
@@ -829,7 +859,9 @@ class CastManager {
           .then((sent) async {
             if (!sent && switchGen == _switchGeneration && isCasting) {
               logger.log('Could not follow the player to a cast device');
-              await _release(resume: false, stopPlayback: true);
+              final wasPlaying = isPlaying;
+              await _release(resume: true, stopPlayback: true);
+              if (wasPlaying && !isCasting) await audioHandler.play();
             }
           })
           .whenComplete(() {

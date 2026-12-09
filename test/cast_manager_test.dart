@@ -20,10 +20,21 @@ class _CastTestBinding extends AutomatedTestWidgetsFlutterBinding {
 
 class _TrackingAudioHandler extends MusifyAudioHandler {
   int nextRequests = 0;
+  int playRequests = 0;
+  bool continuePlayback = false;
 
   @override
   Future<void> skipToNext({bool playWhenReady = true}) async {
     nextRequests++;
+  }
+
+  @override
+  bool get shouldContinuePlayback => continuePlayback;
+
+  @override
+  Future<void> play() async {
+    playRequests++;
+    if (!continuePlayback) await super.play();
   }
 }
 
@@ -339,6 +350,111 @@ void main() {
     expect(loads[1], contains('Second'));
     expect(loads[2], contains('Latest'));
     expect(CastManager.hasActiveSession, isFalse);
+  });
+
+  test('a failed cast load resumes local playback', () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_fail');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    const trackId = 'dQw4w9WgXcQ';
+    handler.mediaItem.add(
+      const MediaItem(id: 'entry', title: 'Track', extras: {'ytid': trackId}),
+    );
+    userOfflineSongs.value = [
+      {'ytid': trackId, 'audioPath': track.path},
+    ];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = HttpStatus.internalServerError;
+      await request.response.close();
+    });
+    addTearDown(() async {
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    final result = await cast.connect(
+      CastDevice(
+        id: 'dlna-fail',
+        name: 'DLNA receiver',
+        protocol: CastProtocol.dlna,
+        address: server.address,
+        port: server.port,
+        metadata: {
+          'avTransportControlUrl':
+              'http://${server.address.address}:${server.port}/control',
+        },
+      ),
+    );
+    expect(result, CastConnectResult.failed);
+    expect(CastManager.hasActiveSession, isFalse);
+    expect(handler.playRequests, 1);
+  });
+
+  test('live media is refused before connecting to a receiver', () async {
+    offlineMode.value = false;
+    final handler = audioHandler = MusifyAudioHandler();
+    final cast = CastManager.instance;
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'live',
+        title: 'Live',
+        extras: {'ytid': 'dQw4w9WgXcQ', 'isLive': true},
+      ),
+    );
+    var requests = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      requests++;
+      await request.drain<void>();
+      await request.response.close();
+    });
+    addTearDown(() async {
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+    });
+
+    final result = await cast.connect(
+      CastDevice(
+        id: 'dlna-live',
+        name: 'DLNA receiver',
+        protocol: CastProtocol.dlna,
+        address: server.address,
+        port: server.port,
+        metadata: {
+          'avTransportControlUrl':
+              'http://${server.address.address}:${server.port}/control',
+        },
+      ),
+    );
+    expect(result, CastConnectResult.failed);
+    expect(requests, 0);
+    expect(CastManager.hasActiveSession, isFalse);
+  });
+
+  test('unknown receiver duration clears the previous total', () async {
+    final handler = audioHandler = MusifyAudioHandler();
+    addTearDown(handler.audioPlayer.dispose);
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry',
+        title: 'Track',
+        duration: Duration(minutes: 3),
+        extras: {'ytid': 'abc'},
+      ),
+    );
+    handler.updateCastMediaDuration(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.mediaItem.value?.duration, isNull);
   });
 
   group('CastManager.isNaturalTrackEnd', () {
