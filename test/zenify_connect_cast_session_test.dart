@@ -177,6 +177,69 @@ void main() {
     ]);
   });
 
+  testWidgets('state for another ytid does not move position or duration', (
+    tester,
+  ) async {
+    final transport = _Transport();
+    final session = ZenifyConnectCastSession(
+      peer,
+      transport,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    await session.loadQueue(
+      [first],
+      first,
+      from: const Duration(seconds: 17),
+      playing: false,
+    );
+    expect(session.duration, const Duration(minutes: 1));
+    transport.snapshot = const ZenifyConnectState(
+      index: 0,
+      position: Duration(seconds: 50),
+      duration: Duration(minutes: 9),
+      playing: true,
+      ytid: 'zyxwvutsrqp',
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(session.duration, const Duration(minutes: 1));
+    expect(session.position, const Duration(seconds: 17));
+    await session.disconnect();
+  });
+
+  testWidgets('a queue version refused while loading is applied later', (
+    tester,
+  ) async {
+    final transport = _Transport();
+    var syncCalls = 0;
+    final session = ZenifyConnectCastSession(
+      peer,
+      transport,
+      onEntryChanged: (_, _) {},
+      onQueueSynced: (_, _, _, _) => ++syncCalls == 1 ? const [] : [first],
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    await session.loadQueue([first], first, from: Duration.zero, playing: true);
+    transport.snapshot = const ZenifyConnectState(
+      index: 0,
+      position: Duration.zero,
+      duration: Duration(minutes: 1),
+      playing: true,
+      ytid: 'abcdefghijk',
+      queue: [
+        {'ytid': 'abcdefghijk', 'title': 'First'},
+      ],
+      queueVersion: 7,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(syncCalls, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(syncCalls, 2);
+    await session.disconnect();
+  });
+
   test('a song of the listening recap goes to the other device', () async {
     // As the recap stores it: empty strings for what it never saw.
     final recapSong = {

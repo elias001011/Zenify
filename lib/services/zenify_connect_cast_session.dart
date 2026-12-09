@@ -661,16 +661,20 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     if (reply.queue case final remoteQueue?
         when reply.queueVersion == null ||
             reply.queueVersion != _lastQueueVersion) {
-      _lastQueueVersion = reply.queueVersion;
       if (onQueueSynced case final sync?
           when reply.index >= 0 && reply.index < remoteQueue.length) {
         final mirrored = sync(this, remoteQueue, reply.index, reply.duration);
         if (mirrored.isNotEmpty) {
+          // Only consume the version once the mirror actually applied it;
+          // a refusal while loading must be retried on the next state.
+          _lastQueueVersion = reply.queueVersion;
           _queue = mirrored;
           _sourceQueue = mirrored;
           _lastEntryId = mirrored.elementAtOrNull(reply.index)?.id;
           trackChanged = true;
         }
+      } else {
+        _lastQueueVersion = reply.queueVersion;
       }
     } else {
       final index = reply.index;
@@ -684,12 +688,29 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       }
     }
 
-    _positionAnchor = reply.position;
-    _positionAnchorTime = DateTime.now();
-    if (forceDurationEmit || trackChanged || duration != reply.duration) {
-      updateDuration(reply.duration);
+    // A state naming another track must not stamp its length or position
+    // onto the mirrored one.
+    String? expectedYtid;
+    if (reply.queue case final remoteQueue?) {
+      if (reply.index >= 0 && reply.index < remoteQueue.length) {
+        expectedYtid = remoteQueue[reply.index]['ytid']?.toString();
+      }
+    } else if (reply.index >= 0 && reply.index < _queue.length) {
+      expectedYtid = _queue[reply.index].extras?['ytid']?.toString();
     }
-    if (position != reply.position) updatePosition(reply.position);
+    final ytidMatches =
+        reply.ytid == null ||
+        reply.ytid!.isEmpty ||
+        expectedYtid == null ||
+        expectedYtid == reply.ytid;
+    if (ytidMatches) {
+      _positionAnchor = reply.position;
+      _positionAnchorTime = DateTime.now();
+      if (forceDurationEmit || trackChanged || duration != reply.duration) {
+        updateDuration(reply.duration);
+      }
+      if (position != reply.position) updatePosition(reply.position);
+    }
     _syncPositionTicker();
     if (reachedEnd ||
         (previousCompleted != null &&
