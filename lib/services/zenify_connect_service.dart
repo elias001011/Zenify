@@ -364,6 +364,8 @@ class ZenifyConnectService {
   final _cancelledHandoffs = <String, Map<String, int>>{};
   final _revoked = <String>{};
   final _lastPairStart = <String, DateTime>{};
+  final _inFlightByHost = <String, int>{};
+  final _addressProbes = <String, DateTime>{};
 
   ValueListenable<List<ZenifyConnectPeer>> get peers => _peers;
   ValueListenable<List<ZenifyConnectPairing>> get pairedDevices =>
@@ -858,7 +860,20 @@ class ZenifyConnectService {
         _discovered.remove(unpaired);
       }
       if (existing != null && existing.peer.host != datagram.address.address) {
-        return; // Keep the first address for this ID until that announcement expires.
+        // Keep the first address, unless the newcomer proves the pairing:
+        // only the real receiver answers the signed state probe.
+        if (_keys[stringId]?.outgoing != null) {
+          _probePeerAddress(
+            ZenifyConnectPeer(
+              id: stringId,
+              name: _deviceName(found['name']),
+              host: datagram.address.address,
+              port: port,
+              epoch: epoch as String,
+            ),
+          );
+        }
+        return;
       }
       _discovered[stringId] = (
         peer: ZenifyConnectPeer(
@@ -874,6 +889,34 @@ class ZenifyConnectService {
     } on FormatException {
       return;
     }
+  }
+
+  void _probePeerAddress(ZenifyConnectPeer candidate) {
+    final now = DateTime.now();
+    final last = _addressProbes[candidate.id];
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    _addressProbes[candidate.id] = now;
+    unawaited(() async {
+      try {
+        await _sendSigned(
+          candidate,
+          '/remote/state',
+          const {},
+          requireOwner: false,
+        );
+      } on Object {
+        return;
+      }
+      final existing = _discovered[candidate.id];
+      if (existing == null || existing.peer.host == candidate.host) return;
+      _discovered[candidate.id] = (
+        peer: candidate,
+        expires: DateTime.now().add(_peerLifetime),
+      );
+      _publishPeers();
+    }());
   }
 
   void _publishPeers() {
@@ -1322,6 +1365,10 @@ class ZenifyConnectService {
               ended.isCompleted ||
               generation != _generation ||
               !_receivingAllowed) {
+            // Declined or expired: this host waits before asking again.
+            _lastPairStart[host] = DateTime.now().add(
+              const Duration(seconds: 15),
+            );
             throw const ZenifyConnectException('pairing_declined');
           }
           _approvedChallenges[nonce] = challenge._withExpiry(
@@ -1958,6 +2005,25 @@ class ZenifyConnectService {
     }
   }
 
+  bool _acquireRequestSlot(String host) {
+    if (_inFlightRequests >= 8 || (_inFlightByHost[host] ?? 0) >= 2) {
+      return false;
+    }
+    _inFlightRequests++;
+    _inFlightByHost[host] = (_inFlightByHost[host] ?? 0) + 1;
+    return true;
+  }
+
+  void _releaseRequestSlot(String host) {
+    _inFlightRequests--;
+    final remaining = (_inFlightByHost[host] ?? 1) - 1;
+    if (remaining <= 0) {
+      _inFlightByHost.remove(host);
+    } else {
+      _inFlightByHost[host] = remaining;
+    }
+  }
+
   Future<void> _handle(HttpRequest request, int generation) async {
     final response = request.response;
     final path = request.uri.path;
@@ -1976,12 +2042,13 @@ class ZenifyConnectService {
           response.headers.set(HttpHeaders.allowHeader, 'GET');
           throw const ZenifyConnectException('wrong_method');
         }
-        if (_inFlightRequests >= 8) throw const ZenifyConnectException('busy');
-        _inFlightRequests++;
+        if (!_acquireRequestSlot(address.address)) {
+          throw const ZenifyConnectException('busy');
+        }
         try {
           await _handleWebSocket(request, address, generation);
         } finally {
-          _inFlightRequests--;
+          _releaseRequestSlot(address.address);
         }
         return;
       }
@@ -1998,11 +2065,12 @@ class ZenifyConnectService {
         response.headers.set(HttpHeaders.allowHeader, method);
         throw const ZenifyConnectException('wrong_method');
       }
-      if (_inFlightRequests >= 8) throw const ZenifyConnectException('busy');
       if (request.contentLength > _maxMessageBytes) {
         throw const ZenifyConnectException('message_too_large');
       }
-      _inFlightRequests++;
+      if (!_acquireRequestSlot(address.address)) {
+        throw const ZenifyConnectException('busy');
+      }
       try {
         final data = readState
             ? _stateEnvelope(request.headers)
@@ -2013,7 +2081,7 @@ class ZenifyConnectService {
             ? await _receivePair(data, address.address, generation)
             : await _receiveCommand(path, data, address.address, generation);
       } finally {
-        _inFlightRequests--;
+        _releaseRequestSlot(address.address);
       }
     } on ZenifyConnectException catch (error) {
       response.statusCode = switch (error.code) {
@@ -2334,6 +2402,15 @@ class ZenifyConnectService {
         }
       }
 
+      if (path == '/remote/state' && _incomingOwner != sender) {
+        // Signed address probe from a paired sender: prove identity only.
+        return const ZenifyConnectState(
+          index: -1,
+          position: Duration.zero,
+          duration: Duration.zero,
+          playing: false,
+        );
+      }
       if (!stillValid()) throw const ZenifyConnectException('not_controlling');
       _refreshLease();
       if (path == '/remote/state') return receiver.state();
