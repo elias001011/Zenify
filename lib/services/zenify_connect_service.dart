@@ -463,6 +463,9 @@ class ZenifyConnectService {
   @visibleForTesting
   int? get receiverPort => _server?.port;
 
+  @visibleForTesting
+  String? get receiverEpoch => _epoch;
+
   /// Configure once after Hive opens and whenever the feature or Offline Mode
   /// changes. Await disabling both sides before closing the Hive boxes.
   Future<void> configure({

@@ -1,0 +1,257 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
+import 'package:musify/services/zenify_connect_service.dart';
+
+// Direct-TCP tests for the Connect hardening that does not need UDP
+// discovery: pairing cooldown (C1), signed address probe (C2 receiver
+// side) and the per-host in-flight limit (C4).
+
+const _receiverId = 'BBBBBBBBBBBBBBBBBBBBBB';
+const _senderId = 'CCCCCCCCCCCCCCCCCCCCCC';
+final _pairKey = base64UrlEncode(List.filled(32, 7));
+
+class _Receiver implements ZenifyConnectReceiver {
+  @override
+  Future<ZenifyConnectState> play({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required Duration position,
+    required bool playing,
+    required bool updating,
+    required bool Function() stillValid,
+  }) async => state();
+
+  @override
+  Future<ZenifyConnectState> control(
+    ZenifyConnectCommand command, {
+    Duration? position,
+    required bool Function() stillValid,
+  }) async => state();
+
+  @override
+  ZenifyConnectState state() => const ZenifyConnectState(
+    index: 0,
+    position: Duration(seconds: 5),
+    duration: Duration(minutes: 3),
+    playing: true,
+    ytid: 'video000001',
+  );
+}
+
+Future<Map<String, dynamic>> _seal(
+  String key,
+  Map<String, dynamic> message,
+  String context,
+) async {
+  final box = await AesGcm.with256bits().encrypt(
+    utf8.encode(jsonEncode(message)),
+    secretKey: SecretKey(base64Url.decode(base64Url.normalize(key))),
+    aad: utf8.encode(context),
+  );
+  return {
+    'nonce': base64UrlEncode(box.nonce),
+    'cipher': base64UrlEncode(box.cipherText),
+    'mac': base64UrlEncode(box.mac.bytes),
+  };
+}
+
+Future<Map<String, dynamic>> _open(
+  String key,
+  Map<String, dynamic> sealed,
+  String context,
+) async {
+  List<int> bytes(String field) =>
+      base64Url.decode(base64Url.normalize(sealed[field] as String));
+  final clear = await AesGcm.with256bits().decrypt(
+    SecretBox(bytes('cipher'), nonce: bytes('nonce'), mac: Mac(bytes('mac'))),
+    secretKey: SecretKey(base64Url.decode(base64Url.normalize(key))),
+    aad: utf8.encode(context),
+  );
+  return jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
+}
+
+void main() {
+  late Directory temp;
+  late Box<dynamic> box;
+  late ZenifyConnectService service;
+  late HttpClient client;
+
+  Future<void> start({bool approve = true}) async {
+    await box.put('zenifyConnectV1Identity', _receiverId);
+    await box.put('zenifyConnectV1Pairings', {
+      _senderId: {'name': 'Sender', 'incoming': _pairKey},
+    });
+    await service.configure(
+      discover: false,
+      receive: true,
+      name: 'Receiver',
+      receiver: _Receiver(),
+      approvePairing: (_) async => approve,
+    );
+  }
+
+  Uri uri(String path) => Uri(
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: service.receiverPort,
+    path: path,
+  );
+
+  Future<(int, Map<String, dynamic>)> post(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final request = await client.postUrl(uri(path));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close();
+    final text = await utf8.decoder.bind(response).join();
+    return (response.statusCode, jsonDecode(text) as Map<String, dynamic>);
+  }
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('zenify-connect-limits');
+    Hive.init(temp.path);
+    box = await Hive.openBox('receiver');
+    service = ZenifyConnectService.testing(
+      storage: () => box,
+      discoveryPort: 53532,
+    );
+    client = HttpClient()..findProxy = (_) => 'DIRECT';
+  });
+
+  tearDown(() async {
+    client.close(force: true);
+    await service.configure(discover: false, receive: false, name: 'Test');
+    await Hive.close();
+    await temp.delete(recursive: true);
+  });
+
+  test('C4: third in-flight request from one host is busy', () async {
+    await start();
+    // Two requests whose bodies never finish hold both per-host slots.
+    final held = <HttpClientRequest>[];
+    for (var i = 0; i < 2; i++) {
+      final request = await client.postUrl(uri('/remote/pair'))
+        ..headers.contentType = ContentType.json
+        ..contentLength = 100
+        ..write('{"step":');
+      await request.flush();
+      held.add(request);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final (status, body) = await post('/remote/pair', {'step': 'cancel'});
+    expect(status, HttpStatus.conflict);
+    expect(body['error'], 'busy');
+    for (final request in held) {
+      request.abort();
+    }
+  });
+
+  test(
+    'C2: signed state probe from paired non-controller proves identity only',
+    () async {
+      await start();
+      final epoch = service.receiverEpoch!;
+      const context = 'zenify-connect-v1|/remote/state|$_senderId|$_receiverId';
+      final envelope = {
+        'sender': _senderId,
+        'receiver': _receiverId,
+        'epoch': epoch,
+        'payload': await _seal(_pairKey, {
+          'id': 'DDDDDDDDDDDDDDDDDDDDDD',
+          'issued': DateTime.now().millisecondsSinceEpoch,
+          'payload': <String, dynamic>{},
+        }, '$context|$epoch|request'),
+      };
+      final request = await client.getUrl(uri('/remote/state'));
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'ZenifyConnect ${base64UrlEncode(utf8.encode(jsonEncode(envelope)))}',
+      );
+      final response = await request.close();
+      final reply = jsonDecode(
+        await utf8.decoder.bind(response).join(),
+      ) as Map<String, dynamic>;
+      expect(response.statusCode, HttpStatus.ok);
+      final clear = await _open(
+        _pairKey,
+        reply['payload'] as Map<String, dynamic>,
+        '$context|$epoch|response',
+      );
+      final state = clear['state'] as Map<String, dynamic>;
+      // Empty proof state, not the receiver's real playback state.
+      expect(state['index'], -1);
+      expect(state['playing'], isFalse);
+    },
+  );
+
+  test('C1: declined pairing puts the host in cooldown', () async {
+    await start(approve: false);
+    final epoch = service.receiverEpoch!;
+    final exchange = X25519();
+    Future<Map<String, dynamic>> begin(String sender) async {
+      final local = await exchange.newKeyPair();
+      final clientKey = base64UrlEncode((await local.extractPublicKey()).bytes);
+      final (status, challenge) = await post('/remote/pair', {
+        'step': 'begin',
+        'sender': sender,
+        'name': 'Attacker',
+        'receiver': _receiverId,
+        'epoch': epoch,
+        'publicKey': clientKey,
+        'replace': false,
+      });
+      expect(status, HttpStatus.ok, reason: '$challenge');
+      final nonce = challenge['challenge'] as String;
+      final context =
+          'zenify-connect-v1|pair|$sender|$_receiverId|$epoch|$nonce'
+          '|$clientKey|${challenge['publicKey']}';
+      final shared = await exchange.sharedSecretKey(
+        keyPair: local,
+        remotePublicKey: SimplePublicKey(
+          base64Url.decode(
+            base64Url.normalize(challenge['publicKey'] as String),
+          ),
+          type: KeyPairType.x25519,
+        ),
+      );
+      final derived = await Hkdf(hmac: Hmac.sha256(), outputLength: 36)
+          .deriveKey(
+            secretKey: SecretKey(await shared.extractBytes()),
+            info: utf8.encode(context),
+          );
+      final key = base64UrlEncode(
+        Uint8List.fromList(await derived.extractBytes()).sublist(0, 32),
+      );
+      final (confirmStatus, confirmBody) = await post('/remote/pair', {
+        'step': 'confirm',
+        'challenge': nonce,
+        'proof': await _seal(key, {'challenge': nonce}, '$context|confirm'),
+      });
+      expect(confirmStatus, HttpStatus.forbidden);
+      expect(confirmBody['error'], 'pairing_declined');
+      return challenge;
+    }
+
+    await begin('EEEEEEEEEEEEEEEEEEEEEE');
+    // A fresh identity from the same host cannot reopen the dialog at once.
+    final local = await exchange.newKeyPair();
+    final (status, body) = await post('/remote/pair', {
+      'step': 'begin',
+      'sender': 'FFFFFFFFFFFFFFFFFFFFFF',
+      'name': 'Attacker',
+      'receiver': _receiverId,
+      'epoch': epoch,
+      'publicKey': base64UrlEncode((await local.extractPublicKey()).bytes),
+      'replace': false,
+    });
+    expect(status, HttpStatus.conflict);
+    expect(body['error'], 'busy');
+  });
+}
