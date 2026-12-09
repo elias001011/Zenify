@@ -21,13 +21,13 @@ void main() {
     expect(mediaItemToMap(item)['highResImage'], isNull);
   });
 
-  test('a song with artwork keeps its artUri', () {
+  test('a local song never uses remote artwork', () {
     final item = mapToMediaItem({
       ...localSong,
       'highResImage': 'https://example.com/cover.jpg',
     });
 
-    expect(item.artUri, Uri.parse('https://example.com/cover.jpg'));
+    expect(item.artUri, isNull);
   });
 
   test('the stream resolver refuses a local id itself', () {
