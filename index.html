@@ -292,6 +292,27 @@ li:hover .icon-chip,.feature:hover .icon-chip,.icon-chip.pop{transform:translate
 .dl-all:hover{background:var(--ink);color:var(--paper)}
 .download + footer{margin-top:0}
 @media(max-width:700px){.dl-grid{grid-template-columns:1fr}.download .frame{width:calc(100% - 40px)}}
+
+/* download: bloco escuro integrado ao rodapé, como nas primeiras versões */
+.download{margin-top:clamp(72px,10vw,130px);padding:clamp(56px,8vw,96px) 0 clamp(48px,7vw,80px);
+  border-top:1px solid rgba(245,248,255,.16);background:var(--void);color:#f5f8ff}
+.download .frame{width:min(1280px,92%);margin-inline:auto}
+.dl-kicker{font-size:.78rem;letter-spacing:.32em;color:var(--zen)}
+.download h2{margin-top:22px;font-size:clamp(2.6rem,6vw,4.6rem);letter-spacing:-.04em;line-height:1;color:#fff}
+.download .lead{margin-top:16px;color:rgba(245,248,255,.55);font-size:1.02rem}
+.dl-rows{margin-top:clamp(36px,5vw,56px);border-top:1px solid rgba(245,248,255,.16)}
+.dl-row{display:flex;align-items:center;gap:20px;padding:clamp(22px,3.5vw,34px) 4px;
+  border-bottom:1px solid rgba(245,248,255,.16);transition:background-color .25s ease}
+.dl-row:hover{background:rgba(245,248,255,.04)}
+.dl-name{font-size:clamp(1.7rem,3.5vw,2.5rem);font-weight:640;letter-spacing:-.03em;color:#fff}
+.dl-row .dl-meta{margin-left:auto;font-size:.74rem;letter-spacing:.05em;color:rgba(245,248,255,.45);text-align:right}
+.dl-icon{width:30px;height:30px;flex-shrink:0;color:var(--zen);transition:transform .25s var(--ease)}
+.dl-row:hover .dl-icon{transform:translateY(3px)}
+.dl-all{display:inline-block;margin-top:28px;padding:11px 20px;border:1px solid rgba(245,248,255,.35);
+  border-radius:999px;font-weight:560;color:#f5f8ff}
+.dl-all:hover{background:#f5f8ff;color:var(--void)}
+.download + footer{margin-top:0;border-top:none}
+@media(max-width:700px){.download .frame{width:calc(100% - 40px)}.dl-row{gap:14px}.dl-icon{width:26px;height:26px}}
 </style>
 </head>
 <body>
@@ -504,24 +525,24 @@ li:hover .icon-chip,.feature:hover .icon-chip,.icon-chip.pop{transform:translate
 
   <section class="download reveal" id="download">
     <div class="frame">
-      <span class="pill mono">/download</span>
+      <span class="dl-kicker mono">DOWNLOAD</span>
       <h2>Download Zenify</h2>
       <p class="lead"><span id="dlVersion">Latest version</span> · <span>Free, no account, no ads.</span></p>
-      <div class="dl-grid">
-        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk">
-          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><line x1="11" y1="18.5" x2="13" y2="18.5"/></svg></span>
-          <strong>Android</strong>
+      <div class="dl-rows">
+        <a class="dl-row" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk">
+          <span class="dl-name">Android</span>
           <span class="mono dl-meta" data-asset="Zenify-arm64-v8a.apk">APK · arm64-v8a</span>
+          <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </a>
-        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-windows-x64-portable.zip">
-          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
-          <strong>Windows</strong>
-          <span class="mono dl-meta" data-asset="Zenify-windows-x64-portable.zip">Portable · ZIP</span>
-        </a>
-        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-linux-x64.tar.gz">
-          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M6 8l3 3-3 3M12 14h6"/></svg></span>
-          <strong>Linux</strong>
+        <a class="dl-row" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-linux-x64.tar.gz">
+          <span class="dl-name">Linux</span>
           <span class="mono dl-meta" data-asset="Zenify-linux-x64.tar.gz">Universal · tar.gz</span>
+          <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </a>
+        <a class="dl-row" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-windows-x64-portable.zip">
+          <span class="dl-name">Windows</span>
+          <span class="mono dl-meta" data-asset="Zenify-windows-x64-portable.zip">Portable · ZIP</span>
+          <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </a>
       </div>
       <a class="dl-all" href="https://github.com/elias001011/Zenify/releases" target="_blank" rel="noopener">All releases ↗</a>
