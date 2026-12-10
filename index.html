@@ -541,7 +541,6 @@ li:hover .icon-chip,.feature:hover .icon-chip,.icon-chip.pop{transform:translate
     <div class="frame">
       <span class="dl-kicker mono">DOWNLOAD</span>
       <h2>Download Zenify</h2>
-      <p class="lead"><span id="dlVersion">Latest version</span> · <span>Free, no account, no ads.</span></p>
       <div class="dl-rows">
         <a class="dl-row" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk">
           <span class="dl-name">Android</span>
@@ -739,25 +738,6 @@ document.querySelectorAll('.icon-chip').forEach(chip => {
   });
 });
 
-// versão e tamanhos da release mais recente, direto da API do GitHub (com cache)
-function renderDl(){
-  const d = window.__dl; if (!d) return;
-  const v = document.getElementById('dlVersion');
-  if (v && d.tag) v.textContent = {en:'Latest version',es:'Última versión',pt:'Versão mais recente'}[lang] + ' ' + d.tag;
-  document.querySelectorAll('[data-asset]').forEach(el => {
-    const base = el.dataset.base || (el.dataset.base = el.textContent.trim());
-    const hit = d.sizes[el.dataset.asset];
-    el.textContent = hit ? base + ' · ' + hit : base;
-  });
-}
-cachedFetch('zenify-lp-release','https://api.github.com/repos/elias001011/Zenify/releases/latest')
-  .then(rel => {
-    if (!rel) return;
-    const sizes = {};
-    (rel.assets || []).forEach(a => { sizes[a.name] = (a.size / 1048576).toFixed(1) + ' MB'; });
-    window.__dl = {tag: rel.tag_name, sizes};
-    renderDl();
-  }).catch(() => {});
 
 // rodapé: skyline do portfólio (mesma semente), janelas acendem no hover/clique
 (function(){
@@ -815,7 +795,6 @@ function applyLang(){
   try { localStorage.setItem('zenify-lp-lang', lang); } catch (e) {}
   show(current);
   if (typeof renderPrs === 'function' && window.__prsItems) renderPrs(window.__prsItems);
-  if (typeof renderDl === 'function') renderDl();
 }
 document.querySelectorAll('.seg button[data-lang]').forEach(b =>
   b.addEventListener('click', () => { lang = b.dataset.lang; applyLang(); }));
