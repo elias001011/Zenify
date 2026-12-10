@@ -4,7 +4,7 @@
 
 ## Key facts
 
-- Platforms: Android (APK), Linux (.deb), Windows (installer and portable), distributed via GitHub Releases.
+- Platforms: Android (APK), Linux (universal tar.gz), Windows (installer and portable), distributed via GitHub Releases.
 - Features: offline downloads with a download manager, synced lyrics, Moods and personal Mix playlists, Time Machine listening recaps, Local Sync between devices over Wi-Fi (PIN pairing, AES-256-GCM, no server), Connect and Cast (Chromecast/DLNA), playlist import from Spotify, YouTube, Deezer, Apple Music, SoundCloud and CSV, local audio files, radios, 21 languages, built-in updater.
 - Price: free. No account required. No ads.
 - Website available in English, Spanish and Portuguese (pt-BR): use ?lang=en, ?lang=es or ?lang=pt.
