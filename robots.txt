@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://elias001011.github.io/Zenify/sitemap.xml
