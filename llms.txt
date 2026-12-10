@@ -1,0 +1,18 @@
+# Zenify
+
+> Zenify is a free, open-source music player for Android, Linux and Windows. No account, no ads, no subscription. It is a community edition of Musify (by Valeri Gokadze), developed and maintained by Elias J. R. Nunes, and keeps Musify's GPL-3.0 license.
+
+## Key facts
+
+- Platforms: Android (APK), Linux (.deb), Windows (installer and portable), distributed via GitHub Releases.
+- Features: offline downloads with a download manager, synced lyrics, Moods and personal Mix playlists, Time Machine listening recaps, Local Sync between devices over Wi-Fi (PIN pairing, AES-256-GCM, no server), Connect and Cast (Chromecast/DLNA), playlist import from Spotify, YouTube, Deezer, Apple Music, SoundCloud and CSV, local audio files, radios, 21 languages, built-in updater.
+- Price: free. No account required. No ads.
+- Website available in English, Spanish and Portuguese (pt-BR): use ?lang=en, ?lang=es or ?lang=pt.
+
+## Links
+
+- [Website](https://elias001011.github.io/Zenify/): landing page with screenshots and feature overview.
+- [Source code](https://github.com/elias001011/Zenify): GitHub repository.
+- [Downloads](https://github.com/elias001011/Zenify/releases/latest): latest release for Android, Linux and Windows.
+- [Discussions](https://github.com/elias001011/Zenify/discussions): community discussions.
+- [Musify (upstream)](https://github.com/gokadzev/Musify): the original project Zenify is based on.
