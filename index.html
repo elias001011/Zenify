@@ -37,6 +37,19 @@ fetch('https://api.github.com/repos/elias001011/Zenify/releases/latest')
       if (el) el.textContent += ' · ' + (a.size / 1048576).toFixed(1) + ' MB';
     });
   }).catch(() => {});
+
+// versão e tamanhos da release mais recente, direto da API do GitHub
+fetch('https://api.github.com/repos/elias001011/Zenify/releases/latest')
+  .then(r => r.ok ? r.json() : null)
+  .then(rel => {
+    if (!rel) return;
+    const v = document.getElementById('dlVersion');
+    if (v && rel.tag_name) v.textContent = {en:'Latest version',es:'Última versión',pt:'Versão mais recente'}[lang] + ' ' + rel.tag_name;
+    (rel.assets || []).forEach(a => {
+      const el = document.querySelector('[data-asset="' + a.name + '"]');
+      if (el) el.textContent += ' · ' + (a.size / 1048576).toFixed(1) + ' MB';
+    });
+  }).catch(() => {});
 </script>
 <link rel="icon" href="data:image/png;base64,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">
 <style>
@@ -289,7 +302,23 @@ li:hover .icon-chip,.feature:hover .icon-chip,.icon-chip.pop{transform:translate
 .dl-meta{font-size:.72rem;letter-spacing:.04em;color:var(--faint)}
 .dl-all{display:inline-block;margin-top:22px;padding:11px 20px;border:1px solid var(--edge-strong);border-radius:999px;font-weight:560}
 .dl-all:hover{background:var(--ink);color:var(--paper)}
-.download + .site-footer{margin-top:0}
+.download + footer{margin-top:0}
+@media(max-width:700px){.dl-grid{grid-template-columns:1fr}.download .frame{width:calc(100% - 40px)}}
+
+.download{margin-top:clamp(64px,9vw,112px);padding:clamp(48px,7vw,84px) 0 clamp(40px,6vw,64px);
+  border-top:1px solid var(--edge);background:color-mix(in srgb,var(--ink) 6%,var(--paper));transition:background-color .6s ease}
+.download .frame{width:min(1280px,92%);margin-inline:auto}
+.download h2{margin-top:18px;font-size:clamp(2rem,4.5vw,3.4rem);letter-spacing:-.035em;line-height:1.02}
+.download .lead{margin-top:14px;color:var(--muted);font-size:1.05rem}
+.dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:34px}
+.dl-card{display:flex;flex-direction:column;gap:10px;padding:22px;border:1px solid var(--edge);border-radius:18px;
+  background:color-mix(in srgb,var(--paper) 55%,transparent);transition:transform .25s var(--ease),border-color .25s ease}
+.dl-card:hover{transform:translateY(-3px);border-color:var(--edge-strong)}
+.dl-card strong{font-size:1.25rem;letter-spacing:-.02em}
+.dl-meta{font-size:.72rem;letter-spacing:.04em;color:var(--faint)}
+.dl-all{display:inline-block;margin-top:22px;padding:11px 20px;border:1px solid var(--edge-strong);border-radius:999px;font-weight:560}
+.dl-all:hover{background:var(--ink);color:var(--paper)}
+.download + footer{margin-top:0}
 @media(max-width:700px){.dl-grid{grid-template-columns:1fr}.download .frame{width:calc(100% - 40px)}}
 </style>
 </head>
@@ -499,6 +528,33 @@ li:hover .icon-chip,.feature:hover .icon-chip,.icon-chip.pop{transform:translate
   </div>
 </section>
 </main>
+
+
+  <section class="download reveal" id="download">
+    <div class="frame">
+      <span class="pill mono">/download</span>
+      <h2>Download Zenify</h2>
+      <p class="lead"><span id="dlVersion">Latest version</span> · <span>Free, no account, no ads.</span></p>
+      <div class="dl-grid">
+        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-arm64-v8a.apk">
+          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><line x1="11" y1="18.5" x2="13" y2="18.5"/></svg></span>
+          <strong>Android</strong>
+          <span class="mono dl-meta" data-asset="Zenify-arm64-v8a.apk">APK · arm64-v8a</span>
+        </a>
+        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-windows-x64-portable.zip">
+          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
+          <strong>Windows</strong>
+          <span class="mono dl-meta" data-asset="Zenify-windows-x64-portable.zip">Portable · ZIP</span>
+        </a>
+        <a class="dl-card" href="https://github.com/elias001011/Zenify/releases/latest/download/Zenify-linux-x64.tar.gz">
+          <span class="icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M6 8l3 3-3 3M12 14h6"/></svg></span>
+          <strong>Linux</strong>
+          <span class="mono dl-meta" data-asset="Zenify-linux-x64.tar.gz">Universal · tar.gz</span>
+        </a>
+      </div>
+      <a class="dl-all" href="https://github.com/elias001011/Zenify/releases" target="_blank" rel="noopener">All releases ↗</a>
+    </div>
+  </section>
 
 <footer>
   <div class="skyline" id="skyline" aria-hidden="true"></div>
