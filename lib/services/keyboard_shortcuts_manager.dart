@@ -317,8 +317,12 @@ class KeyboardShortcutsManager {
       case ShortcutAction.toggleNowPlaying:
         final navigator = NavigationManager.parentNavigatorKey.currentState;
         if (navigator == null) break;
-        if (_isPlayerOnTop(navigator)) {
-          navigator.pop();
+        final playerRoute = nowPlayingRoute;
+        if (playerRoute != null && playerRoute.isActive) {
+          // Close whatever sits above the player, then the player itself.
+          navigator
+            ..popUntil((route) => identical(route, playerRoute))
+            ..pop();
         } else if (audioHandler.mediaItem.value != null) {
           navigator.push(buildNowPlayingRoute());
         }
@@ -361,15 +365,8 @@ class KeyboardShortcutsManager {
     }
   }
 
-  /// Reads the live stack, so a fast double press never stacks two players.
-  static bool _isPlayerOnTop(NavigatorState navigator) {
-    var onTop = false;
-    navigator.popUntil((route) {
-      onTop = route.settings.name == nowPlayingRouteName;
-      return true;
-    });
-    return onTop;
-  }
+  static bool _isPlayerOnTop(NavigatorState navigator) =>
+      nowPlayingRoute?.isCurrent ?? false;
 
   /// Same as the offline action in the song menu (`song_bar.dart`).
   static Future<void> _toggleCurrentSongOffline(Map song, String ytid) async {
