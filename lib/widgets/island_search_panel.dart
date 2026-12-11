@@ -27,7 +27,6 @@ import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/common_services.dart';
-import 'package:musify/services/data_manager.dart';
 import 'package:musify/widgets/floating_surface.dart';
 
 const _suggestionsDebounce = Duration(milliseconds: 300);
@@ -108,11 +107,7 @@ class _IslandSearchPanelState extends State<IslandSearchPanel> {
     });
   }
 
-  Future<void> _remove(String query) async {
-    final updated = List.of(searchHistoryNotifier.value)..remove(query);
-    searchHistoryNotifier.value = updated;
-    await addOrUpdateData<List>('user', 'searchHistory', updated);
-  }
+  Future<void> _remove(String query) => removeRecentSearch(query);
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<List>(

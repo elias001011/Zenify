@@ -75,6 +75,12 @@ void reloadSearchHistoryFromStorage() {
       .get('searchHistory', defaultValue: []);
 }
 
+Future<void> removeRecentSearch(String query) async {
+  final updated = List.of(searchHistoryNotifier.value)..remove(query);
+  searchHistoryNotifier.value = updated;
+  await addOrUpdateData<List>('user', 'searchHistory', updated);
+}
+
 Iterable<String> matchingRecentSearches(Iterable history, String input) {
   final query = foldLibrarySearchText(input.trim());
   return history.whereType<String>().where(
@@ -616,9 +622,7 @@ class _SearchPageState extends State<SearchPage> {
 
   Future<void> _removeRecentSearch(BuildContext context, String query) async {
     if (await _showConfirmationDialog(context) != true) return;
-    final updated = List.of(searchHistoryNotifier.value)..remove(query);
-    searchHistoryNotifier.value = updated;
-    await addOrUpdateData<List>('user', 'searchHistory', updated);
+    await removeRecentSearch(query);
   }
 
   List<Widget> _playlistSection({
