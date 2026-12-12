@@ -59,4 +59,6 @@ jobs:
       - name: Test with the real player
         env:
           MUSIFY_TEST_LIBMPV: /usr/lib/x86_64-linux-gnu/libmpv.so.2
-        run: flutter test test/desktop
+        # Serial: parallel files open native players on the same audio
+        # output and a load occasionally hangs until its 30s timeout.
+        run: flutter test --concurrency=1 test/desktop
