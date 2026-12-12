@@ -143,6 +143,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
           _setPosition = null;
         }
         _updateDuration(duration);
+        // Same missed-buffering race as in load(): duration arriving
+        // after open() with buffering already over settles the load.
+        if (_mediaOpened &&
+            !_player.state.buffering &&
+            duration > Duration.zero &&
+            _processingState == ProcessingStateMessage.loading) {
+          _processingState = ProcessingStateMessage.ready;
+          if (_loadCompleter?.isCompleted != true) {
+            _loadCompleter?.complete(duration);
+          }
+        }
         _updatePlaybackEvent();
       }),
       _player.stream.position.listen((position) {
@@ -343,6 +354,14 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _mediaOpened = true;
         if (request.initialPosition != null) {
           _setPosition = _position = request.initialPosition!;
+        }
+        // A short local file can finish buffering before open() returns;
+        // that event was ignored above, so settle the load here instead
+        // of waiting for a buffering change that may never come again.
+        if (!_player.state.buffering &&
+            _player.state.duration > Duration.zero) {
+          _processingState = ProcessingStateMessage.ready;
+          loading.complete(_duration ?? _player.state.duration);
         }
         _updatePlaybackEvent();
       });
