@@ -209,6 +209,12 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
   bool _saving = false;
   bool _loadingGenres = true;
 
+  // Long labels in some languages shrink instead of wrapping mid-word.
+  static Widget _segmentLabel(String text) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(text, maxLines: 1, softWrap: false),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -316,18 +322,23 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
                 width: double.infinity,
                 child: SegmentedButton<Discovery>(
                   showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
                   segments: [
                     ButtonSegment(
                       value: Discovery.familiar,
-                      label: Text(l10n.moodDiscoveryFamiliar),
+                      label: _segmentLabel(l10n.moodDiscoveryFamiliar),
                     ),
                     ButtonSegment(
                       value: Discovery.balanced,
-                      label: Text(l10n.moodDiscoveryBalanced),
+                      label: _segmentLabel(l10n.moodDiscoveryBalanced),
                     ),
                     ButtonSegment(
                       value: Discovery.fresh,
-                      label: Text(l10n.moodDiscoveryFresh),
+                      label: _segmentLabel(l10n.moodDiscoveryFresh),
                     ),
                   ],
                   selected: {_discovery},
