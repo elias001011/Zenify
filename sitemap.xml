@@ -1,7 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://elias001011.github.io/Zenify/</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-12</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://elias001011.github.io/Zenify/"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://elias001011.github.io/Zenify/pt/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://elias001011.github.io/Zenify/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://elias001011.github.io/Zenify/"/>
+  </url>
+  <url>
+    <loc>https://elias001011.github.io/Zenify/pt/</loc>
+    <lastmod>2026-12-12</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://elias001011.github.io/Zenify/"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://elias001011.github.io/Zenify/pt/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://elias001011.github.io/Zenify/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://elias001011.github.io/Zenify/"/>
+  </url>
+  <url>
+    <loc>https://elias001011.github.io/Zenify/es/</loc>
+    <lastmod>2026-12-12</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://elias001011.github.io/Zenify/"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://elias001011.github.io/Zenify/pt/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://elias001011.github.io/Zenify/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://elias001011.github.io/Zenify/"/>
   </url>
 </urlset>
