@@ -35,7 +35,7 @@ jobs:
   native-audio:
     name: Native audio tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     # Becomes blocking after three green runs.
     continue-on-error: true
     steps:
@@ -59,6 +59,17 @@ jobs:
       - name: Test with the real player
         env:
           MUSIFY_TEST_LIBMPV: /usr/lib/x86_64-linux-gnu/libmpv.so.2
-        # Serial: parallel files open native players on the same audio
-        # output and a load occasionally hangs until its 30s timeout.
-        run: flutter test --concurrency=1 test/desktop
+        # Only the files that use the real player; the rest of test/desktop
+        # already runs in the blocking job. Serial, because parallel files
+        # open native players on the same audio output and a load
+        # occasionally hangs until its 30s timeout.
+        run: >-
+          flutter test --concurrency=1
+          test/desktop/audio_levels_native_test.dart
+          test/desktop/audio_native_test.dart
+          test/desktop/media_handler_native_test.dart
+          test/desktop/playback_buffer_native_test.dart
+          test/desktop/queue_failed_track_native_test.dart
+          test/desktop/queue_restore_native_test.dart
+          test/desktop/radio_stations_native_test.dart
+          test/desktop/wave_playback_continuity_test.dart
