@@ -145,6 +145,10 @@ jobs:
         shell: bash
         run: |
           echo "FLUTTER_VERSION=$(sed -n 's/^  flutter: \^*//p' pubspec.yaml)" >> "$GITHUB_ENV"
+      # flutter-action unzips a Flutter that is not in the tool cache yet.
+      - name: Install unzip
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
