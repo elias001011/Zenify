@@ -38,6 +38,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
+import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/widgets/artwork_glow.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/listening_recap_card.dart';
@@ -463,10 +464,16 @@ class _PeriodSectionState extends State<_PeriodSection> {
               ),
               IconButton(
                 tooltip: context.l10n!.shareRecap,
-                onPressed: _share,
+                // Linux saves the image instead of sharing; other desktops
+                // have no working share path for it.
+                onPressed: isDesktopPlatform && !isLinuxPlatform
+                    ? null
+                    : _share,
                 icon: Icon(
                   FluentIcons.share_24_regular,
-                  color: theme.colorScheme.primary,
+                  color: isDesktopPlatform && !isLinuxPlatform
+                      ? theme.disabledColor
+                      : theme.colorScheme.primary,
                 ),
               ),
             ],

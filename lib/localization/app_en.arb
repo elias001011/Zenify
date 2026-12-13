@@ -1003,5 +1003,32 @@
   },
   "wrappedTopSongs": "Your top songs",
   "localFileUnavailable": "Local file unavailable. It may have been moved, renamed, or deleted.",
-  "shareTimeMachineText": "My Zenify recap"
+  "shareTimeMachineText": "My Zenify recap",
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "wrappedRepeatSong": "Your repeat anthem",
+  "wrappedRepeatSongMonths": "{count, plural, =1{Your top song was number one once} other{Your top song was number one in {count} months}}",
+  "wrappedRepeatSongNoMonths": "A year-long favorite, even without taking the monthly top spot.",
+  "wrappedRepeatLevelTakeover": "Repeat takeover",
+  "wrappedRepeatLevelClearFavorite": "Clear favorite",
+  "wrappedRepeatLevelNeckAndNeck": "Neck-and-neck",
+  "wrappedRepeatLevelSoloFavorite": "Solo favorite",
+  "wrappedRepeatPlayComparison": "{top} plays · #2 had {runnerUp}",
+  "wrappedRepeatDataNote": "Compared with tracks retained in your recap."
 }

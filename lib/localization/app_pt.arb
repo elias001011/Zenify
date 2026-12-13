@@ -851,5 +851,64 @@
   "wrappedTopMonth": "Seu maior mês: {month}",
   "wrappedTopSongs": "Suas músicas mais ouvidas",
   "localFileUnavailable": "Arquivo local indisponível. Ele pode ter sido movido, renomeado ou apagado.",
-  "shareTimeMachineText": "Meu resumo do Zenify"
+  "shareTimeMachineText": "Meu resumo do Zenify",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "wrappedRepeatSong": "Seu hino em repetição",
+  "wrappedRepeatSongMonths": "{count, plural, =1{Sua música mais tocada foi a número um uma vez} other{Sua música mais tocada foi a número um em {count} meses}}",
+  "wrappedRepeatSongNoMonths": "Uma favorita o ano todo, mesmo sem pegar o topo mensal.",
+  "wrappedRepeatLevelTakeover": "Domínio total",
+  "wrappedRepeatLevelClearFavorite": "Favorita clara",
+  "wrappedRepeatLevelNeckAndNeck": "Empate técnico",
+  "wrappedRepeatLevelSoloFavorite": "Favorita solo",
+  "wrappedRepeatPlayComparison": "{top} reproduções · a nº 2 teve {runnerUp}",
+  "wrappedRepeatDataNote": "Comparado com as faixas mantidas no seu recap.",
+  "@localFilesImportResult": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  }
 }

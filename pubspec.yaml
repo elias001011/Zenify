@@ -5,12 +5,12 @@ repository: https://github.com/elias001011/Zenify
 issue_tracker: https://github.com/elias001011/Zenify/issues
 
 publish_to: 'none'
-version: 0.4.1+34 # Flutter semantic version and Android versionCode
-release_version: 0.4.1 # Display and package version; run update.sh after changing
+version: 0.4.2+35 # Flutter semantic version and Android versionCode
+release_version: 0.4.2 # Display and package version; run update.sh after changing
 
 environment:
   sdk: '>=3.14.0 <4.0.0'
-  flutter: ^3.50.1
+  flutter: ^3.50.2
 
 dependencies:
   app_links: ^7.2.2
@@ -25,7 +25,7 @@ dependencies:
   dbus: ^0.8.1
   dsrp: ^0.5.5
   dynamic_color: ^2.1.0
-  file_picker: ^13.4.1
+  file_picker: ^13.6.1
   fluentui_system_icons: ^1.1.273
   flutter:
     sdk: flutter
@@ -33,10 +33,10 @@ dependencies:
     sdk: flutter
   flutter_multicast_lock: ^1.2.1
   go_router: ^18.2.0
-  hive_ce: ^2.24.0
-  hive_ce_flutter: ^2.6.0
-  html: ^0.15.7
-  http: ^1.6.0
+  hive_ce: ^2.25.0
+  hive_ce_flutter: ^2.6.2
+  html: ^0.15.8
+  http: ^1.7.0
   image: ^4.12.0
   intl: ^0.20.2
   just_audio: ^0.10.6
