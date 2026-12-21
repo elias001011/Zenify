@@ -1,6 +1,11 @@
+import 'dart:ui' show Locale;
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/services/audio_service_android_auto.dart';
+import 'package:musify/services/common_services.dart'
+    show userLikedSongsList;
+import 'package:musify/services/settings_manager.dart' show languageSetting;
 
 import 'support/app_harness.dart';
 
@@ -8,7 +13,7 @@ void main() {
   late _FakeAndroidAutoHost host;
   late AndroidAutoBrowser browser;
 
-  useAppSettings(boxes: ['userNoBackup']);
+  useAppSettings(boxes: ['userNoBackup', 'settings']);
 
   setUp(() {
     host = _FakeAndroidAutoHost();
@@ -26,6 +31,28 @@ void main() {
       'recently_played',
     ]);
     expect(children.every((item) => item.playable == false), isTrue);
+  });
+
+  test('browse tree follows the app language', () async {
+    final previous = languageSetting;
+    final previousLiked = userLikedSongsList.value;
+    languageSetting = const Locale('pt');
+    userLikedSongsList.value = [];
+    addTearDown(() {
+      languageSetting = previous;
+      userLikedSongsList.value = previousLiked;
+    });
+
+    final children = await browser.children(AudioService.browsableRootId);
+    expect(children.map((item) => item.title), [
+      'Fila',
+      'Músicas curtidas',
+      'Playlists',
+      'Músicas offline',
+      'Recentes',
+    ]);
+    final liked = await browser.children('liked_songs');
+    expect(liked.map((item) => item.title), ['Nada por aqui ainda']);
   });
 
   test('queue item media IDs resolve back to their song', () async {
