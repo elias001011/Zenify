@@ -551,4 +551,55 @@ void main() {
     await relinked.close();
     service.releaseOutgoingSession(peer);
   });
+
+  test('K5: a sender clock a few minutes off still connects', () async {
+    await start();
+    final epoch = service.receiverEpoch!;
+    const context = 'zenify-connect-v1|/remote/state|$_senderId|$_receiverId';
+    Future<(int, Map<String, dynamic>)> probe(
+      String nonce,
+      Duration issuedOffset,
+    ) async {
+      final envelope = {
+        'sender': _senderId,
+        'receiver': _receiverId,
+        'epoch': epoch,
+        'payload': await _seal(_pairKey, {
+          'id': nonce,
+          'issued': DateTime.now().add(issuedOffset).millisecondsSinceEpoch,
+          'payload': <String, dynamic>{'probe': true},
+        }, '$context|$epoch|request'),
+      };
+      final request = await client.getUrl(uri('/remote/state'));
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'ZenifyConnect ${base64UrlEncode(utf8.encode(jsonEncode(envelope)))}',
+      );
+      final response = await request.close();
+      final reply = jsonDecode(
+        await utf8.decoder.bind(response).join(),
+      ) as Map<String, dynamic>;
+      return (response.statusCode, reply);
+    }
+
+    // Three minutes of clock skew used to refuse every connection.
+    final (status, _) = await probe(
+      'DDDDDDDDDDDDDDDDDDDDDD',
+      const Duration(minutes: -3),
+    );
+    expect(status, HttpStatus.ok);
+    final (aheadStatus, _) = await probe(
+      'EEEEEEEEEEEEEEEEEEEEEE',
+      const Duration(minutes: 3),
+    );
+    expect(aheadStatus, HttpStatus.ok);
+
+    // The replay window is still bounded.
+    final (staleStatus, staleBody) = await probe(
+      'FFFFFFFFFFFFFFFFFFFFFF',
+      const Duration(minutes: -11),
+    );
+    expect(staleStatus, HttpStatus.badRequest);
+    expect(staleBody['error'], 'invalid_nonce');
+  });
 }

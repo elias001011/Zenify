@@ -16,8 +16,13 @@ const _receiverHandoffTimeout = Duration(seconds: 24);
 Never _handoffTimedOut() =>
     throw const ZenifyConnectException('handoff_timeout');
 const _peerLifetime = Duration(seconds: 10);
-const _replayLifetime = Duration(minutes: 2);
-const _maxNoncesPerPeer = 1024;
+
+// Doubles as the tolerated clock skew between paired devices: at
+// 2 minutes a PC with an unsynced clock could pair but never connect.
+// The nonce cap covers HTTP v1 polling (1 request/s) retained for the
+// whole window even when the sender clock runs ahead.
+const _replayLifetime = Duration(minutes: 10);
+const _maxNoncesPerPeer = 2048;
 final _random = Random.secure();
 final _cipher = AesGcm.with256bits();
 final _exchange = X25519();
