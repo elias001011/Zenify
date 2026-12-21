@@ -216,6 +216,9 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     try {
       final link = await _openLink(allowReplacePair: allowReplacePair);
       if (_closed) {
+        // The handshake claimed the outgoing owner after disconnect()
+        // already released it; release again or it stays stuck.
+        _service.releaseOutgoingSession(peer);
         unawaited(link.close());
         return;
       }
@@ -346,6 +349,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       try {
         final link = await _service.connectLink(peer, resume: _hasLoaded);
         if (_closed) {
+          _service.releaseOutgoingSession(peer);
           unawaited(link.close());
           throw const ZenifyConnectException('disabled');
         }
@@ -367,9 +371,13 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       }
     }();
     _connectingLink = future;
-    future.whenComplete(() {
-      if (identical(_connectingLink, future)) _connectingLink = null;
-    });
+    // ignore(): the caller owns the error; the whenComplete copy of it
+    // must not surface as an unhandled async error.
+    future
+        .whenComplete(() {
+          if (identical(_connectingLink, future)) _connectingLink = null;
+        })
+        .ignore();
     return future;
   }
 

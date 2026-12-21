@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -460,5 +461,59 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(receiver.frames, isNotEmpty);
     await session.disconnect();
+  });
+
+  test('K3: cancelling during the WebSocket handshake frees the owner',
+      () async {
+    final receiver = _FakeWsReceiver();
+    await receiver.start();
+    addTearDown(receiver.close);
+    final seen = Completer<void>();
+    receiver.beforeUpgrade = (_) async {
+      if (!seen.isCompleted) seen.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    };
+    final peer = await startController(receiver.port);
+    final session = ZenifyConnectCastSession(
+      peer,
+      service,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    final connecting = session.connect();
+    await seen.future;
+    await session.disconnect();
+    await connecting;
+    // The handshake finished after the disconnect and claimed the
+    // outgoing owner; it must be released again.
+    expect(service.hasOutgoingSession, isFalse);
+  });
+
+  test('K3: cancelling during a reconnect handshake frees the owner',
+      () async {
+    final receiver = _FakeWsReceiver();
+    await receiver.start();
+    addTearDown(receiver.close);
+    final reconnectSeen = Completer<void>();
+    receiver.beforeUpgrade = (request) async {
+      if (request == 2) {
+        if (!reconnectSeen.isCompleted) reconnectSeen.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    };
+    final peer = await startController(receiver.port);
+    final session = ZenifyConnectCastSession(
+      peer,
+      service,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    expect(service.hasOutgoingSession, isTrue);
+    await receiver.socket!.close();
+    await reconnectSeen.future.timeout(const Duration(seconds: 5));
+    await session.disconnect();
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(service.hasOutgoingSession, isFalse);
   });
 }
