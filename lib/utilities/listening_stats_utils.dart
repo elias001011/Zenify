@@ -368,6 +368,27 @@ List<Map<String, dynamic>> sortedListeningSongs(
   return values.take(limit).toList();
 }
 
+/// What to call a credited artist whose songs credit [topCredit] most:
+/// the shortest credit in the group that the top line itself contains,
+/// which is the solo one ('Anitta' inside 'Anitta & Pedro Sampaio').
+/// A group heard only in collaborations keeps its most heard line: the
+/// shortest credit there is another collaboration, heard less.
+String creditedArtistName(String topCredit, Iterable<String> credits) {
+  var name = topCredit;
+  for (final credit in credits) {
+    final trimmed = credit.trim();
+    if (trimmed.isEmpty || trimmed.length >= name.length) continue;
+    // Whole words only: 'Ana' is not inside 'Anitta & Pedro'.
+    final contained = RegExp(
+      r'(^|[^\p{L}\p{N}])' + RegExp.escape(trimmed) + r'($|[^\p{L}\p{N}])',
+      caseSensitive: false,
+      unicode: true,
+    ).hasMatch(topCredit);
+    if (contained) name = trimmed;
+  }
+  return name;
+}
+
 /// An artist's share of a listening period, worked out from its songs.
 typedef ListeningArtist = ({
   String name,
@@ -401,17 +422,14 @@ List<ListeningArtist> topListeningArtists(
     final songs = entry.value..sort(_compareSongStats);
     final top = songs.first;
     // A credited group is one artist, but a collaboration's artist field
-    // is the whole credit line ('A & B'); the shortest credit in the
-    // group is the solo one. Artwork still comes from the top song.
-    var name = _readString(top['artist']).trim();
-    if (entry.key.$1 != null) {
-      for (final song in songs) {
-        final credit = _readString(song['artist']).trim();
-        if (credit.isNotEmpty && credit.length < name.length) {
-          name = credit;
-        }
-      }
-    }
+    // is the whole credit line ('A & B'). Artwork still comes from the
+    // top song.
+    final topCredit = _readString(top['artist']).trim();
+    final name = entry.key.$1 == null
+        ? topCredit
+        : creditedArtistName(topCredit, [
+            for (final song in songs) _readString(song['artist']),
+          ]);
     artists.add((
       name: name,
       id: entry.key.$1,

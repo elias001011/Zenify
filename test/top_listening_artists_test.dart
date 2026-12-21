@@ -53,6 +53,17 @@ void main() {
     expect(artists.single.topSong['artist'], 'A & B');
   });
 
+  test('a group of collaborations keeps the most heard credit line', () {
+    // No solo song: the shortest credit is another collaboration, heard
+    // less, and naming the group after it would credit the wrong line.
+    final artists = topListeningArtists([
+      {...song('a', 'João Gomes & Zé Vaqueiro', 600), 'creditedArtistId': 'UC1'},
+      {...song('b', 'Zé & Li', 120), 'creditedArtistId': 'UC1'},
+    ]);
+
+    expect(artists.single.name, 'João Gomes & Zé Vaqueiro');
+  });
+
   test('skips songs without an artist or time, and keeps the top five', () {
     final artists = topListeningArtists([
       song('x', '', 500),

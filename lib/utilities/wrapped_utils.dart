@@ -36,8 +36,8 @@ class WrappedSongStat {
 class WrappedArtistStat {
   WrappedArtistStat(this.name);
 
-  /// The shortest credit seen for this artist: a collaboration's artist
-  /// field is the whole credit line ('A & B'), the solo one is 'A'.
+  /// The artist's name: for a credited group, the solo credit inside its
+  /// most played credit line, or that line when there is none.
   String name;
   int plays = 0;
   int seconds = 0;
@@ -109,6 +109,9 @@ WrappedSummary buildWrappedSummary(
   List<String> artistOrder = const [],
 }) {
   final artists = <String, WrappedArtistStat>{};
+  // Each credited group's credit lines and its most played one, to name
+  // the group the way the recap does (see creditedArtistName).
+  final credits = <String, ({Set<String> lines, String top, int plays})>{};
   final topSongByMonth = <int, WrappedSongStat>{};
   var totalSeconds = 0;
   int? topMonth;
@@ -159,13 +162,26 @@ WrappedSummary buildWrappedSummary(
           ? 'name:${artist.toLowerCase()}'
           : 'credited:$creditedId';
       final stat = artists.putIfAbsent(key, () => WrappedArtistStat(artist));
-      if (creditedId.isNotEmpty && artist.length < stat.name.length) {
-        stat.name = artist;
+      if (creditedId.isNotEmpty) {
+        final plays = _readInt(song['playCount']);
+        final group = credits[key];
+        credits[key] = (
+          lines: {...?group?.lines, artist},
+          top: group == null || plays > group.plays ? artist : group.top,
+          plays: group == null || plays > group.plays ? plays : group.plays,
+        );
       }
       stat
         ..plays += _readInt(song['playCount'])
         ..seconds += _readInt(song['seconds']);
     }
+  }
+
+  for (final entry in credits.entries) {
+    artists[entry.key]!.name = creditedArtistName(
+      entry.value.top,
+      entry.value.lines,
+    );
   }
 
   final order = <String, int>{};

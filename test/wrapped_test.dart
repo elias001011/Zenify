@@ -114,6 +114,26 @@ void main() {
     expect(summary.topArtists.map((a) => a.plays), [52, 30]);
   });
 
+  test('a group of collaborations keeps the most played credit line', () {
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(20000, [
+          song(
+            'a',
+            'João Gomes & Zé Vaqueiro',
+            plays: 50,
+            creditedArtistId: 'joao',
+          ),
+          song('b', 'Zé & Li', plays: 2, creditedArtistId: 'joao'),
+        ]),
+      },
+      2026,
+    );
+
+    expect(summary.topArtists.single.name, 'João Gomes & Zé Vaqueiro');
+    expect(summary.topArtists.single.plays, 52);
+  });
+
   test('a repeated name in the recap order keeps its first rank', () {
     final summary = buildWrappedSummary(
       {
