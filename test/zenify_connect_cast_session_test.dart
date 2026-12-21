@@ -88,6 +88,7 @@ class _Transport implements ZenifyConnectService {
   );
   late var link = _FakeLink(this);
   final connectResumes = <bool>[];
+  final connectStopOnly = <bool>[];
   bool failConnect = false;
 
   void pushState(ZenifyConnectState state) {
@@ -162,8 +163,10 @@ class _Transport implements ZenifyConnectService {
   Future<ZenifyConnectLink> connectLink(
     ZenifyConnectPeer requested, {
     bool resume = false,
+    bool stopOnly = false,
   }) async {
     connectResumes.add(resume);
+    connectStopOnly.add(stopOnly);
     if (failConnect) throw const ZenifyConnectException('timeout');
     if (link.isClosed) link = _FakeLink(this);
     return link;
@@ -457,6 +460,8 @@ void main() {
     await session.disconnect();
 
     expect(transport.connectResumes, [false, true]);
+    // The reconnect that only stops the receiver claims no owner.
+    expect(transport.connectStopOnly, [false, true]);
     expect(transport.commands, contains(ZenifyConnectCommand.stop));
     expect(transport.link.isClosed, isTrue);
     expect(session.state, SessionState.disconnected);

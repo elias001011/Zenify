@@ -1657,9 +1657,15 @@ class ZenifyConnectService {
   /// `unknown_route` from a receiver too old to offer the link, `not_paired`,
   /// `busy`, `not_controlling`) are surfaced as exact [ZenifyConnectException]
   /// codes instead of opaque [WebSocketException].
+  /// With [stopOnly] the link only carries a Stop to a receiver whose
+  /// session link dropped: it claims no outgoing owner here and
+  /// displaces no live link there, so a handshake that finishes after
+  /// a new session to the same peer started cannot take that
+  /// session's place.
   Future<ZenifyConnectLink> connectLink(
     ZenifyConnectPeer requested, {
     bool resume = false,
+    bool stopOnly = false,
   }) async {
     if (!_discover || _client == null) {
       throw const ZenifyConnectException('disabled');
@@ -1702,6 +1708,7 @@ class ZenifyConnectService {
         'issued': DateTime.now().millisecondsSinceEpoch,
         'payload': {
           if (resume) 'resume': true,
+          if (stopOnly) 'stopOnly': true,
           if (_server?.port case final port?) 'port': port,
           if (_epoch case final epoch?) 'epoch': epoch,
         },
@@ -1774,9 +1781,11 @@ class ZenifyConnectService {
       await ws.close();
       throw const ZenifyConnectException('disabled');
     }
-    _outgoingOwner = peer.id;
-    _pinnedOutgoingPeer = peer;
-    _syncDiscoveryPolling();
+    if (!stopOnly) {
+      _outgoingOwner = peer.id;
+      _pinnedOutgoingPeer = peer;
+      _syncDiscoveryPolling();
+    }
     return ZenifyConnectLink._(
       socket: ws,
       key: key,
@@ -2451,7 +2460,18 @@ class ZenifyConnectService {
     }
     seen[nonce as String] = issued;
 
-    if (_outgoingOwner == id) {
+    final handshakePayload = message['payload'];
+    final isResume =
+        handshakePayload is Map<String, dynamic> &&
+        handshakePayload['resume'] == true;
+    // A stop-only link only carries a Stop for a session whose link
+    // dropped: it takes nothing over and displaces no live link, so
+    // one that arrives after a new session started leaves it alone.
+    final isStopOnly =
+        handshakePayload is Map<String, dynamic> &&
+        handshakePayload['stopOnly'] == true;
+
+    if (!isStopOnly && _outgoingOwner == id) {
       await _onTakeoverFromPeer?.call();
       if (_outgoingOwner == id) {
         _outgoingOwner = null;
@@ -2466,16 +2486,12 @@ class ZenifyConnectService {
       throw const ZenifyConnectException('busy');
     }
 
-    // Record the peer's advertised receiver endpoint if provided, so swap
-    // works even without UDP discovery running.
-    final handshakePayload = message['payload'];
-    final isResume =
-        handshakePayload is Map<String, dynamic> &&
-        handshakePayload['resume'] == true;
     if (isResume && _incomingOwner != id) {
       throw const ZenifyConnectException('not_controlling');
     }
-    if (handshakePayload is Map<String, dynamic>) {
+    // Record the peer's advertised receiver endpoint if provided, so swap
+    // works even without UDP discovery running.
+    if (!isStopOnly && handshakePayload is Map<String, dynamic>) {
       final peer = _resolveSwapPeer(id, address.address, handshakePayload);
       if (peer != null) {
         _incomingPeer = peer;
@@ -2508,6 +2524,16 @@ class ZenifyConnectService {
         _handleLinkMessage(link, id, key, address.address, msg, generation),
       ),
       onClosed: () {
+        if (isStopOnly) {
+          // No live link and no Stop delivered: the session still
+          // expires on its lease instead of staying open-ended.
+          if (_incomingOwner == id &&
+              (_incomingLink == null || _incomingLink!.isClosed)) {
+            _incomingLease ??=
+                Timer(_disconnectedLease, releaseReceiverSession);
+          }
+          return;
+        }
         if (!identical(_incomingLink, link)) return;
         _incomingLink = null;
         _incomingLinkOwner = null;
@@ -2518,17 +2544,19 @@ class ZenifyConnectService {
         }
       },
     );
-    _incomingLink = link;
-    _incomingLinkOwner = id;
-    _incomingLinkActive.value = true;
-    if (previous != null && !previous.isClosed) {
-      unawaited(previous.close());
+    if (!isStopOnly) {
+      _incomingLink = link;
+      _incomingLinkOwner = id;
+      _incomingLinkActive.value = true;
+      if (previous != null && !previous.isClosed) {
+        unawaited(previous.close());
+      }
+      _incomingLease?.cancel();
+      _incomingLease = null;
     }
-    _incomingLease?.cancel();
-    _incomingLease = null;
 
     // On reconnect to an existing session, immediately push fresh receiver state.
-    if (_incomingOwner == id && _receiver != null) {
+    if (!isStopOnly && _incomingOwner == id && _receiver != null) {
       try {
         final current = await _receiver!.state();
         if (identical(_incomingLink, link) && !link.isClosed) {

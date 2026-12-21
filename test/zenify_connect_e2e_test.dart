@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -388,5 +389,70 @@ void main() {
 
     await swapped.future.timeout(const Duration(seconds: 5));
     expect(session.state, isNot(SessionState.disconnected));
+  });
+
+  test('a late stop-only link leaves the live session in place', () async {
+    // Seeded pairing and a hand-built peer: no UDP discovery needed.
+    const phoneId = 'CCCCCCCCCCCCCCCCCCCCCC';
+    const desktopId = 'BBBBBBBBBBBBBBBBBBBBBB';
+    final pairKey = base64UrlEncode(List.filled(32, 7));
+    await phoneBox.put('zenifyConnectV1Identity', phoneId);
+    await phoneBox.put('zenifyConnectV1Pairings', {
+      desktopId: {'name': 'Desktop', 'outgoing': pairKey},
+    });
+    await desktopBox.put('zenifyConnectV1Identity', desktopId);
+    await desktopBox.put('zenifyConnectV1Pairings', {
+      phoneId: {'name': 'Phone', 'incoming': pairKey},
+    });
+    await desktop.configure(
+      discover: false,
+      receive: true,
+      name: 'Desktop',
+      receiver: desktopReceiver,
+    );
+    await phone.configure(
+      discover: true,
+      receive: false,
+      discoverOnDemand: true,
+      name: 'Phone',
+    );
+    final peer = ZenifyConnectPeer(
+      id: desktopId,
+      name: 'Desktop',
+      host: '127.0.0.1',
+      port: desktop.receiverPort!,
+      paired: true,
+      epoch: desktop.receiverEpoch!,
+    );
+
+    // The new session to the same peer is live on both sides.
+    final link = await phone.connectLink(peer);
+    addTearDown(link.close);
+    await link.request({
+      'type': 'play',
+      'queue': [
+        {'ytid': 'abcdefghijk', 'title': 'Song', 'artist': 'A'},
+      ],
+      'index': 0,
+      'position': 0,
+      'playing': true,
+      'updating': false,
+    });
+    expect(phone.hasOutgoingSession, isTrue);
+    expect(desktop.hasLiveIncomingLink, isTrue);
+
+    // The previous session's stop link only opens now and closes
+    // without its Stop: neither side may lose the live session.
+    final lateStop = await phone.connectLink(
+      peer,
+      resume: true,
+      stopOnly: true,
+    );
+    await lateStop.close();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(phone.hasOutgoingSession, isTrue);
+    expect(desktop.hasLiveIncomingLink, isTrue);
+    final reply = await link.request({'type': 'state'});
+    expect(reply['state'], isA<Map<String, dynamic>>());
   });
 }

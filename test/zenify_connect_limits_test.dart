@@ -767,6 +767,69 @@ void main() {
     },
   );
 
+  test(
+    'a late stop link does not take the owner from a new session',
+    () async {
+      final receiver = _FakeWsReceiver()..answerPlay = true;
+      await receiver.start();
+      addTearDown(receiver.close);
+      final resumeSeen = Completer<void>();
+      receiver.beforeUpgrade = (request) async {
+        if (request == 2) {
+          if (!resumeSeen.isCompleted) resumeSeen.complete();
+          // Slower than the stop deadline below: this resume link
+          // only opens after the disconnect has given up on it.
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
+      };
+      final lateClosed = Completer<void>();
+      receiver.onClose = (closes) {
+        if (closes == 2 && !lateClosed.isCompleted) lateClosed.complete();
+      };
+      final peer = await startController(receiver.port);
+      final session = ZenifyConnectCastSession(
+        peer,
+        service,
+        onEntryChanged: (_, _) {},
+        resumeStopDeadline: const Duration(milliseconds: 200),
+      );
+      addTearDown(session.dispose);
+      await session.connect();
+      const song = MediaItem(
+        id: 'entry-1',
+        title: 'Song',
+        extras: {'ytid': 'abcdefghijk'},
+      );
+      await session.loadQueue([song], song, from: Duration.zero, playing: true);
+
+      // The link drops on a weak network and stopping gives up on the
+      // resume link; casting to the same peer again starts a new
+      // session before that delayed handshake finishes.
+      await receiver.socket!.close();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await session.disconnect();
+      await resumeSeen.future;
+      final next = ZenifyConnectCastSession(
+        peer,
+        service,
+        onEntryChanged: (_, _) {},
+      );
+      addTearDown(next.dispose);
+      await next.connect();
+      await next.loadQueue([song], song, from: Duration.zero, playing: true);
+      expect(service.hasOutgoingSession, isTrue);
+
+      // The delayed stop link opens and closes now: it must not
+      // release the owner the new session holds, or the peer stays
+      // out of this device's control until the next reconnect.
+      await lateClosed.future.timeout(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(service.hasOutgoingSession, isTrue);
+      await next.loadQueue([song], song, from: Duration.zero, playing: true);
+      expect(service.hasOutgoingSession, isTrue);
+    },
+  );
+
   test('K4: refreshPeerOnce retargets the pinned outgoing peer', () async {
     final oldReceiver = _FakeWsReceiver();
     await oldReceiver.start();

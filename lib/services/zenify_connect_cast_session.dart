@@ -783,18 +783,18 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
             .then<void>((_) {}, onError: (Object _) {})
             .timeout(remaining());
       }
-      final opening = _service.connectLink(peer, resume: true);
+      // Stop-only: this link claims no owner, so opening late, after
+      // a new session to the same peer started, cannot displace it.
+      final opening =
+          _service.connectLink(peer, resume: true, stopOnly: true);
       try {
         link = await opening.timeout(remaining());
       } on TimeoutException {
-        // A link that opens after the deadline is nobody's: close it.
-        // Its handshake claimed the outgoing owner after disconnect()
-        // already released it; release again or it stays stuck.
+        // A link that opens after the deadline is nobody's: close it
+        // without sending the Stop, which would end whatever the
+        // receiver plays by then.
         unawaited(
-          opening.then<void>((late) {
-            _service.releaseOutgoingSession(peer);
-            return late.close();
-          }, onError: (Object _) {}),
+          opening.then<void>((late) => late.close(), onError: (Object _) {}),
         );
         rethrow;
       }
