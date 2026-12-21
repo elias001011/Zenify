@@ -329,7 +329,9 @@ class ZenifyConnectPlayback
         }
       case ZenifyConnectCommand.seek:
         if (position == null) throw const FormatException('Missing position');
-        await _handler.seek(position);
+        // Connect times are whole-song time; SponsorBlock clips here
+        // have positions of their own.
+        await _handler.seekWholeSong(position);
       case ZenifyConnectCommand.stop:
         await _handler.stop();
         _acceptedQueue = null;
@@ -412,7 +414,7 @@ class ZenifyConnectPlayback
 
   Future<void> _play() async {
     if (_handler.audioPlayer.processingState == ProcessingState.completed) {
-      await _handler.seek(Duration.zero);
+      await _handler.seekWholeSong(Duration.zero);
     }
     await _handler.play();
   }
@@ -460,11 +462,11 @@ class ZenifyConnectPlayback
     }
 
     final sourceSynced = _handler.isCurrentSourceSynced;
-    final position = sourceSynced
-        ? _handler.audioPlayer.position
-        : Duration.zero;
+    // Whole-song time, matching what the controller sends: the player
+    // reports positions inside a SponsorBlock clip alone.
+    final position = sourceSynced ? _handler.wholeSongPosition : Duration.zero;
     final duration = sourceSynced
-        ? (_handler.audioPlayer.duration ?? item?.duration ?? Duration.zero)
+        ? _handler.wholeSongDuration
         : (item?.duration ?? Duration.zero);
 
     return ZenifyConnectState(

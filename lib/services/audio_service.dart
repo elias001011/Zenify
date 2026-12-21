@@ -512,6 +512,27 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Duration get wholeSongPosition =>
       _resumePosition ?? _wholeSongPosition(audioPlayer.position);
 
+  /// The whole song's length, for a receiver reporting back to its
+  /// controller: the player only knows the current SponsorBlock clip's
+  /// own length, so the known track length wins, and a clip that runs
+  /// to the end of the song proves at least its own end.
+  Duration get wholeSongDuration {
+    final source = audioPlayer.sequenceState.currentSource;
+    if (source is! ClippingAudioSource) {
+      return _knownDuration(audioPlayer.duration);
+    }
+    var whole =
+        mediaItem.valueOrNull?.duration ??
+        readMediaDuration(currentSong?['duration']) ??
+        Duration.zero;
+    final player = audioPlayer.duration;
+    final clipEnd =
+        source.end ??
+        (player == null ? null : (source.start ?? Duration.zero) + player);
+    if (clipEnd != null && clipEnd > whole) whole = clipEnd;
+    return whole;
+  }
+
   /// Current snapshot, for listeners that subscribe while paused and would
   /// otherwise see nothing until the next position event.
   PositionData get currentPositionData =>
@@ -737,8 +758,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     Duration position,
   ) async {
     if (currentSong?['queueEntryId'] != entryId) {
-      // A directly played song has no queue entry to reload.
-      if (mediaItem.value?.id == entryId) await seek(position);
+      // A directly played song has no queue entry to reload. The
+      // receiver's position is whole-song time, like the saved one
+      // below, so it lands in the SponsorBlock clip that holds it.
+      if (mediaItem.value?.id == entryId) await seekWholeSong(position);
       return;
     }
     _resumeEntryId = entryId;
@@ -1136,9 +1159,19 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         queueItem?.duration,
         preserveLongerKnown: true,
       );
+      // The player reports the current SponsorBlock clip's length: a
+      // clip that runs to the end of the song proves the whole length
+      // from its start, an earlier clip only its own end.
+      var reported = duration;
+      final source = audioPlayer.sequenceState.currentSource;
+      if (source is ClippingAudioSource) {
+        final clipEnd =
+            source.end ?? (source.start ?? Duration.zero) + duration;
+        if (clipEnd > reported) reported = clipEnd;
+      }
       stableDuration = preferStableMediaDuration(
         stableDuration,
-        duration,
+        reported,
         preserveLongerKnown: preserveLongerKnown,
       );
       if (stableDuration == null) return;
@@ -2201,6 +2234,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     final entry = cloneMap(tracks[index]);
     AudioSource? previousSource;
     var previousPosition = Duration.zero;
+    int? previousIndex;
     var wasPlaying = false;
     Completer<void>? stagedSource;
     var committed = false;
@@ -2216,6 +2250,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
       previousSource = audioPlayer.audioSource;
       previousPosition = audioPlayer.position;
+      previousIndex = audioPlayer.currentIndex;
       wasPlaying = audioPlayer.playing;
       stagedSource = _stagedConnectSource = Completer<void>();
       if (wasPlaying) {
@@ -2223,8 +2258,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         await audioPlayer.pause();
         if (!canLoad()) return false;
       }
+      // The controller sends whole-song time; SponsorBlock may have
+      // cut this song into clips here, so the load lands in the clip
+      // that holds that time, at the position inside it.
+      final start = _seekInSequence(source.sequence, position);
       final loadedDuration = await audioPlayer
-          .setAudioSource(source, initialPosition: position)
+          .setAudioSource(
+            source,
+            initialIndex: start.index,
+            initialPosition: start.position,
+          )
           .timeout(_songTransitionTimeout);
       if (!canLoad()) return false;
 
@@ -2243,14 +2286,29 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _resumePosition = null;
       _lastError = null;
       _consecutiveErrors = 0;
-      if (loadedDuration != null) entry['duration'] = loadedDuration.inSeconds;
+      // A clipped source reports its clip's length, not the song's:
+      // keep the whole-song length the controller sent, and let a
+      // clip that runs to the end prove it when none was sent.
+      final startClip = source.sequence.elementAtOrNull(start.index ?? 0);
+      final reported = startClip is ClippingAudioSource
+          ? (startClip.end ??
+                (loadedDuration == null
+                    ? null
+                    : (startClip.start ?? Duration.zero) + loadedDuration))
+          : loadedDuration;
+      final wholeDuration = preferStableMediaDuration(
+        readMediaDuration(entry['duration']),
+        reported,
+        preserveLongerKnown: startClip is ClippingAudioSource,
+      );
+      if (wholeDuration != null) entry['duration'] = wholeDuration.inSeconds;
       _updateQueueMediaItems();
       committed = true;
       listeningStatsService
         ..finishListeningSession()
         ..startListeningSession(
           entry,
-          duration: loadedDuration,
+          duration: wholeDuration,
           isPlaying: false,
         );
       if (playing) {
@@ -2284,6 +2342,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               await audioPlayer
                   .setAudioSource(
                     previousSource,
+                    initialIndex: previousIndex,
                     initialPosition: previousPosition,
                   )
                   .timeout(_songTransitionTimeout);
