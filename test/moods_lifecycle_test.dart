@@ -35,6 +35,17 @@ class _FixtureMoods extends MoodsService {
   }
 }
 
+/// The weekly genre reading, stuck: a mood must not wait for it.
+class _StuckGenresMoods extends MoodsService {
+  int genreReads = 0;
+
+  @override
+  Future<List<DetectedGenre>> detectedGenres() {
+    genreReads++;
+    return Completer<List<DetectedGenre>>().future;
+  }
+}
+
 // A top-level factory ensures the worker gets only the ports it needs.
 Future<String> Function() _slowReading(SendPort started, SendPort finished) =>
     () async {
@@ -140,6 +151,49 @@ void main() {
       expect(await real.playlist('zenify:daily'), isNull);
     },
   );
+
+  test('a mood leans on the stale genre cache instead of waiting for its '
+      'weekly re-reading, which still starts in the background', () async {
+    final stuck = _StuckGenresMoods();
+    addTearDown(stuck.dispose);
+    addTearDown(() => userLikedPlaylists.value = []);
+    // Artist A and B say "Rock"; the repeated top artist keeps their
+    // affinity small enough that only the style lean puts A first below.
+    userLikedPlaylists.value = [
+      {'ytid': 'UCA', 'title': 'Artist A', 'isArtist': true},
+      {'ytid': 'UCB', 'title': 'Artist B', 'isArtist': true},
+      {'ytid': 'UCT1', 'title': 'Artist Top', 'isArtist': true},
+      {'ytid': 'UCT2', 'title': 'Artist Top', 'isArtist': true},
+      {'ytid': 'UCT3', 'title': 'Artist Top', 'isArtist': true},
+    ];
+    await stuck.setMixConfig(discovery: Discovery.balanced, style: 'Rock');
+    await Hive.box('cache').put('moods:genres', {
+      'at': DateTime.now().subtract(const Duration(days: 8)).toIso8601String(),
+      'language': 'en',
+      'genres': [
+        {
+          'title': 'Rock',
+          'label': 'Rock',
+          'artists': ['artista', 'artistb', 'artistc'],
+        },
+      ],
+    });
+    await Hive.box('cache').put('moods:pool:chill', {
+      'at': DateTime.now().toIso8601String(),
+      'songs': [
+        {'ytid': 'other1', 'title': 'Other', 'artist': 'Someone Else', 'n': 2},
+        {'ytid': 'style1', 'title': 'Styled', 'artist': 'Artist A', 'n': 1},
+      ],
+    });
+
+    final queue = await stuck
+        .mood(Mood.chill, random: Random(1))
+        .timeout(const Duration(seconds: 2));
+
+    // The stale cache still leans the queue towards the chosen style.
+    expect(queue.first['ytid'], 'style1');
+    expect(stuck.genreReads, 1);
+  });
 
   test('playlists kept in folders contribute to the taste', () {
     userPlaylistFolders.value = [

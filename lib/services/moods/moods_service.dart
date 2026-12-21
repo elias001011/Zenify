@@ -262,11 +262,19 @@ class MoodsService {
 
   /// The artists of the style the user picked for the Mix (Indie, say), which
   /// every mood leans towards without being limited to it; null when none.
-  Future<Set<String>?> _styleArtists() async {
+  /// The cached genres lean even once stale: re-reading them is about a
+  /// hundred requests, so it runs in the background instead of holding the
+  /// mood the user just tapped. With nothing cached yet there is no lean
+  /// until that first reading lands.
+  Set<String>? _styleArtists() {
     final style = mixStyle;
-    if (style == null || style.isEmpty) return null;
-    final genres = await detectedGenres();
-    for (final genre in genres) {
+    if (style == null || style.isEmpty || !_enabled) return null;
+    if (!_genresFresh) {
+      unawaited(detectedGenres().catchError((Object _) => <DetectedGenre>[]));
+    }
+    final cached = _cache.get(_genresKey);
+    if (cached is! Map) return null;
+    for (final genre in _detectedFrom(_maps(cached['genres']))) {
       if (genre.title == style || genre.label == style) {
         return genre.artists.toSet();
       }
@@ -284,7 +292,7 @@ class MoodsService {
     final generation = _generation;
     final shuffle = random ?? Random();
     final taste = this.taste();
-    final styleArtists = await _styleArtists();
+    final styleArtists = _styleArtists();
     if (generation != _generation || !_enabled) return const [];
     var seeds = _pickSeeds(taste, shuffle, preferredArtists: styleArtists);
     if (seeds.isEmpty) {
@@ -490,7 +498,7 @@ class MoodsService {
     if (!_enabled) return const [];
     final generation = _generation;
     final taste = this.taste();
-    final styleArtists = await _styleArtists();
+    final styleArtists = _styleArtists();
     if (generation != _generation || !_enabled) return const [];
     final ids = {for (final song in pool) song['ytid'].toString()};
     final artists = {for (final song in pool) artistKey(song['artist'])};
@@ -705,12 +713,17 @@ class MoodsService {
   /// come from three of its YouTube Music playlists, read once a week.
   Future<List<DetectedGenre>> detectedGenres() async {
     if (!_enabled) return const [];
-    final genres = await _genreArtists();
+    return _detectedFrom(await _genreArtists());
+  }
+
+  /// The genres of [genres] the user actually listens to, strongest first.
+  List<DetectedGenre> _detectedFrom(List<Map> genres) {
     final taste = this.taste();
     final detected = <DetectedGenre>[];
     for (final genre in genres) {
+      final artists = genre['artists'];
       final matched =
-          (genre['artists'] as List)
+          (artists is List ? artists : const [])
               .map((e) => e.toString())
               .where(taste.artists.containsKey)
               .toList()
@@ -721,8 +734,8 @@ class MoodsService {
       );
       if (matched.length >= 2 && score >= 0.5) {
         detected.add((
-          title: genre['title'].toString(),
-          label: genre['label'].toString(),
+          title: genre['title']?.toString() ?? '',
+          label: genre['label']?.toString() ?? '',
           score: score,
           artists: matched,
         ));
