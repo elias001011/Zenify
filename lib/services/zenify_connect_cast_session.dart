@@ -24,6 +24,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     this.onSwappedAway,
     this._speed = 1,
     this._repeat = AudioServiceRepeatMode.none,
+    this.resumeStopDeadline = const Duration(seconds: 5),
   }) : super(deviceFor(peer));
 
   ZenifyConnectPeer peer;
@@ -39,6 +40,11 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   )?
   onQueueSynced;
   final void Function(ZenifyConnectCastSession)? onSwappedAway;
+
+  /// How long disconnecting waits for the resume link that stops a
+  /// receiver whose link dropped. Shortened only by tests, which cannot
+  /// make a loopback handshake outlast the real deadline.
+  final Duration resumeStopDeadline;
   final ZenifyConnectService _service;
 
   static final _youtubeId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -757,10 +763,11 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   /// Opens a resume link just to tell the receiver to stop, giving the
-  /// whole attempt five seconds. Best effort: an unreachable receiver, or
-  /// Connect switched off meanwhile, must not hold disconnect up.
+  /// whole attempt [resumeStopDeadline]. Best effort: an unreachable
+  /// receiver, or Connect switched off meanwhile, must not hold
+  /// disconnect up.
   Future<void> _stopOverResumeLink() async {
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    final deadline = DateTime.now().add(resumeStopDeadline);
     Duration remaining() {
       final left = deadline.difference(DateTime.now());
       return left > Duration.zero ? left : Duration.zero;
@@ -781,8 +788,13 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
         link = await opening.timeout(remaining());
       } on TimeoutException {
         // A link that opens after the deadline is nobody's: close it.
+        // Its handshake claimed the outgoing owner after disconnect()
+        // already released it; release again or it stays stuck.
         unawaited(
-          opening.then<void>((late) => late.close(), onError: (Object _) {}),
+          opening.then<void>((late) {
+            _service.releaseOutgoingSession(peer);
+            return late.close();
+          }, onError: (Object _) {}),
         );
         rethrow;
       }

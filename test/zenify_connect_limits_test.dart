@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:audio_service/audio_service.dart'
+    show MediaItem;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
@@ -18,9 +20,26 @@ const _receiverId = 'BBBBBBBBBBBBBBBBBBBBBB';
 const _senderId = 'CCCCCCCCCCCCCCCCCCCCCC';
 final _pairKey = base64UrlEncode(List.filled(32, 7));
 
-class _Receiver implements ZenifyConnectReceiver {
+class _Receiver
+    implements
+        ZenifyConnectOptionsReceiver,
+        ZenifyConnectSleepReceiver,
+        ZenifyConnectQueueReceiver,
+        ZenifyConnectVolumeReceiver {
   final commands = <ZenifyConnectCommand>[];
+  final positions = <Duration?>[];
   var plays = 0;
+  ZenifyConnectPlaybackOptions? playOptions;
+  ZenifyConnectPlaybackOptions? options;
+  double? volume;
+  bool? sleepAtTrackEnd;
+  List<Map<String, dynamic>>? syncedQueue;
+  int? syncedIndex;
+  int? syncedPreviousIndex;
+
+  /// Holds play() open so a handoff can be cancelled mid-load.
+  Completer<void>? playGate;
+  final playStarted = Completer<void>();
 
   @override
   Future<ZenifyConnectState> play({
@@ -30,8 +49,12 @@ class _Receiver implements ZenifyConnectReceiver {
     required bool playing,
     required bool updating,
     required bool Function() stillValid,
+    ZenifyConnectPlaybackOptions? options,
   }) async {
     plays++;
+    playOptions = options;
+    if (!playStarted.isCompleted) playStarted.complete();
+    await playGate?.future;
     return state();
   }
 
@@ -42,17 +65,63 @@ class _Receiver implements ZenifyConnectReceiver {
     required bool Function() stillValid,
   }) async {
     commands.add(command);
+    positions.add(position);
     return state();
   }
 
   @override
-  ZenifyConnectState state() => const ZenifyConnectState(
+  ZenifyConnectState state() => ZenifyConnectState(
     index: 0,
-    position: Duration(seconds: 5),
-    duration: Duration(minutes: 3),
+    position: const Duration(seconds: 5),
+    duration: const Duration(minutes: 3),
     playing: true,
     ytid: 'video000001',
+    speed: options?.speed,
+    volume: volume,
   );
+
+  @override
+  Future<ZenifyConnectState> setPlaybackOptions(
+    ZenifyConnectPlaybackOptions options, {
+    required bool Function() stillValid,
+  }) async {
+    this.options = options;
+    return state();
+  }
+
+  @override
+  void releasePlaybackOptions() {}
+
+  @override
+  ZenifyConnectState setSleepAtTrackEnd(
+    bool enabled, {
+    required bool Function() stillValid,
+  }) {
+    sleepAtTrackEnd = enabled;
+    return state();
+  }
+
+  @override
+  ZenifyConnectState syncQueue({
+    required List<Map<String, dynamic>> queue,
+    required int index,
+    required int previousIndex,
+    required bool Function() stillValid,
+  }) {
+    syncedQueue = queue;
+    syncedIndex = index;
+    syncedPreviousIndex = previousIndex;
+    return state();
+  }
+
+  @override
+  Future<ZenifyConnectState> setVolume(
+    double volume, {
+    required bool Function() stillValid,
+  }) async {
+    this.volume = volume;
+    return state();
+  }
 }
 
 Future<Map<String, dynamic>> _seal(
@@ -88,27 +157,82 @@ Future<Map<String, dynamic>> _open(
 }
 
 /// A receiver that only completes the WebSocket upgrade and records the
-/// frames it gets; the encrypted payloads are never answered.
+/// frames it gets; the encrypted payloads are never answered unless
+/// [answerPlay] is set, which replies to a play frame so the session
+/// counts as loaded.
 class _FakeWsReceiver {
   HttpServer? _server;
   WebSocket? socket;
   int requests = 0;
+  int closes = 0;
+  bool answerPlay = false;
   final frames = <dynamic>[];
   Future<void> Function(int request)? beforeUpgrade;
+  void Function(int closes)? onClose;
 
   int get port => _server!.port;
 
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0)
       ..listen((request) async {
-      final number = ++requests;
-      await beforeUpgrade?.call(number);
-      try {
-        socket = await WebSocketTransformer.upgrade(request)
-          ..listen(frames.add, onError: (_) {}, onDone: () {});
-      } on Object {
-        // The client may have given up while the upgrade was held.
-      }
+        final number = ++requests;
+        final authorization =
+            request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+        await beforeUpgrade?.call(number);
+        try {
+          final upgraded = await WebSocketTransformer.upgrade(request);
+          socket = upgraded;
+          var outSeq = 0;
+          upgraded.listen(
+            (frame) async {
+              frames.add(frame);
+              if (!answerPlay || frame is! String) return;
+              final envelope = jsonDecode(
+                utf8.decode(
+                  base64Url.decode(
+                    base64Url.normalize(
+                      authorization.substring('ZenifyConnect '.length),
+                    ),
+                  ),
+                ),
+              ) as Map<String, dynamic>;
+              final opened = await _open(
+                _pairKey,
+                envelope['payload'] as Map<String, dynamic>,
+                'zenify-connect-v1|/remote/ws|$_senderId|$_receiverId'
+                '|${envelope['epoch']}|request',
+              );
+              final session = opened['id'] as String;
+              final outer = jsonDecode(frame) as Map<String, dynamic>;
+              final message = await _open(
+                _pairKey,
+                outer['box'] as Map<String, dynamic>,
+                'zenify-connect-v1|ws|$session|c2s|${outer['seq']}',
+              );
+              if (message['type'] != 'play') return;
+              final queue = (message['queue'] as List)
+                  .cast<Map<String, dynamic>>();
+              final index = message['index'] as int;
+              final box = await _seal(_pairKey, {
+                'type': 'reply',
+                'reqId': message['reqId'],
+                'ok': true,
+                'state': {
+                  'index': index,
+                  'position': message['position'],
+                  'duration': 180000,
+                  'playing': message['playing'],
+                  'ytid': queue[index]['ytid'],
+                },
+              }, 'zenify-connect-v1|ws|$session|s2c|${outSeq++}');
+              upgraded.add(jsonEncode({'seq': outSeq - 1, 'box': box}));
+            },
+            onError: (_) {},
+            onDone: () => onClose?.call(++closes),
+          );
+        } on Object {
+          // The client may have given up while the upgrade was held.
+        }
       });
   }
 
@@ -233,6 +357,19 @@ void main() {
     expect(clear['id'], nonce);
     return (status, clear);
   }
+
+  var nonceSeq = 0;
+  String nonce() => (++nonceSeq).toString().padLeft(22, '0');
+
+  Map<String, dynamic> playPayload({bool updating = false}) => {
+    'queue': [
+      {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
+    ],
+    'index': 0,
+    'position': 0,
+    'playing': true,
+    'updating': updating,
+  };
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('zenify-connect-limits');
@@ -577,6 +714,59 @@ void main() {
     expect(service.hasOutgoingSession, isFalse);
   });
 
+  test(
+    'K-N5: a resume link opening after the stop deadline frees the owner',
+    () async {
+      final receiver = _FakeWsReceiver()..answerPlay = true;
+      await receiver.start();
+      addTearDown(receiver.close);
+      final resumeSeen = Completer<void>();
+      receiver.beforeUpgrade = (request) async {
+        if (request == 2) {
+          if (!resumeSeen.isCompleted) resumeSeen.complete();
+          // Slower than the session's stop deadline below: the link
+          // only opens after disconnect() has given up on it.
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
+      };
+      final lateClosed = Completer<void>();
+      receiver.onClose = (closes) {
+        if (closes == 2 && !lateClosed.isCompleted) lateClosed.complete();
+      };
+      final peer = await startController(receiver.port);
+      final session = ZenifyConnectCastSession(
+        peer,
+        service,
+        onEntryChanged: (_, _) {},
+        resumeStopDeadline: const Duration(milliseconds: 200),
+      );
+      addTearDown(session.dispose);
+      await session.connect();
+      const song = MediaItem(
+        id: 'entry-1',
+        title: 'Song',
+        extras: {'ytid': 'abcdefghijk'},
+      );
+      await session.loadQueue([song], song, from: Duration.zero, playing: true);
+      expect(service.hasOutgoingSession, isTrue);
+
+      // The link drops while the receiver keeps playing; stopping now
+      // needs a resume link, which the slow network delivers late.
+      await receiver.socket!.close();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await session.disconnect();
+      await resumeSeen.future;
+      expect(service.hasOutgoingSession, isFalse);
+
+      // The late handshake claims the outgoing owner after the
+      // disconnect already released it; closing that link must
+      // release it again or the device stays busy until restart.
+      await lateClosed.future.timeout(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(service.hasOutgoingSession, isFalse);
+    },
+  );
+
   test('K4: refreshPeerOnce retargets the pinned outgoing peer', () async {
     final oldReceiver = _FakeWsReceiver();
     await oldReceiver.start();
@@ -697,22 +887,15 @@ void main() {
   test('HTTP control stop ends the incoming session', () async {
     final receiver = _Receiver();
     await start(receiver: receiver);
-    final (playStatus, _) = await signed('/remote/play', {
-      'queue': [
-        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
-      ],
-      'index': 0,
-      'position': 0,
-      'playing': true,
-      'updating': false,
-    }, 'HHHHHHHHHHHHHHHHHHHHHH');
+    final (playStatus, _) =
+        await signed('/remote/play', playPayload(), nonce());
     expect(playStatus, HttpStatus.ok);
     expect(receiver.plays, 1);
     expect(service.hasIncomingSession, isTrue);
 
     final (status, reply) = await signed('/remote/control', {
       'command': 'stop',
-    }, 'IIIIIIIIIIIIIIIIIIIIII');
+    }, nonce());
     expect(status, HttpStatus.ok, reason: '$reply');
     expect(receiver.commands, [ZenifyConnectCommand.stop]);
     expect(service.hasIncomingSession, isFalse);
@@ -727,15 +910,8 @@ void main() {
         if (!swappedTo.isCompleted) swappedTo.complete(peer);
       },
     );
-    final (playStatus, _) = await signed('/remote/play', {
-      'queue': [
-        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
-      ],
-      'index': 0,
-      'position': 0,
-      'playing': true,
-      'updating': false,
-    }, 'JJJJJJJJJJJJJJJJJJJJJJ');
+    final (playStatus, _) =
+        await signed('/remote/play', playPayload(), nonce());
     expect(playStatus, HttpStatus.ok);
     expect(service.hasIncomingSession, isTrue);
 
@@ -743,7 +919,7 @@ void main() {
       'command': 'swap',
       'port': 45678,
       'epoch': 'AAAAAAAAAAAAAAAAAAAAAA',
-    }, 'KKKKKKKKKKKKKKKKKKKKKK');
+    }, nonce());
     expect(status, HttpStatus.ok, reason: '$reply');
     final peer = await swappedTo.future.timeout(const Duration(seconds: 5));
     expect(peer.id, _senderId);
