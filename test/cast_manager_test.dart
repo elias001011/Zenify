@@ -22,6 +22,13 @@ class _TrackingAudioHandler extends MusifyAudioHandler {
   int nextRequests = 0;
   int playRequests = 0;
   bool continuePlayback = false;
+  final seeks = <Duration>[];
+
+  @override
+  Future<void> seek(Duration position) async {
+    seeks.add(position);
+    await super.seek(position);
+  }
 
   @override
   Future<void> skipToNext({bool playWhenReady = true}) async {
@@ -36,6 +43,71 @@ class _TrackingAudioHandler extends MusifyAudioHandler {
     playRequests++;
     if (!continuePlayback) await super.play();
   }
+}
+
+/// A DLNA receiver that answers every action, reports itself playing at
+/// 0:05 of 0:30, and lets a test intercept actions before the reply.
+/// [onAction] returns true when it already answered the request.
+class _DlnaFake {
+  _DlnaFake._(this.server);
+
+  final HttpServer server;
+  final requests = <String>[];
+  Future<bool> Function(String action, HttpRequest request)? onAction;
+
+  CastDevice get device => CastDevice(
+    id: 'dlna-fake',
+    name: 'DLNA receiver',
+    protocol: CastProtocol.dlna,
+    address: server.address,
+    port: server.port,
+    metadata: {
+      'avTransportControlUrl':
+          'http://${server.address.address}:${server.port}/control',
+    },
+  );
+
+  int get loads => requests.where((r) => r == 'SetAVTransportURI').length;
+
+  static Future<_DlnaFake> start() async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final fake = _DlnaFake._(server);
+    server.listen((request) async {
+      final action =
+          request.headers
+              .value('soapaction')
+              ?.split('#')
+              .last
+              .replaceAll('"', '') ??
+          '';
+      fake.requests.add(action);
+      await request.drain<void>();
+      if (await fake.onAction?.call(action, request) ?? false) return;
+      request.response.headers.contentType = ContentType('text', 'xml');
+      final reply = switch (action) {
+        'GetPositionInfo' =>
+          '<TrackDuration>00:00:30</TrackDuration><RelTime>00:00:05</RelTime>',
+        'GetTransportInfo' =>
+          '<CurrentTransportState>PLAYING</CurrentTransportState>',
+        _ => '',
+      };
+      request.response.write('<Envelope><Body>$reply</Body></Envelope>');
+      await request.response.close();
+    });
+    return fake;
+  }
+
+  Future<void> close() => server.close(force: true);
+}
+
+/// A downloaded track the receiver can be handed without the network.
+Future<File> _downloadedTrack(Directory directory, String trackId) async {
+  final track = await File('${directory.path}/audio.m4a')
+      .writeAsString('track');
+  userOfflineSongs.value = [
+    {'ytid': trackId, 'audioPath': track.path},
+  ];
+  return track;
 }
 
 void main() {
@@ -598,6 +670,106 @@ void main() {
     expect(CastManager.hasActiveSession, isFalse);
     expect(handler.playRequests, 1);
     heldLoads[1].complete();
+  });
+
+  test('a DLNA receiver that vanishes is released on pause', () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_a1');
+    const trackId = 'dQw4w9WgXcQ';
+    await _downloadedTrack(directory, trackId);
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry',
+        title: 'Track',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    final fake = await _DlnaFake.start();
+    addTearDown(() async {
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    await handler.playbackState
+        .firstWhere((state) => state.playing)
+        .timeout(const Duration(seconds: 3));
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (cast.position.value != const Duration(seconds: 5) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(cast.position.value, const Duration(seconds: 5));
+    // The TV is switched off: nothing answers on that address any more.
+    await fake.close();
+    await handler.pause().timeout(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(CastManager.activeDevice.value, isNull);
+    expect(handler.playbackState.value.playing, isFalse);
+    // Local playback stays paused where the TV left the song.
+    expect(handler.seeks, contains(const Duration(seconds: 5)));
+    expect(handler.playRequests, 0);
+  });
+
+  test('stopping a slow receiver restores the local position first', () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_a1b');
+    const trackId = 'dQw4w9WgXcQ';
+    await _downloadedTrack(directory, trackId);
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry',
+        title: 'Track',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    final fake = await _DlnaFake.start();
+    final stopReceived = Completer<void>();
+    final releaseStop = Completer<void>();
+    fake.onAction = (action, request) async {
+      if (action != 'Stop') return false;
+      if (!stopReceived.isCompleted) stopReceived.complete();
+      await releaseStop.future;
+      return false;
+    };
+    addTearDown(() async {
+      if (!releaseStop.isCompleted) releaseStop.complete();
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    // Wait for a poll to report the receiver at 0:05.
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (cast.position.value != const Duration(seconds: 5) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(cast.position.value, const Duration(seconds: 5));
+
+    final stopping = cast.disconnect();
+    await stopReceived.future.timeout(const Duration(seconds: 3));
+    // The receiver is still answering Stop, but the local position must
+    // already be where the TV left it.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(handler.seeks, contains(const Duration(seconds: 5)));
+    releaseStop.complete();
+    await stopping.timeout(const Duration(seconds: 3));
+    expect(CastManager.hasActiveSession, isFalse);
   });
 
   test('live media is refused before connecting to a receiver', () async {

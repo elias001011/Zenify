@@ -25,6 +25,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:musify/constants/clients.dart' show streamPlaybackHeaders;
 import 'package:musify/main.dart' show audioHandler, logger;
 import 'package:musify/services/common_services.dart';
@@ -1132,7 +1133,27 @@ class CastManager {
       }
     } catch (e, stackTrace) {
       logger.log('Cast play/pause failed', error: e, stackTrace: stackTrace);
+      _releaseIfReceiverGone(session, e);
     }
+  }
+
+  /// A DLNA receiver never reports itself disconnected: its polling errors
+  /// are swallowed inside dart_cast, so a TV that is switched off or leaves
+  /// the Wi-Fi would leave Zenify "playing" to nothing, with every control
+  /// failing into the log. A network error on a command is the sign it is
+  /// gone; hand the song back to this device, paused where it left it,
+  /// like a Chromecast dropping its session. Connect keeps its own
+  /// reconnection, so it is left alone.
+  void _releaseIfReceiverGone(CastSession session, Object error) {
+    if (session is ZenifyConnectCastSession || !identical(session, _session)) {
+      return;
+    }
+    if (error is! SocketException &&
+        error is! TimeoutException &&
+        error is! http.ClientException) {
+      return;
+    }
+    unawaited(_release(resume: true));
   }
 
   Future<void> setConnectPlaybackOptions({
@@ -1182,6 +1203,7 @@ class CastManager {
       if (identical(session, _session) && !_loadingMedia) _lastProgress = to;
     } catch (e, stackTrace) {
       logger.log('Cast seek failed', error: e, stackTrace: stackTrace);
+      _releaseIfReceiverGone(session, e);
     }
   }
 
@@ -1222,6 +1244,22 @@ class CastManager {
       await Future.wait(
         subscriptions.map((subscription) => subscription.cancel()),
       );
+      bool resumeApplies() =>
+          resume &&
+          generation == _generation &&
+          itemId != null &&
+          audioHandler.mediaItem.value?.id == itemId;
+      // The local position does not depend on the receiver: restore it
+      // before closing, or a receiver that is gone makes the song jump to
+      // where it left it only after its Stop times out, seconds after the
+      // user may already have pressed play here.
+      var restoredLocally = false;
+      if (resumeApplies() &&
+          session is! ZenifyConnectCastSession &&
+          left > Duration.zero) {
+        restoredLocally = true;
+        await audioHandler.seek(left);
+      }
       // Wait only for the remainder of the already bounded load before Stop.
       // The UI can detach immediately, but a new receiver must not be affected
       // by the previous load or a Stop still in flight.
@@ -1231,13 +1269,10 @@ class CastManager {
         await loading;
       }
       await _closeSession(session, stopPlayback: stopPlayback);
-      if (resume &&
-          generation == _generation &&
-          itemId != null &&
-          audioHandler.mediaItem.value?.id == itemId) {
+      if (resumeApplies()) {
         if (session is ZenifyConnectCastSession) {
-          await audioHandler.saveZenifyConnectPosition(itemId, left);
-        } else if (left > Duration.zero) {
+          await audioHandler.saveZenifyConnectPosition(itemId!, left);
+        } else if (!restoredLocally && left > Duration.zero) {
           await audioHandler.seek(left);
         }
       }
