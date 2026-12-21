@@ -49,6 +49,25 @@ void main() {
     expect(summary.isEmpty, isFalse);
   });
 
+  test('artist order follows the annual recap when given', () {
+    // Alpha wins on plays alone; the recap ranks Beta first, and the
+    // Wrapped must not contradict it. Plays shown stay the Wrapped's.
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(10800, [
+          song('a', 'Alpha', plays: 40, seconds: 7200),
+          song('b', 'Beta', plays: 20, seconds: 3600),
+          song('c', 'Gamma', plays: 30, seconds: 900),
+        ]),
+      },
+      2026,
+      artistOrder: ['beta', 'Alpha'],
+    );
+
+    expect(summary.topArtists.map((a) => a.name), ['Beta', 'Alpha', 'Gamma']);
+    expect(summary.topArtists.map((a) => a.plays), [20, 40, 30]);
+  });
+
   test('is empty without ranked songs', () {
     final summary = buildWrappedSummary({'2026-03': month(30, [])}, 2026);
     expect(summary.isEmpty, isTrue);

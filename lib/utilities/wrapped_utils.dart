@@ -100,6 +100,11 @@ WrappedSummary buildWrappedSummary(
   Map<String, dynamic> months,
   int year, {
   int limit = wrappedTopLimit,
+
+  /// Artist names in the annual recap's order. When given, the Wrapped
+  /// follows it instead of ranking by plays, so the two never disagree
+  /// on the most listened artist; plays shown stay the Wrapped's own.
+  List<String> artistOrder = const [],
 }) {
   final artists = <String, WrappedArtistStat>{};
   final topSongByMonth = <int, WrappedSongStat>{};
@@ -143,8 +148,16 @@ WrappedSummary buildWrappedSummary(
     }
   }
 
+  final order = {
+    for (var i = 0; i < artistOrder.length; i++)
+      artistOrder[i].trim().toLowerCase(): i,
+  };
   final rankedArtists = artists.values.toList()
     ..sort((a, b) {
+      final byOrder = (order[a.name.toLowerCase()] ?? order.length).compareTo(
+        order[b.name.toLowerCase()] ?? order.length,
+      );
+      if (byOrder != 0) return byOrder;
       final byPlays = b.plays.compareTo(a.plays);
       return byPlays != 0 ? byPlays : b.seconds.compareTo(a.seconds);
     });

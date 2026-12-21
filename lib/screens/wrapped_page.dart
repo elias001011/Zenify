@@ -72,6 +72,10 @@ class _WrappedPageState extends State<WrappedPage> {
   late final WrappedSummary _summary = buildWrappedSummary(
     listeningStatsService.yearMonths,
     listeningStatsService.year,
+    artistOrder: [
+      for (final artist in listeningStatsService.yearTopArtists())
+        artist.name,
+    ],
   );
   final _pageController = PageController();
   final List<GlobalKey> _cardKeys = List.generate(7, (_) => GlobalKey());
