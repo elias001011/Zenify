@@ -4141,7 +4141,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               : Duration.zero,
           hasPrevious: hasPrevious,
         )) {
-      await playAgain();
+      await playAgain(playWhenReady: playWhenReady);
       return;
     }
     try {
@@ -4177,15 +4177,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       ? playAgain()
       : skipToNext();
 
-  Future<void> playAgain() {
+  Future<void> playAgain({bool playWhenReady = true}) {
     beginPlaybackRequest();
     if (CastManager.activeSession case final cast?) {
-      return cast.castCurrent(from: Duration.zero, playWhenReady: true);
+      return cast.castCurrent(
+        from: Duration.zero,
+        playWhenReady: playWhenReady,
+      );
     }
-    return _repeatCurrentSong();
+    return _repeatCurrentSong(playWhenReady: playWhenReady);
   }
 
-  Future<void> _repeatCurrentSong() async {
+  Future<void> _repeatCurrentSong({bool playWhenReady = true}) async {
     if (_reloadOnPlay ||
         _resumeEntryId != null ||
         audioPlayer.audioSource == null) {
@@ -4193,7 +4196,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _resumeEntryId = null;
       _resumePosition = null;
       if (_hasCurrentQueueIndex) {
-        await _playFromQueue(_currentQueueIndex);
+        await _playFromQueue(_currentQueueIndex, playWhenReady: playWhenReady);
       }
       return;
     }

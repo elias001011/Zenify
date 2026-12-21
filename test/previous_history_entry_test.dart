@@ -196,6 +196,42 @@ void main() {
     await settle();
   }
 
+  /// A new handler over a saved queue, as when the app reopens paused on
+  /// the song it stopped at.
+  Future<void> restoreQueue({
+    int index = 1,
+    Duration position = const Duration(seconds: 30),
+    int duration = 60,
+  }) async {
+    await handler.persistPlaybackState();
+    await handler.stop();
+    await handler.audioPlayer.dispose();
+    final box = Hive.box('userNoBackup');
+    await box.clear();
+    await box.put('playbackQueue', {
+      'version': 1,
+      'songs': [
+        for (final song in _songs)
+          {
+            'ytid': song['ytid'],
+            'queueEntryId': 'entry-${song['ytid']}',
+            'title': song['title'],
+            'artist': song['artist'],
+            'duration': duration,
+          },
+      ],
+      'index': index,
+      'keepGoing': false,
+    });
+    await box.put('playbackQueuePosition', {
+      'entry': 'entry-${_songs[index]['ytid']}',
+      'ms': position.inMilliseconds,
+    });
+    audioHandler = handler = MusifyAudioHandler();
+    await handler.audioPlayer.setSpeed(0.001);
+    await settle();
+  }
+
   test(
     'previous from the history gives the song a new queue entry id',
     () async {
@@ -238,6 +274,28 @@ void main() {
       expect(handler.currentQueueIndex, 0);
       expect(handler.currentSong?['ytid'], 'aaa');
       expect(handler.audioPlayer.playing, isTrue);
+    },
+  );
+
+  test(
+    'previous restarting a restored song keeps it paused when asked',
+    () async {
+      await restoreQueue();
+      expect(handler.currentQueueIndex, 1);
+      expect(handler.audioPlayer.playing, isFalse);
+
+      // The Linux media panel passes playWhenReady: false while paused.
+      // At 0:30 into the song, previous restarts it instead of stepping
+      // back, and the restart must not start playing.
+      await handler.skipToPrevious(playWhenReady: false);
+      await settle();
+
+      expect(handler.currentQueueIndex, 1);
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(
+        handler.audioPlayer.position,
+        lessThan(const Duration(seconds: 1)),
+      );
     },
   );
 

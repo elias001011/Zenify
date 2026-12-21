@@ -19,7 +19,8 @@ class _Handler extends MusifyAudioHandler {
   final calls = <String>[];
 
   @override
-  Future<void> playAgain() async => calls.add('playAgain');
+  Future<void> playAgain({bool playWhenReady = true}) async =>
+      calls.add('playAgain');
 
   @override
   Future<void> skipToNext({bool playWhenReady = true}) async =>
