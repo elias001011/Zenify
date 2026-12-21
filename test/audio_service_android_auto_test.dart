@@ -4,8 +4,7 @@ import 'dart:ui' show Locale;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/services/audio_service_android_auto.dart';
-import 'package:musify/services/common_services.dart'
-    show userLikedSongsList;
+import 'package:musify/services/common_services.dart' show userLikedSongsList;
 import 'package:musify/services/settings_manager.dart' show languageSetting;
 
 import 'support/app_harness.dart';

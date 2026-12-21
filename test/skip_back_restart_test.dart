@@ -8,10 +8,7 @@ void main() {
   group('skipBackRestartsSong', () {
     test('a press right at the start steps back a song', () {
       expect(
-        skipBackRestartsSong(
-          position: Duration.zero,
-          hasPrevious: true,
-        ),
+        skipBackRestartsSong(position: Duration.zero, hasPrevious: true),
         isFalse,
       );
       expect(
@@ -42,10 +39,7 @@ void main() {
 
     test('the first song of a queue restarts whenever back is pressed', () {
       expect(
-        skipBackRestartsSong(
-          position: Duration.zero,
-          hasPrevious: false,
-        ),
+        skipBackRestartsSong(position: Duration.zero, hasPrevious: false),
         isTrue,
       );
     });
