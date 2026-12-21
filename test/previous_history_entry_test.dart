@@ -22,6 +22,10 @@ class _Platform extends JustAudioPlatform {
   _Player? current;
   Duration songLength = const Duration(seconds: 60);
 
+  /// Holds the next load until [heldLoad] completes, as a slow stream would.
+  bool holdNextLoad = false;
+  Completer<void>? heldLoad;
+
   List<double> get volumes => log.whereType<double>().toList();
   double get lastVolume => volumes.last;
 
@@ -68,6 +72,10 @@ class _Player extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    if (platform.holdNextLoad) {
+      platform.holdNextLoad = false;
+      await (platform.heldLoad = Completer<void>()).future;
+    }
     emit(
       request.initialPosition ?? Duration.zero,
       ProcessingStateMessage.ready,
@@ -205,6 +213,31 @@ void main() {
         ids.length,
         reason: 'duplicate queue entry ids',
       );
+    },
+  );
+
+  test(
+    'previous while the next song loads goes back to the one playing',
+    () async {
+      await startSong(0);
+      await at(30);
+
+      // Next is tapped by mistake; its load is still in flight, and the
+      // player still holds the first song at 0:30.
+      platform.holdNextLoad = true;
+      final next = handler.skipToNext();
+      await settle();
+      expect(handler.currentQueueIndex, 1);
+
+      await handler.skipToPrevious();
+      await settle();
+      platform.heldLoad!.complete();
+      await next;
+      await settle();
+
+      expect(handler.currentQueueIndex, 0);
+      expect(handler.currentSong?['ytid'], 'aaa');
+      expect(handler.audioPlayer.playing, isTrue);
     },
   );
 

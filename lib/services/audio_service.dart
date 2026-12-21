@@ -4123,11 +4123,22 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     beginPlaybackRequest();
     if (_playsRadio) return _skipRadio(-1);
     // Back a few seconds into a song means "play this again", not "play
-    // the one before". A live stream has no start to go back to.
-    if (currentSong != null &&
+    // the one before". A live stream has no start to go back to. While the
+    // next song loads (or after one failed to), the position still belongs
+    // to the song before it: restarting then would restart that one out of
+    // sight and let the loading song play anyway, so the press steps back.
+    final positionIsCurrent =
+        _currentLoadingIndex < 0 &&
+        (_resumeEntryId != null ||
+            CastManager.hasActiveSession ||
+            _playerSourceMatchesCurrentSong());
+    if (_currentLoadingIndex < 0 &&
+        currentSong != null &&
         mediaItem.valueOrNull?.extras?['isLive'] != true &&
         skipBackRestartsSong(
-          position: currentPositionData.position,
+          position: positionIsCurrent
+              ? currentPositionData.position
+              : Duration.zero,
           hasPrevious: hasPrevious,
         )) {
       await playAgain();
