@@ -156,6 +156,12 @@ class _Player extends AudioPlayerPlatform {
 
 Duration _s(num seconds) => Duration(microseconds: (seconds * 1e6).round());
 
+/// The player's clock creeps even at a thousandth of the speed.
+Matcher closeToDuration(Duration expected) => predicate<Duration>(
+  (actual) => (actual - expected).abs() < const Duration(seconds: 1),
+  'within a second of $expected',
+);
+
 final _songs = [
   for (final id in ['aaa', 'bbb', 'ccc'])
     {'ytid': id, 'title': 'Song $id', 'artist': 'Artist', 'duration': 60},
@@ -406,6 +412,76 @@ void main() {
       expect(platform.seeks.last.position, const Duration(seconds: 80));
     });
 
+    test(
+      'system controls see and seek whole-song time, the bar clip time',
+      () async {
+        // Second song in the queue, so previous has somewhere to step
+        // back to. SponsorBlock cut 1:00-1:30 out of its 5:00: at 2:30
+        // of the song the player reports 1:00, inside the second clip.
+        await startSong(1);
+        platform.songLength = const Duration(seconds: 300);
+        const item = MediaItem(
+          id: 'entry-bbb',
+          title: 'Song bbb',
+          extras: {'ytid': 'bbb'},
+        );
+        final child = AudioSource.uri(
+          Uri.parse('http://127.0.0.1/bbb.mp3'),
+          tag: item,
+        );
+        await handler.audioPlayer.setAudioSources(
+          [
+            ClippingAudioSource(
+              child: child,
+              start: Duration.zero,
+              end: const Duration(seconds: 60),
+              tag: item,
+            ),
+            ClippingAudioSource(
+              child: child,
+              start: const Duration(seconds: 90),
+              tag: item,
+            ),
+          ],
+          initialIndex: 1,
+          initialPosition: const Duration(seconds: 60),
+        );
+        platform.emit(const Duration(seconds: 60), currentIndex: 1);
+        await settle();
+
+        // The bar keeps the clip's scale; the notification, lock screen
+        // and MPRIS get the whole song's, against its whole duration.
+        expect(handler.currentPositionData.position, closeToDuration(_s(60)));
+        // Synced lyrics read the same snapshot in whole-song time.
+        expect(
+          handler.currentPositionData.wholeSongPosition,
+          closeToDuration(_s(150)),
+        );
+        expect(
+          handler.playbackState.value.updatePosition,
+          closeToDuration(_s(150)),
+        );
+
+        // Dragging the system seek bar to 4:00 lands at 4:00 of the
+        // song (2:30 into the second clip), not 5:30.
+        await handler.seek(const Duration(seconds: 240));
+        await settle();
+        expect(platform.seeks.last.index, 1);
+        expect(platform.seeks.last.position, const Duration(seconds: 150));
+
+        // Just past the cut the clip is only 0:02 in, but the song is
+        // 1:32 in: previous restarts it instead of stepping back.
+        platform.emit(const Duration(seconds: 2), currentIndex: 1);
+        await settle();
+        platform.seeks.clear();
+        await handler.skipToPrevious();
+        await settle();
+        expect(handler.currentQueueIndex, 1);
+        expect(platform.seeks.last.index, 0);
+        expect(platform.seeks.last.position, Duration.zero);
+      },
+    );
+
     test('a restored position lands in its clip', () async {
       final directory = await Directory.systemTemp.createTemp('zenify_p3');
       addTearDown(() => directory.delete(recursive: true));
@@ -437,7 +513,7 @@ void main() {
 
       // Dragging the bar before Play seeks inside that clip: 0:30 on the
       // bar is 2:00 into the whole song, which is what gets saved.
-      await handler.seek(const Duration(seconds: 30));
+      await handler.seekDisplayed(const Duration(seconds: 30));
       await settle();
       expect(handler.currentPositionData.position, const Duration(seconds: 30));
       final saved = Hive.box('userNoBackup').get('playbackQueuePosition');

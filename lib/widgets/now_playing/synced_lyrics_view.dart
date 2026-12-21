@@ -67,7 +67,10 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   List<ValueNotifier<_Place>> _places = const [];
   var _activeIndex = -1;
   bool? _pendingScrollAnimation;
+  // Whole-song time: lyric timestamps are the song's, while the bar
+  // shows a SponsorBlock clip's own scale.
   Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
   Duration _offset = Duration.zero;
   Size? _viewportSize;
   DateTime _autoScrollResumesAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -78,11 +81,13 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
   void initState() {
     super.initState();
     _prepareLines();
-    _position = audioHandler.currentPositionData.position;
+    _position = audioHandler.currentPositionData.wholeSongPosition;
+    _duration = audioHandler.currentPositionData.wholeSongDuration;
     _setActiveIndex(_computeActiveIndex());
     _updateProgress();
     _positionSubscription = audioHandler.positionDataStream.listen((data) {
-      _position = data.position;
+      _position = data.wholeSongPosition;
+      _duration = data.wholeSongDuration;
       _refreshActiveLine();
       _updateProgress();
     });
@@ -120,7 +125,7 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
     final start = _lines[_activeIndex].start;
     final end = _activeIndex + 1 < _lines.length
         ? _lines[_activeIndex + 1].start
-        : audioHandler.currentPositionData.duration;
+        : _duration;
     final span = (end - start).inMilliseconds;
     _progress.value = span <= 0
         ? 1
@@ -202,7 +207,9 @@ class _SyncedLyricsViewState extends State<SyncedLyricsView> {
 
   void _seekToLine(LyricLine line) {
     final target = line.start - _offset;
-    unawaited(audioHandler.seek(target.isNegative ? Duration.zero : target));
+    unawaited(
+      audioHandler.seekWholeSong(target.isNegative ? Duration.zero : target),
+    );
     _autoScrollResumesAt = DateTime.fromMillisecondsSinceEpoch(0);
   }
 

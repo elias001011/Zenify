@@ -390,6 +390,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
                 _resumePosition == null ? position : _displayedResumePosition,
                 bufferedPosition,
                 _displayedDuration(duration),
+                wholeSongPosition:
+                    _resumePosition ?? _wholeSongPosition(position),
+                wholeSongDuration: wholeSongDuration,
               ),
         ),
         // A seek in a restored song that has not loaded moves no player stream.
@@ -517,6 +520,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// own length, so the known track length wins, and a clip that runs
   /// to the end of the song proves at least its own end.
   Duration get wholeSongDuration {
+    // A restored song has not loaded: the player still holds whatever
+    // played before it, so only the track's own length counts.
+    if (_resumePosition != null) {
+      return mediaItem.valueOrNull?.duration ??
+          readMediaDuration(currentSong?['duration']) ??
+          Duration.zero;
+    }
     final source = audioPlayer.sequenceState.currentSource;
     if (source is! ClippingAudioSource) {
       return _knownDuration(audioPlayer.duration);
@@ -533,6 +543,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     return whole;
   }
 
+  /// Where the song is in whole-song time, the receiver's included: the
+  /// scale the system controls publish against the whole duration the
+  /// media item carries, and the one their seeks come back in. The bar
+  /// keeps the clip's own scale instead.
+  Duration get systemPosition =>
+      CastManager.activeSession?.position.value ?? wholeSongPosition;
+
   /// Current snapshot, for listeners that subscribe while paused and would
   /// otherwise see nothing until the next position event.
   PositionData get currentPositionData =>
@@ -541,6 +558,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _position,
         audioPlayer.bufferedPosition,
         _displayedDuration(audioPlayer.duration),
+        wholeSongPosition: wholeSongPosition,
+        wholeSongDuration: wholeSongDuration,
       );
 
   // libmpv reports zero while a song opens, which put a restored position past the end.
@@ -1671,7 +1690,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     try {
       final now = DateTime.now();
       final cast = CastManager.activeSession;
-      final currentPosition = _position;
+      // Whole-song time, matching the duration the media item publishes:
+      // a clip position against it put the notification half a cut
+      // behind the song.
+      final currentPosition = systemPosition;
       final playerProcessingState = audioPlayer.processingState;
       final isPlaying =
           cast?.isPlaying ??
@@ -1683,7 +1705,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _processingStateMap[playerProcessingState] ??
           AudioProcessingState.idle;
       final bufferedPosition =
-          cast?.position.value ?? audioPlayer.bufferedPosition;
+          cast?.position.value ??
+          _resumePosition ??
+          _wholeSongPosition(audioPlayer.bufferedPosition);
       final speed = cast?.playbackSpeed ?? audioPlayer.speed;
 
       final shouldEmitProgressTick =
@@ -3450,14 +3474,21 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _updateSongFade();
   }
 
-  /// Seeks to [position] as the bar shows it.
+  /// Seeks to [position] in the whole song. This is the entry the system
+  /// controls call (notification, lock screen, Android Auto, MPRIS), and
+  /// the scale they were shown, so a SponsorBlock cut must not shift it.
   @override
-  Future<void> seek(Duration position) => _seek(position, wholeSong: false);
+  Future<void> seek(Duration position) => _seek(position, wholeSong: true);
 
   /// Seeks to [position] in the whole song, for the cast release handing
   /// back the receiver's time even while the bar shows a clip's scale.
   Future<void> seekWholeSong(Duration position) =>
       _seek(position, wholeSong: true);
+
+  /// Seeks to [position] as the bar shows it, inside the current
+  /// SponsorBlock clip.
+  Future<void> seekDisplayed(Duration position) =>
+      _seek(position, wholeSong: false);
 
   Future<void> _seek(Duration position, {required bool wholeSong}) async {
     if (CastManager.activeSession case final cast?) {
@@ -3502,10 +3533,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> fastForward() {
     if (_playsRadio) return Future.value();
-    final target = _position + const Duration(seconds: 15);
+    final target = systemPosition + const Duration(seconds: 15);
     final trackDuration =
-        CastManager.activeSession?.duration.value ?? audioPlayer.duration;
-    final clamped = (trackDuration != null && target > trackDuration)
+        CastManager.activeSession?.duration.value ?? wholeSongDuration;
+    final clamped = (trackDuration > Duration.zero && target > trackDuration)
         ? trackDuration
         : target;
     return seek(clamped);
@@ -3514,7 +3545,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> rewind() {
     if (_playsRadio) return Future.value();
-    final target = _position - const Duration(seconds: 15);
+    final target = systemPosition - const Duration(seconds: 15);
     final clamped = target < Duration.zero ? Duration.zero : target;
     return seek(clamped);
   }
@@ -4345,9 +4376,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         currentSong != null &&
         mediaItem.valueOrNull?.extras?['isLive'] != true &&
         skipBackRestartsSong(
-          position: positionIsCurrent
-              ? currentPositionData.position
-              : Duration.zero,
+          // Whole-song time: just past a SponsorBlock cut the clip is
+          // seconds in while the song is minutes in, and previous still
+          // means "play this again" there.
+          position: positionIsCurrent ? systemPosition : Duration.zero,
           hasPrevious: hasPrevious,
         )) {
       await playAgain(playWhenReady: playWhenReady);

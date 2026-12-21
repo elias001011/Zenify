@@ -716,7 +716,7 @@ Future<String?> initialisation() async {
         ]),
         canGoPrevious: () => audioHandler.canSkipToPrevious,
         raise: DesktopWindow.raise,
-        position: () => audioHandler.currentPositionData.position,
+        position: () => audioHandler.systemPosition,
         onError: (error, stackTrace) => logger.log(
           'Linux media controls error',
           error: error,

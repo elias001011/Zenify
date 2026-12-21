@@ -105,7 +105,7 @@ class _PositionSliderState extends State<PositionSlider> {
                 });
               },
               onChangeEnd: (value) {
-                audioHandler.seek(Duration(seconds: value.toInt()));
+                audioHandler.seekDisplayed(Duration(seconds: value.toInt()));
                 setState(() {
                   _isDragging = false;
                 });

@@ -20,8 +20,23 @@
  */
 
 class PositionData {
-  PositionData(this.position, this.bufferedPosition, this.duration);
+  PositionData(
+    this.position,
+    this.bufferedPosition,
+    this.duration, {
+    Duration? wholeSongPosition,
+    Duration? wholeSongDuration,
+  }) : wholeSongPosition = wholeSongPosition ?? position,
+       wholeSongDuration = wholeSongDuration ?? duration;
+
+  /// Where the bar shows the song: inside the current SponsorBlock clip
+  /// when one is playing, so [position] and [duration] share that scale.
   final Duration position;
   final Duration bufferedPosition;
   final Duration duration;
+
+  /// The same moment in the whole song, the scale synced lyrics and the
+  /// system controls use. Without clips the two scales are one.
+  final Duration wholeSongPosition;
+  final Duration wholeSongDuration;
 }
