@@ -1026,6 +1026,10 @@ class MoodsService {
     final cached = _cachedAutomaticPlaylist(id);
     if (!_enabled) return cached == null ? null : _playlistMap(cached);
     final language = languageSetting.languageCode;
+    // Read before making it, like the language: a tuning change while
+    // it is being made must not save the old tuning's playlist as the
+    // new one's, or it would be kept instead of remade.
+    final tuning = _tuning;
     final now = DateTime.now();
     try {
       final made = await _make(id.substring(_playlistPrefix.length), now);
@@ -1038,7 +1042,7 @@ class MoodsService {
         'ytid': id,
         'language': language,
         'algorithm': _playlistAlgorithmVersion,
-        'tuning': _tuning,
+        'tuning': tuning,
       };
       await _cache.put(cacheKey, stored);
       return _playlistMap(stored);

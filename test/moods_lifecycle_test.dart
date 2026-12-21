@@ -106,6 +106,27 @@ void main() {
     },
   );
 
+  test('a playlist made under the old tuning is not saved as the new one',
+      () async {
+    service.pending = Completer<List<Map>>();
+    final pending = service.playlist('zenify:daily');
+    expect(service.made, 1);
+    // The user changes the Mix tuning while it is being made: the
+    // result was shaped by the old one, so saving it under the new
+    // tuning would keep it until expiry instead of remaking it.
+    await service.setMixConfig(discovery: Discovery.fresh);
+    service.pending!.complete(_songs('old-tuning'));
+    expect((await pending)!['list'], _songs('old-tuning'));
+    expect(
+      (Hive.box('cache').get('moods:playlist:zenify:daily') as Map)['tuning'],
+      'balanced|',
+    );
+
+    service.pending = null;
+    await service.playlist('zenify:daily');
+    expect(service.made, 2);
+  });
+
   test('a damaged cached expiry never breaks the playlist page', () async {
     await Hive.box('cache').put('moods:playlist:zenify:daily', {
       'ytid': 'zenify:daily',
