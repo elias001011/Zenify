@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
@@ -42,5 +43,32 @@ void main() {
       expect(cache.containsKey(key), isFalse);
     },
     timeout: const Timeout(Duration(seconds: 20)),
+  );
+
+  test(
+    'a fresh cached URL is checked with its minting client headers',
+    () async {
+      const songId = 'cachedHeadersSong';
+      final key = 'song_${songId}_${audioQualitySetting.value}_url';
+      final cache = Hive.box('cache');
+      await cache.put(key, 'https://example.com/stream');
+      await cache.put('${key}_date', DateTime.now());
+      await cache.put(
+        '${key}_headers',
+        jsonEncode({'user-agent': 'MintingClient/1.0'}),
+      );
+
+      String? seenUserAgent;
+      final url = await http.runWithClient(
+        () => fetchSongStreamUrl(songId, false),
+        () => MockClient((request) async {
+          seenUserAgent = request.headers['user-agent'];
+          return http.Response('', 200);
+        }),
+      );
+
+      expect(url, 'https://example.com/stream');
+      expect(seenUserAgent, 'MintingClient/1.0');
+    },
   );
 }
