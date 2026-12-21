@@ -156,19 +156,24 @@ WrappedSummary buildWrappedSummary(
     yearMonths,
     limit: wrappedCurrentMonthSongsLimit,
   );
+  final creditedIds = creditedArtistIdsByName(annualSongs);
   for (final song in annualSongs) {
     final artist = song['artist']?.toString().trim() ?? '';
     if (artist.isEmpty) continue;
     // Group by the credited artist like the annual recap does, so a
     // collaboration counts toward her instead of listing 'Anitta' at
-    // 2 plays beside 'Anitta & Pedro Sampaio' at 50. Stats from
-    // before credited ids stay grouped by their name.
-    final creditedId = song['creditedArtistId']?.toString().trim() ?? '';
+    // 2 plays beside 'Anitta & Pedro Sampaio' at 50. A song without a
+    // credited id joins the credited group of its name; without one,
+    // it stays grouped by its name.
+    final storedId = song['creditedArtistId']?.toString().trim() ?? '';
+    final creditedId = storedId.isEmpty
+        ? creditedIds[artist.toLowerCase()] ?? ''
+        : storedId;
     final key = creditedId.isEmpty
         ? 'name:${artist.toLowerCase()}'
         : 'credited:$creditedId';
     final stat = artists.putIfAbsent(key, () => WrappedArtistStat(artist));
-    if (creditedId.isNotEmpty) {
+    if (storedId.isNotEmpty) {
       final plays = _readInt(song['playCount']);
       final group = credits[key];
       credits[key] = (

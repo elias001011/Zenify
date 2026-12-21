@@ -389,6 +389,41 @@ String creditedArtistName(String topCredit, Iterable<String> credits) {
   return name;
 }
 
+/// The credited artist id behind each artist name in [songs], keyed by
+/// the name lowercased, for songs stored without one: a song credited
+/// only 'Anitta' (heard from search or a playlist) belongs with the
+/// credited Anitta group (from Moods or her page), not beside it as a
+/// second Anitta. A name two credited artists share maps to neither:
+/// which of them a song without an id belongs to cannot be told, so it
+/// stays grouped by its name.
+Map<String, String> creditedArtistIdsByName(
+  Iterable<Map<String, dynamic>> songs,
+) {
+  final byId = <String, List<Map<String, dynamic>>>{};
+  for (final song in songs) {
+    final name = _readString(song['artist']).trim();
+    final id = _readString(song['creditedArtistId']).trim();
+    if (name.isEmpty || id.isEmpty) continue;
+    byId.putIfAbsent(id, () => []).add(song);
+  }
+
+  final byName = <String, String>{};
+  final shared = <String>{};
+  for (final entry in byId.entries) {
+    final group = entry.value..sort(_compareSongStats);
+    final name = creditedArtistName(_readString(group.first['artist']).trim(), [
+      for (final song in group) _readString(song['artist']),
+    ]).toLowerCase();
+    if (byName.containsKey(name)) {
+      shared.add(name);
+    } else {
+      byName[name] = entry.key;
+    }
+  }
+  byName.removeWhere((name, _) => shared.contains(name));
+  return byName;
+}
+
 /// An artist's share of a listening period, worked out from its songs.
 typedef ListeningArtist = ({
   String name,
@@ -407,12 +442,22 @@ List<ListeningArtist> topListeningArtists(
   Iterable<Map<String, dynamic>> songs, {
   int limit = wrappedTopArtistsLimit,
 }) {
+  final eligible = [
+    for (final song in songs)
+      if (_readString(song['artist']).trim().isNotEmpty &&
+          _readInt(song['seconds']) > 0)
+        song,
+  ];
+  final creditedIds = creditedArtistIdsByName(eligible);
   final byArtist = <(String?, String?), List<Map<String, dynamic>>>{};
-  for (final song in songs) {
+  for (final song in eligible) {
     final name = _readString(song['artist']).trim();
-    if (name.isEmpty || _readInt(song['seconds']) <= 0) continue;
-    final id = _readString(song['creditedArtistId']).trim();
-    // Old stats without a credited artist id stay grouped by their name.
+    final storedId = _readString(song['creditedArtistId']).trim();
+    // A song without a credited id joins the credited group of its
+    // name; without one, it stays grouped by its name.
+    final id = storedId.isEmpty
+        ? creditedIds[name.toLowerCase()] ?? ''
+        : storedId;
     final key = id.isEmpty ? (null, name) : (id, null);
     byArtist.putIfAbsent(key, () => []).add(song);
   }

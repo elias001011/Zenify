@@ -39,6 +39,22 @@ void main() {
     expect(artists.map((artist) => artist.seconds), [240, 75, 50]);
   });
 
+  test('a song without a credited id joins the credited group of its name', () {
+    // Two different songs by the same artist: one heard from search or a
+    // playlist, stored without a credited id, the other from Moods or
+    // her page, stored with one. They are one Anitta, not two.
+    final artists = topListeningArtists([
+      song('a', 'Anitta', 1800),
+      {...song('b', 'Anitta', 1500), 'creditedArtistId': 'UC1'},
+      {...song('c', 'Beta', 2400), 'creditedArtistId': 'UC2'},
+    ]);
+
+    expect(artists.map((a) => a.name), ['Anitta', 'Beta']);
+    expect(artists.first.id, 'UC1');
+    expect(artists.first.seconds, 3300);
+    expect(artists.first.songCount, 2);
+  });
+
   test('names a credited artist by the shortest credit in the group', () {
     // The most played song is a collaboration whose artist field is the
     // whole credit line; the group is the first credited artist, so the
@@ -57,7 +73,10 @@ void main() {
     // No solo song: the shortest credit is another collaboration, heard
     // less, and naming the group after it would credit the wrong line.
     final artists = topListeningArtists([
-      {...song('a', 'João Gomes & Zé Vaqueiro', 600), 'creditedArtistId': 'UC1'},
+      {
+        ...song('a', 'João Gomes & Zé Vaqueiro', 600),
+        'creditedArtistId': 'UC1',
+      },
       {...song('b', 'Zé & Li', 120), 'creditedArtistId': 'UC1'},
     ]);
 

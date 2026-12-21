@@ -130,6 +130,39 @@ void main() {
     expect(summary.topArtists.map((a) => a.plays), [60, 40]);
   });
 
+  test('a song without a credited id joins the credited group of its name', () {
+    // Two different songs by the same artist: one heard from search or a
+    // playlist, stored without a credited id, the other from Moods or
+    // her page, stored with one. They are one Anitta, not two.
+    final summary = buildWrappedSummary({
+      '2026-12': month(20000, [
+        song('a', 'Anitta', plays: 30),
+        song('b', 'Anitta', plays: 25, creditedArtistId: 'anitta'),
+        song('c', 'Beta', plays: 40, creditedArtistId: 'beta'),
+      ]),
+    }, 2026);
+
+    expect(summary.topArtists.map((a) => a.name), ['Anitta', 'Beta']);
+    expect(summary.topArtists.map((a) => a.plays), [55, 40]);
+  });
+
+  test(
+    'a name two credited artists share keeps its uncredited songs apart',
+    () {
+      // Which of the two same-named credited artists an uncredited song
+      // belongs to cannot be told, so it stays its own group.
+      final summary = buildWrappedSummary({
+        '2026-12': month(20000, [
+          song('a', 'Same name', plays: 30, creditedArtistId: 'first'),
+          song('b', 'Same name', plays: 20, creditedArtistId: 'second'),
+          song('c', 'Same name', plays: 10),
+        ]),
+      }, 2026);
+
+      expect(summary.topArtists.map((a) => a.plays), [30, 20, 10]);
+    },
+  );
+
   test('a group of collaborations keeps the most played credit line', () {
     final summary = buildWrappedSummary({
       '2026-12': month(20000, [
