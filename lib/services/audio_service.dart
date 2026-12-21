@@ -85,12 +85,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     _androidAutoBrowser = AndroidAutoBrowser(this);
     _setupEventSubscriptions();
-    // Controllers outside the app (Android Auto, car head units, watches)
-    // only learn the modes from the playback state, whichever way they change.
-    shuffleNotifier.addListener(_publishPlaybackModes);
-    repeatNotifier.addListener(_publishPlaybackModes);
-    userLikedSongsList.addListener(_publishPlaybackModes);
     if (isAndroidPlatform) {
+      // Controllers outside the app (Android Auto, car head units, watches)
+      // only learn the modes from the playback state, whichever way they
+      // change. The desktop controls do not read like, shuffle or repeat.
+      shuffleNotifier.addListener(_publishPlaybackModes);
+      repeatNotifier.addListener(_publishPlaybackModes);
+      userLikedSongsList.addListener(_publishPlaybackModes);
       _androidAutoBrowser.setupMediaBrowserSubscriptions();
     }
     _updatePlaybackState();
