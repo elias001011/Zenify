@@ -20,7 +20,7 @@
  */
 
 import 'package:musify/services/moods/moods_service.dart' show Mood;
-import 'package:musify/services/moods/taste.dart' show artistKey;
+import 'package:musify/services/moods/taste.dart' show artistKey, foldAccents;
 
 /// What a search says it wants to listen to, when it is no song, artist or
 /// album: "verão", "música para treinar", "rainy day". It names the moods
@@ -455,28 +455,12 @@ SearchIntent? resolveSearchIntent(String query) {
 const _maxTokens = 6;
 const _maxPhrase = 3;
 
-const _accents = {
-  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', //
-  'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', //
-  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i', //
-  'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', //
-  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', //
-  'ç': 'c', 'ñ': 'n',
-};
-
 /// Lowercase words without Latin accents, preserving all Unicode scripts.
-List<String> _tokens(String text) {
-  final folded = StringBuffer();
-  for (final rune in text.toLowerCase().runes) {
-    final char = String.fromCharCode(rune);
-    folded.write(_accents[char] ?? char);
-  }
-  return folded
-      .toString()
-      .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
-      .where((token) => token.isNotEmpty)
-      .toList();
-}
+List<String> _tokens(String text) =>
+    foldAccents(text)
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where((token) => token.isNotEmpty)
+        .toList();
 
 /// Words that ask for music without saying which: they are not what is wanted.
 const _fillers = {

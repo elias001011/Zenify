@@ -773,10 +773,8 @@ class MoodsService {
     if (!_enabled)
       return Future.value(cached is Map ? _maps(cached['genres']) : const []);
     final generation = _generation;
-    if (cached is Map &&
-        cached['language'] == languageSetting.languageCode &&
-        _fresh(cached, const Duration(days: 7))) {
-      return Future.value(_maps(cached['genres']));
+    if (_genresFresh) {
+      return Future.value(_maps((cached as Map)['genres']));
     }
     return _readingGenres ??= _readGenres(cached).whenComplete(() {
       if (generation == _generation) _readingGenres = null;
@@ -842,6 +840,21 @@ class MoodsService {
   static bool isZenifyPlaylist(Object? id) =>
       id?.toString().startsWith(_playlistPrefix) ?? false;
 
+  /// The automatic playlists that always exist, in Home order; the genre
+  /// ones sit after the most played when they are known.
+  List<String> _corePlaylistIds({List<String> genreIds = const []}) => [
+    '${_playlistPrefix}daily',
+    '${_playlistPrefix}moment',
+    '${_playlistPrefix}new',
+    '${_playlistPrefix}discoveries',
+    '${_playlistPrefix}most-played',
+    ...genreIds,
+    for (final month in _addictionMonths())
+      '${_playlistPrefix}addictions:$month',
+    '${_playlistPrefix}top:ZZ',
+    if (country case final c? when c != 'ZZ') '${_playlistPrefix}top:$c',
+  ];
+
   /// The playlists Zenify makes for the user right now, each refreshed on
   /// its own schedule. One that can't be refreshed keeps its last songs; one
   /// that was never made is left out. Each one comes as soon as it is
@@ -850,19 +863,12 @@ class MoodsService {
     if (!_enabled) return;
     final generation = _generation;
     bool active() => _enabled && generation == _generation;
-    final ids = [
-      '${_playlistPrefix}daily',
-      '${_playlistPrefix}moment',
-      '${_playlistPrefix}new',
-      '${_playlistPrefix}discoveries',
-      '${_playlistPrefix}most-played',
-      for (final genre in (await _detectedGenresIfReady()).take(2))
-        '${_playlistPrefix}genre:${genre.title}',
-      for (final month in _addictionMonths())
-        '${_playlistPrefix}addictions:$month',
-      '${_playlistPrefix}top:ZZ',
-      if (country case final c? when c != 'ZZ') '${_playlistPrefix}top:$c',
-    ];
+    final ids = _corePlaylistIds(
+      genreIds: [
+        for (final genre in (await _detectedGenresIfReady()).take(2))
+          '${_playlistPrefix}genre:${genre.title}',
+      ],
+    );
     if (!active()) return;
     // What is current shows at once; the rest is made once the app has
     // opened, so the first playlists of a day don't compete with it.
@@ -908,17 +914,7 @@ class MoodsService {
   /// and addiction playlists.
   List<Map> cachedPlaylists({bool Function(String)? matchesTitle}) {
     if (!_enabled) return const [];
-    final coreIds = {
-      '${_playlistPrefix}daily',
-      '${_playlistPrefix}moment',
-      '${_playlistPrefix}new',
-      '${_playlistPrefix}discoveries',
-      '${_playlistPrefix}most-played',
-      for (final month in _addictionMonths())
-        '${_playlistPrefix}addictions:$month',
-      '${_playlistPrefix}top:ZZ',
-      if (country case final c? when c != 'ZZ') '${_playlistPrefix}top:$c',
-    };
+    final coreIds = _corePlaylistIds().toSet();
     final hasCache = Hive.isBoxOpen('cache');
     final result = <Map>[];
 

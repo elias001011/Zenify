@@ -22,6 +22,7 @@
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/moods/moods_service.dart' show moodsService;
+import 'package:musify/services/moods/taste.dart' show foldAccents;
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -33,38 +34,7 @@ typedef LibraryMatches = ({
   List<Map> songs,
 });
 
-const _accents = {
-  'á': 'a',
-  'à': 'a',
-  'â': 'a',
-  'ã': 'a',
-  'ä': 'a',
-  'é': 'e',
-  'è': 'e',
-  'ê': 'e',
-  'ë': 'e',
-  'í': 'i',
-  'ì': 'i',
-  'î': 'i',
-  'ï': 'i',
-  'ó': 'o',
-  'ò': 'o',
-  'ô': 'o',
-  'õ': 'o',
-  'ö': 'o',
-  'ú': 'u',
-  'ù': 'u',
-  'û': 'u',
-  'ü': 'u',
-  'ç': 'c',
-  'ñ': 'n',
-};
-
-final _searchAccents = RegExp('[${_accents.keys.join()}]');
-
-String foldLibrarySearchText(String text) => text
-    .toLowerCase()
-    .replaceAllMapped(_searchAccents, (match) => _accents[match[0]]!);
+String foldLibrarySearchText(String text) => foldAccents(text);
 
 bool _matchesSearch(Object? value, String needle) =>
     value != null && foldLibrarySearchText(value.toString()).contains(needle);

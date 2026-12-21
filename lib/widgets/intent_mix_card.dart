@@ -47,6 +47,8 @@ class IntentMixCard extends StatefulWidget {
 class _IntentMixCardState extends State<IntentMixCard> {
   bool _starting = false;
 
+  late final _enabled = Listenable.merge([offlineMode, moodsEnabled]);
+
   String get _title {
     final label = widget.mix.title;
     if (label.isEmpty ||
@@ -161,7 +163,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
     final l10n = context.l10n!;
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([offlineMode, moodsEnabled]),
+      listenable: _enabled,
       builder: (context, _) {
         if (offlineMode.value || !moodsEnabled.value) {
           return const SizedBox.shrink();
