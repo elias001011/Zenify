@@ -36,7 +36,9 @@ jobs:
     name: Native audio tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Blocking since 2026-12-21, after three consecutive green runs.
+    # Non-blocking until the process-not-exiting hang is fixed;
+    # three green runs alone were not enough (hung again on 2026-12-21).
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - name: Install Linux dependencies
