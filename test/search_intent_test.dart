@@ -132,15 +132,7 @@ void main() {
         awaitingResults: true,
       );
       expect(fromLibrary!.kind, SearchMixKind.artist);
-      // Words that are all mood show at once, and one word keeps its mood.
-      expect(
-        resolveSearchMix(
-          query: 'chuva domingo',
-          allowQueryMix: false,
-          awaitingResults: true,
-        )!.kind,
-        SearchMixKind.mood,
-      );
+      // One word keeps its mood at once.
       expect(
         resolveSearchMix(
           query: 'cold',
@@ -156,8 +148,20 @@ void main() {
       // "Good Morning" and friends name a mood outright, but they are
       // also exact song titles: showing the mood card at once only to
       // swap it for the song card when the results land is the flash
-      // to avoid. A mood composed of separate words still shows.
-      for (final query in ['Good Morning', 'Bom Dia', 'Late Night', 'Feel Good']) {
+      // to avoid. A mood composed of separate words is no safer:
+      // "Sunday Morning", "Night Drive" and "Summer Rain" are titles
+      // too, so every phrase of two or more words waits, "chuva
+      // domingo" included.
+      for (final query in [
+        'Good Morning',
+        'Bom Dia',
+        'Late Night',
+        'Feel Good',
+        'Sunday Morning',
+        'Night Drive',
+        'Summer Rain',
+        'chuva domingo',
+      ]) {
         expect(
           resolveSearchMix(
             query: query,
@@ -167,15 +171,13 @@ void main() {
           isNull,
           reason: query,
         );
+        // With no such song online, the mood is what shows then.
+        expect(
+          resolveSearchMix(query: query, allowQueryMix: false)!.kind,
+          SearchMixKind.mood,
+          reason: query,
+        );
       }
-      expect(
-        resolveSearchMix(
-          query: 'chuva domingo',
-          allowQueryMix: false,
-          awaitingResults: true,
-        )!.kind,
-        SearchMixKind.mood,
-      );
       // What the library already knows still settles it at once.
       expect(
         resolveSearchMix(

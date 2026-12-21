@@ -108,11 +108,11 @@ class SearchMix {
 /// by the search page. Set [allowQueryMix] to true once online playlists have
 /// arrived so a free-form query ("chuva noturna") waits for its playlists
 /// instead of flashing prematurely. Set [awaitingResults] for the first
-/// calculation, before the online results land: a phrase with a word that
-/// only fills ("Cold Play") holds its mood back, since that word may be half
-/// of an artist the online search is about to name, and a mood phrase said
-/// outright ("Good Morning") holds back too, since it may be the exact
-/// title of the song the online search is about to name.
+/// calculation, before the online results land: every phrase of two or
+/// more words holds its mood back, since it may spell an artist ("Cold
+/// Play") or be the exact title of a song ("Sunday Morning") the online
+/// search is about to name. One word, and a phrase asking for a
+/// collection ("música para dormir"), show at once.
 SearchMix? resolveSearchMix({
   required String query,
   String? videoId,
@@ -152,20 +152,17 @@ SearchMix? resolveSearchMix({
       ? null
       : resolveSearchIntent(label);
   if (intent != null) {
-    // A phrase with a filler word may still spell an artist the online
-    // search is about to name ("Cold Play"), so its mood waits. Naming
-    // a mood phrase outright ("bom dia", "late night") waits too: it
-    // may be the exact title of a song the online search is about to
-    // name, and the mood card would only flash before swapping for
-    // the song's. Asking for a collection ("música para dormir") or
-    // composing a mood from separate words ("chuva domingo") is no
-    // title: those show at once, and an artist or song the library
-    // knows already settled it above.
+    // Any phrase of two or more words may still spell an artist the
+    // online search is about to name ("Cold Play") or be the exact
+    // title of a song it is about to name ("Sunday Morning", "chuva
+    // domingo" no less), so its mood waits rather than flashing
+    // before swapping for the artist's or song's card. Asking for a
+    // collection ("música para dormir") is no title: that shows at
+    // once, and an artist or song the library knows already settled
+    // it above.
     if (awaitingResults &&
         queryTokens.length >= 2 &&
-        !queryTokens.any(_collectionWords.contains) &&
-        (!_fullyLexicon(queryTokens) ||
-            _lexicon.containsKey(queryTokens.join(' ')))) {
+        !queryTokens.any(_collectionWords.contains)) {
       return null;
     }
     return SearchMix(
@@ -351,25 +348,6 @@ List<String> _stripFillers(List<String> tokens) {
       if (!_fillers.contains(token)) token,
   ];
   return kept.isNotEmpty ? kept : tokens;
-}
-
-/// Whether every word is part of a mood phrase, with no filler between
-/// them: "bom dia" and "chuva domingo" are, "cold play" is not.
-bool _fullyLexicon(List<String> tokens) {
-  var index = 0;
-  while (index < tokens.length) {
-    var consumed = 0;
-    for (var size = _maxPhrase; size >= 1; size--) {
-      if (index + size > tokens.length) continue;
-      if (_lexicon.containsKey(tokens.sublist(index, index + size).join(' '))) {
-        consumed = size;
-        break;
-      }
-    }
-    if (consumed == 0) return false;
-    index += consumed;
-  }
-  return true;
 }
 
 bool _namesArtistOrSong(
