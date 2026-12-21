@@ -772,6 +772,59 @@ void main() {
     expect(CastManager.hasActiveSession, isFalse);
   });
 
+  test('pausing during a track switch whose cast URL fails stays paused',
+      () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_a2');
+    const trackId = 'dQw4w9WgXcQ';
+    await _downloadedTrack(directory, trackId);
+    MediaItem entry(String id, String ytid) => MediaItem(
+      id: id,
+      title: 'Track $id',
+      duration: const Duration(seconds: 30),
+      extras: {'ytid': ytid},
+    );
+    handler.mediaItem.add(entry('entry-1', trackId));
+    final fake = await _DlnaFake.start();
+    final secondLoad = Completer<void>();
+    final releaseSecondLoad = Completer<void>();
+    fake.onAction = (action, request) async {
+      if (action == 'SetAVTransportURI' && fake.loads == 2) {
+        secondLoad.complete();
+        await releaseSecondLoad.future;
+      }
+      return false;
+    };
+    addTearDown(() async {
+      if (!releaseSecondLoad.isCompleted) releaseSecondLoad.complete();
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    await handler.playbackState
+        .firstWhere((state) => state.playing)
+        .timeout(const Duration(seconds: 3));
+    // Skip twice: the second switch waits behind the held load, and its
+    // own media cannot be resolved (a local file that is not there), so
+    // the cast fails before loadMedia is ever reached.
+    handler.mediaItem.add(entry('entry-2', trackId));
+    await secondLoad.future.timeout(const Duration(seconds: 3));
+    handler.mediaItem.add(entry('entry-3', 'local:missing'));
+    await Future<void>.delayed(Duration.zero);
+    await handler.pause();
+    releaseSecondLoad.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(CastManager.hasActiveSession, isFalse);
+    expect(handler.playRequests, 0);
+  });
+
   test('live media is refused before connecting to a receiver', () async {
     offlineMode.value = false;
     final handler = audioHandler = MusifyAudioHandler();

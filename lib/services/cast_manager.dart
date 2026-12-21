@@ -302,6 +302,11 @@ class CastManager {
   Duration? _pendingSeek;
   bool _switchingItem = false;
   bool? _playWhenLoaded;
+
+  /// The user paused while the latest load was still resolving. Kept past
+  /// the load's own cleanup so a failure before loadMedia does not undo
+  /// that pause by resuming locally.
+  bool _lastLoadPaused = false;
   Completer<void>? _cancelConnection;
   Future<void>? _sessionCleanup;
   Future<void>? _connectCleanup;
@@ -600,6 +605,7 @@ class CastManager {
     bool? playWhenReady,
     bool resumeLocalOnTimeout = false,
   }) async {
+    _lastLoadPaused = false;
     final session = _session;
     if (session == null) return false;
     final item = audioHandler.mediaItem.value;
@@ -726,6 +732,7 @@ class CastManager {
     } finally {
       if (loadGen == _loadGeneration) {
         _loadingMedia = false;
+        _lastLoadPaused = _playWhenLoaded == false;
         _playWhenLoaded = null;
         if (_loadedItemId != item.id) _requestedItemId = null;
         audioHandler.notifyCastPlaybackChanged();
@@ -898,8 +905,11 @@ class CastManager {
             if (!sent && switchGen == _switchGeneration && isCasting) {
               logger.log('Could not follow the player to a cast device');
               final wasPlaying = isPlaying;
+              final pausedDuringLoad = _lastLoadPaused;
               await _release(resume: true, stopPlayback: true);
-              if (wasPlaying && !isCasting) await audioHandler.play();
+              if (wasPlaying && !pausedDuringLoad && !isCasting) {
+                await audioHandler.play();
+              }
             }
           })
           .whenComplete(() {
