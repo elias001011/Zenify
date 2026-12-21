@@ -57,24 +57,10 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
   final _backdropKey = BackdropKey();
 
   @override
-  void initState() {
-    super.initState();
-    offlineMode.addListener(_onOfflineModeChanged);
-  }
-
-  @override
   void dispose() {
-    offlineMode.removeListener(_onOfflineModeChanged);
     ToastInset.bottom = 0;
     ToastInset.dock = null;
     super.dispose();
-  }
-
-  /// Search needs YouTube: going offline there returns home.
-  void _onOfflineModeChanged() {
-    if (offlineMode.value && widget.child.currentIndex == 1) {
-      widget.child.goBranch(0);
-    }
   }
 
   @override
