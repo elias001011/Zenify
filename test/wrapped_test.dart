@@ -6,12 +6,14 @@ Map<String, dynamic> song(
   String artist, {
   required int plays,
   int seconds = 180,
+  String? creditedArtistId,
 }) => {
   'ytid': id,
   'title': 'Song $id',
   'artist': artist,
   'playCount': plays,
   'seconds': seconds,
+  if (creditedArtistId != null) 'creditedArtistId': creditedArtistId,
 };
 
 Map<String, dynamic> month(
@@ -85,6 +87,46 @@ void main() {
 
     expect(summary.topArtists.map((a) => a.name), ['Beta', 'Alpha']);
     expect(summary.topArtists.map((a) => a.plays), [10, 93]);
+  });
+
+  test('a collaboration counts toward the credited artist, once', () {
+    // The recap groups by credited artist and calls her Anitta; the
+    // Wrapped must not list Anitta at 2 plays beside the collaboration
+    // at 50 as if they were two artists.
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(20000, [
+          song('a', 'Anitta', plays: 2, creditedArtistId: 'anitta'),
+          song(
+            'b',
+            'Anitta & Pedro Sampaio',
+            plays: 50,
+            creditedArtistId: 'anitta',
+          ),
+          song('c', 'Beta', plays: 30, creditedArtistId: 'beta'),
+        ]),
+      },
+      2026,
+      artistOrder: ['Anitta', 'Beta'],
+    );
+
+    expect(summary.topArtists.map((a) => a.name), ['Anitta', 'Beta']);
+    expect(summary.topArtists.map((a) => a.plays), [52, 30]);
+  });
+
+  test('a repeated name in the recap order keeps its first rank', () {
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(20000, [
+          song('a', 'Alpha', plays: 10),
+          song('b', 'Beta', plays: 40),
+        ]),
+      },
+      2026,
+      artistOrder: ['Alpha', 'Beta', 'Alpha'],
+    );
+
+    expect(summary.topArtists.map((a) => a.name), ['Alpha', 'Beta']);
   });
 
   test('is empty without ranked songs', () {

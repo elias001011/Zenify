@@ -36,7 +36,9 @@ class WrappedSongStat {
 class WrappedArtistStat {
   WrappedArtistStat(this.name);
 
-  final String name;
+  /// The shortest credit seen for this artist: a collaboration's artist
+  /// field is the whole credit line ('A & B'), the solo one is 'A'.
+  String name;
   int plays = 0;
   int seconds = 0;
 }
@@ -148,16 +150,29 @@ WrappedSummary buildWrappedSummary(
     for (final song in songs) {
       final artist = song['artist']?.toString().trim() ?? '';
       if (artist.isEmpty) continue;
-      artists.putIfAbsent(artist.toLowerCase(), () => WrappedArtistStat(artist))
+      // Group by the credited artist like the annual recap does, so a
+      // collaboration counts toward her instead of listing 'Anitta' at
+      // 2 plays beside 'Anitta & Pedro Sampaio' at 50. Stats from
+      // before credited ids stay grouped by their name.
+      final creditedId = song['creditedArtistId']?.toString().trim() ?? '';
+      final key = creditedId.isEmpty
+          ? 'name:${artist.toLowerCase()}'
+          : 'credited:$creditedId';
+      final stat = artists.putIfAbsent(key, () => WrappedArtistStat(artist));
+      if (creditedId.isNotEmpty && artist.length < stat.name.length) {
+        stat.name = artist;
+      }
+      stat
         ..plays += _readInt(song['playCount'])
         ..seconds += _readInt(song['seconds']);
     }
   }
 
-  final order = {
-    for (var i = 0; i < artistOrder.length; i++)
-      artistOrder[i].trim().toLowerCase(): i,
-  };
+  final order = <String, int>{};
+  for (var i = 0; i < artistOrder.length; i++) {
+    // A name the recap lists twice keeps its first, best rank.
+    order.putIfAbsent(artistOrder[i].trim().toLowerCase(), () => i);
+  }
   final rankedArtists = artists.values.toList()
     ..sort((a, b) {
       final byOrder = (order[a.name.toLowerCase()] ?? order.length).compareTo(
