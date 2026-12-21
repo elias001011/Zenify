@@ -173,6 +173,11 @@ class CastManager {
   bool get isPlaying =>
       state.value == SessionState.playing ||
       state.value == SessionState.buffering;
+
+  /// Whether [position] belongs to the entry [itemId]. While the next
+  /// song loads on the receiver, the position still describes the one
+  /// before it.
+  bool isPositionFor(String itemId) => _loadedItemId == itemId;
   AudioProcessingState get processingState => switch (state.value) {
     SessionState.buffering => AudioProcessingState.buffering,
     SessionState.connecting ||

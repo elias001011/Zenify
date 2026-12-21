@@ -1835,7 +1835,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         final entryId = _queueEntryIds.ensureId(_queueList[index]);
         if (_resumeEntryId != entryId) {
           _resumeEntryId = entryId;
-          _resumePosition = cast.position.value;
+          // During a track switch the receiver's position is still the
+          // previous song's; the new one starts from the beginning there.
+          _resumePosition = cast.isPositionFor(entryId)
+              ? cast.position.value
+              : Duration.zero;
         }
       }
       return;
