@@ -27,6 +27,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/audio_levels.dart';
+import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/playback_icon_button.dart';
 
@@ -92,7 +93,13 @@ class _WaveVisualizerState extends State<WaveVisualizer>
   int _due = 0;
 
   bool get _moving => _ready && _animating;
-  bool get _precise => waveReading.value == WaveReading.precise;
+
+  /// While casting, the playback state is the receiver's and the local
+  /// player is paused: a precise reading would only read that silence, so
+  /// the waves keep their own motion, as with the simple reading.
+  bool get _precise =>
+      waveReading.value == WaveReading.precise &&
+      CastManager.activeDevice.value == null;
 
   @override
   void initState() {
@@ -116,10 +123,16 @@ class _WaveVisualizerState extends State<WaveVisualizer>
           _update();
         });
     waveReading.addListener(_onReadingChanged);
+    CastManager.activeDevice.addListener(_onCastChanged);
   }
 
   void _onReadingChanged() {
     _stopReader();
+    _update();
+  }
+
+  void _onCastChanged() {
+    if (CastManager.activeDevice.value != null) _stopReader();
     _update();
   }
 
@@ -222,6 +235,7 @@ class _WaveVisualizerState extends State<WaveVisualizer>
   @override
   void dispose() {
     waveReading.removeListener(_onReadingChanged);
+    CastManager.activeDevice.removeListener(_onCastChanged);
     _releaseReader?.cancel();
     unawaited(_playingSubscription.cancel());
     unawaited(_trackSubscription.cancel());
