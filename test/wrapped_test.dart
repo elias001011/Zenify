@@ -68,6 +68,25 @@ void main() {
     expect(summary.topArtists.map((a) => a.plays), [20, 40, 30]);
   });
 
+  test('artist order reaches artists below the monthly top songs', () {
+    // Beta is the annual recap's number one across many songs, but none
+    // of them makes the month's top 30; the Wrapped must still find her
+    // instead of crowning Alpha.
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(20000, [
+          for (var i = 0; i < 31; i++) song('a$i', 'Alpha', plays: 3),
+          for (var i = 0; i < 5; i++) song('b$i', 'Beta', plays: 2),
+        ]),
+      },
+      2026,
+      artistOrder: ['Beta', 'Alpha'],
+    );
+
+    expect(summary.topArtists.map((a) => a.name), ['Beta', 'Alpha']);
+    expect(summary.topArtists.map((a) => a.plays), [10, 93]);
+  });
+
   test('is empty without ranked songs', () {
     final summary = buildWrappedSummary({'2026-03': month(30, [])}, 2026);
     expect(summary.isEmpty, isTrue);

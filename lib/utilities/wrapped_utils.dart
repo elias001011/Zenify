@@ -132,10 +132,16 @@ WrappedSummary buildWrappedSummary(
       topMonthSeconds = seconds;
     }
 
+    // Artists are summed over as many songs as the annual recap ranks
+    // (250), not just the month's top 30: an artist spread over many
+    // songs below that cut is the recap's number one and must be here
+    // for artistOrder to place. Finished months keep fewer songs
+    // anyway, so in practice only the current month widens.
     final songs = sortedListeningSongs(
       stats['songs'] is Map
           ? Map<String, dynamic>.from(stats['songs'] as Map)
           : null,
+      limit: wrappedCurrentMonthSongsLimit,
     );
     if (songs.isNotEmpty) topSongByMonth[month] = WrappedSongStat(songs.first);
 
