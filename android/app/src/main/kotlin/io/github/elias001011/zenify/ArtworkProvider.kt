@@ -25,9 +25,10 @@ class ArtworkProvider : ContentProvider() {
       throw FileNotFoundException(uri.toString())
     }
     val context = context ?: throw FileNotFoundException(uri.toString())
-    // Same folder as FilePaths.getArtworkPath: on Android the downloads
-    // root is path_provider's application documents directory.
-    val file = File(context.getDir("flutter", 0), "app_flutter/artworks/$name")
+    // Same folder as FilePaths.getArtworkPath: path_provider's documents
+    // directory on Android is getDir("flutter", 0) itself (app_flutter),
+    // and the app writes covers to artworks/ inside it.
+    val file = File(context.getDir("flutter", 0), "artworks/$name")
     if (!file.isFile) throw FileNotFoundException(uri.toString())
     return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
   }

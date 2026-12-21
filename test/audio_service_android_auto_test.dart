@@ -1,3 +1,4 @@
+import 'dart:io' show File;
 import 'dart:ui' show Locale;
 
 import 'package:audio_service/audio_service.dart';
@@ -69,6 +70,17 @@ void main() {
     final other = Uri.parse('file:///data/app_flutter/tracks/video-1.m4a');
     expect(carArtUri(other, packageName: 'pkg'), other);
     expect(carArtUri(null, packageName: 'pkg'), isNull);
+  });
+
+  test('artwork provider serves the folder the app writes covers to', () {
+    // path_provider's documents folder on Android already is app_flutter
+    // (getDir("flutter", 0)), so the provider must not add it again.
+    final kotlin = File(
+      'android/app/src/main/kotlin/io/github/elias001011/zenify/'
+      'ArtworkProvider.kt',
+    ).readAsStringSync();
+    expect(kotlin, contains('File(context.getDir("flutter", 0), "artworks/'));
+    expect(kotlin, isNot(contains('app_flutter/artworks')));
   });
 
   test('queue item media IDs resolve back to their song', () async {
