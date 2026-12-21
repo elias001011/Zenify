@@ -29,8 +29,13 @@ List<List<String>> parseCsv(String input) {
       if (quoted && index + 1 < input.length && input[index + 1] == '"') {
         field.write('"');
         index++;
-      } else if (quoted || field.isEmpty) {
-        quoted = !quoted;
+      } else if (quoted) {
+        quoted = false;
+      } else if (field.toString().replaceAll('\ufeff', '').trim().isEmpty) {
+        // Only a space (', "Title, with comma"') or a BOM came before
+        // the quote, so it opens the field; drop that prefix.
+        field.clear();
+        quoted = true;
       } else {
         // A quote inside an unquoted field is just text.
         field.write(character);

@@ -151,6 +151,20 @@ void main() {
       ]);
     });
 
+    test('a space before a quoted field still opens it', () {
+      expect(parseCsv('Song, Artist\n"Hello, Goodbye", "The Beatles"'), [
+        ['Song', ' Artist'],
+        ['Hello, Goodbye', 'The Beatles'],
+      ]);
+    });
+
+    test('a BOM before a quoted header still opens it', () {
+      expect(parseCsv('\ufeff"Song, Title",Artist\nOne,A\n'), [
+        ['Song, Title', 'Artist'],
+        ['One', 'A'],
+      ]);
+    });
+
     test('empty lines are dropped and a last line needs no line end', () {
       expect(parseCsv('a,b\n\n\nc,d'), [
         ['a', 'b'],
