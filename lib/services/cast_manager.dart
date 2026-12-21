@@ -132,6 +132,15 @@ class CastManager {
   /// Stop also cancels a device that has yet to finish connecting.
   static Future<void>? stopIfPresent() => _instance?._stopFromSystem();
 
+  /// A pause during the handshake reaches the local player, not this
+  /// manager; a failed attempt must not undo it by resuming playback.
+  static void noteConnectPause() {
+    final manager = _instance;
+    if (manager != null && manager.connecting.value != null) {
+      manager._connectResumeLocal = false;
+    }
+  }
+
   /// Whether the active receiver reached the end of the current track.
   static bool get activeTrackEnded {
     final manager = activeSession;
@@ -432,8 +441,9 @@ class CastManager {
     final generation = ++_generation;
     final cancelled = _cancelConnection = Completer<void>();
     final wasPlayingOnReceiver = isCasting ? isPlaying : null;
-    _connectResumeLocal =
-        wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
+    // A local start paused nothing yet, so there is nothing to resume
+    // until the handoff itself stops local playback.
+    _connectResumeLocal = wasPlayingOnReceiver ?? false;
     connecting.value = device;
     CastSession? pendingSession;
     Future<void>? handshake;
@@ -467,6 +477,7 @@ class CastManager {
       final start = audioHandler.currentPositionData.position;
       final playing =
           wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
+      _connectResumeLocal = playing;
       _session = session;
       active.value = device;
       state.value = session.state;
@@ -1078,6 +1089,7 @@ class CastManager {
     if (session == null) return;
     if (_loadingMedia) {
       _playWhenLoaded = playing;
+      if (connecting.value != null) _connectResumeLocal = playing;
       return;
     }
     if (playing == isPlaying) return;

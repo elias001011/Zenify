@@ -2922,6 +2922,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> pause() async {
     beginPlaybackRequest();
+    CastManager.noteConnectPause();
     if (CastManager.activeSession case final cast?) {
       await cast.setPlaying(false);
       return;

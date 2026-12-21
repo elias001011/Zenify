@@ -399,6 +399,85 @@ void main() {
     expect(handler.playRequests, 1);
   });
 
+  test('pausing during a failing or cancelled connect stays paused',
+      () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_r1');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    const trackId = 'dQw4w9WgXcQ';
+    handler.mediaItem.add(
+      const MediaItem(id: 'entry', title: 'Track', extras: {'ytid': trackId}),
+    );
+    userOfflineSongs.value = [
+      {'ytid': trackId, 'audioPath': track.path},
+    ];
+    var loads = 0;
+    var releaseLoad = Completer<void>();
+    var loadReceived = Completer<void>();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final action = request.headers
+          .value('soapaction')
+          ?.split('#')
+          .last
+          .replaceAll('"', '');
+      await request.drain<void>();
+      if (action == 'SetAVTransportURI') {
+        loads++;
+        if (!loadReceived.isCompleted) loadReceived.complete();
+        await releaseLoad.future;
+        request.response.statusCode = HttpStatus.internalServerError;
+      }
+      await request.response.close();
+    });
+    addTearDown(() async {
+      if (!releaseLoad.isCompleted) releaseLoad.complete();
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+    final device = CastDevice(
+      id: 'dlna-r1',
+      name: 'DLNA receiver',
+      protocol: CastProtocol.dlna,
+      address: server.address,
+      port: server.port,
+      metadata: {
+        'avTransportControlUrl':
+            'http://${server.address.address}:${server.port}/control',
+      },
+    );
+    const timeout = Duration(seconds: 3);
+
+    // Pause while the receiver is still loading, then the load fails:
+    // local playback must not resume against the pause.
+    final failing = cast.connect(device);
+    await loadReceived.future.timeout(timeout);
+    await handler.pause();
+    releaseLoad.complete();
+    expect(await failing.timeout(timeout), CastConnectResult.failed);
+    expect(handler.playRequests, 0);
+
+    // Same pause, but the attempt is cancelled instead of failing.
+    releaseLoad = Completer<void>();
+    loadReceived = Completer<void>();
+    final cancelling = cast.connect(device);
+    await loadReceived.future.timeout(timeout);
+    await handler.pause();
+    cast.cancelConnect();
+    releaseLoad.complete();
+    expect(await cancelling.timeout(timeout), CastConnectResult.cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(loads, 2);
+    expect(handler.playRequests, 0);
+  });
+
   test('live media is refused before connecting to a receiver', () async {
     offlineMode.value = false;
     final handler = audioHandler = MusifyAudioHandler();
