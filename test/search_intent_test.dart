@@ -151,10 +151,54 @@ void main() {
       );
     });
 
+    test('before the online results, a mood phrase that may be a song waits',
+        () {
+      // "Good Morning" and friends name a mood outright, but they are
+      // also exact song titles: showing the mood card at once only to
+      // swap it for the song card when the results land is the flash
+      // to avoid. A mood composed of separate words still shows.
+      for (final query in ['Good Morning', 'Bom Dia', 'Late Night', 'Feel Good']) {
+        expect(
+          resolveSearchMix(
+            query: query,
+            allowQueryMix: false,
+            awaitingResults: true,
+          ),
+          isNull,
+          reason: query,
+        );
+      }
+      expect(
+        resolveSearchMix(
+          query: 'chuva domingo',
+          allowQueryMix: false,
+          awaitingResults: true,
+        )!.kind,
+        SearchMixKind.mood,
+      );
+      // What the library already knows still settles it at once.
+      expect(
+        resolveSearchMix(
+          query: 'Good Morning',
+          songs: [
+            {'ytid': 'y', 'title': 'Good Morning', 'artist': 'Kanye West'},
+          ],
+          allowQueryMix: false,
+          awaitingResults: true,
+        )!.kind,
+        SearchMixKind.song,
+      );
+      // And with no such song online, the mood is what shows then.
+      expect(
+        resolveSearchMix(query: 'Good Morning', allowQueryMix: false)!.kind,
+        SearchMixKind.mood,
+      );
+    });
+
     test('before the online results, a collection mood shows at once', () {
       // Asking for a collection is not half an artist's name: the card
       // must not wait seconds for the online search (or its failure).
-      for (final query in ['música para dormir', 'bom dia']) {
+      for (final query in ['música para dormir']) {
         expect(
           resolveSearchMix(
             query: query,

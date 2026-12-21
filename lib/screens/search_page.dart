@@ -324,8 +324,9 @@ class _SearchPageState extends State<SearchPage> {
             artists: <Map>[],
             playlists: <Map>[],
           );
-    // Curated moods resolve locally at once; artist, song and free-form query
-    // mixes fill in as soon as the search results arrive. The library's own
+    // Curated moods resolve locally, holding back only what the online
+    // results may still name; artist, song and free-form query mixes fill
+    // in as soon as the search results arrive. The library's own
     // artists and songs count already here, so "Cold Play" with Coldplay
     // liked is the artist, not the winter mood, from the first frame. Every
     // liked artist, not only the matching ones: the library search matches

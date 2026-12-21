@@ -110,7 +110,9 @@ class SearchMix {
 /// instead of flashing prematurely. Set [awaitingResults] for the first
 /// calculation, before the online results land: a phrase with a word that
 /// only fills ("Cold Play") holds its mood back, since that word may be half
-/// of an artist the online search is about to name.
+/// of an artist the online search is about to name, and a mood phrase said
+/// outright ("Good Morning") holds back too, since it may be the exact
+/// title of the song the online search is about to name.
 SearchMix? resolveSearchMix({
   required String query,
   String? videoId,
@@ -151,14 +153,19 @@ SearchMix? resolveSearchMix({
       : resolveSearchIntent(label);
   if (intent != null) {
     // A phrase with a filler word may still spell an artist the online
-    // search is about to name ("Cold Play"), so its mood waits. Asking
-    // for a collection ("música para dormir") or naming a mood phrase
-    // outright ("bom dia") cannot be half an artist: those show at once,
-    // and an artist the library knows already settled it above.
+    // search is about to name ("Cold Play"), so its mood waits. Naming
+    // a mood phrase outright ("bom dia", "late night") waits too: it
+    // may be the exact title of a song the online search is about to
+    // name, and the mood card would only flash before swapping for
+    // the song's. Asking for a collection ("música para dormir") or
+    // composing a mood from separate words ("chuva domingo") is no
+    // title: those show at once, and an artist or song the library
+    // knows already settled it above.
     if (awaitingResults &&
         queryTokens.length >= 2 &&
         !queryTokens.any(_collectionWords.contains) &&
-        !_fullyLexicon(queryTokens)) {
+        (!_fullyLexicon(queryTokens) ||
+            _lexicon.containsKey(queryTokens.join(' ')))) {
       return null;
     }
     return SearchMix(
