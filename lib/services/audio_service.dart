@@ -21,6 +21,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -29,6 +30,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/constants/clients.dart';
+import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart';
 import 'package:musify/models/position_data.dart';
 import 'package:musify/models/radio_model.dart';
@@ -52,6 +54,7 @@ import 'package:musify/utilities/media_duration.dart';
 import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/utilities/queue_entry_utils.dart';
+import 'package:musify/utilities/repeat_mode_utils.dart';
 import 'package:rxdart/rxdart.dart';
 
 class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
@@ -72,6 +75,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     _androidAutoBrowser = AndroidAutoBrowser(this);
     _setupEventSubscriptions();
+    // Controllers outside the app (Android Auto, car head units, watches)
+    // only learn the modes from the playback state, whichever way they change.
+    shuffleNotifier.addListener(_publishPlaybackModes);
+    repeatNotifier.addListener(_publishPlaybackModes);
+    userLikedSongsList.addListener(_publishPlaybackModes);
     if (isAndroidPlatform) {
       _androidAutoBrowser.setupMediaBrowserSubscriptions();
     }
@@ -655,6 +663,24 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
                     _playbackRepeatMode == AudioServiceRepeatMode.none &&
                     _currentLoadingIndex == -1));
 
+  static const _likeAction = 'toggleLike';
+  static const _shuffleAction = 'toggleShuffle';
+  static const _repeatAction = 'cycleRepeat';
+
+  AudioServiceShuffleMode get _shuffleMode => shuffleNotifier.value
+      ? AudioServiceShuffleMode.all
+      : AudioServiceShuffleMode.none;
+
+  void _publishPlaybackModes() => _updatePlaybackState(force: true);
+
+  AppLocalizations get _l10n {
+    try {
+      return lookupAppLocalizations(languageSetting);
+    } catch (_) {
+      return lookupAppLocalizations(const Locale('en'));
+    }
+  }
+
   List<MediaControl> _controls(bool playing) {
     final hasMultipleTracks = _playsRadio
         ? _canSkipRadio
@@ -666,13 +692,84 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       else
         MediaControl.rewind,
       if (playing) MediaControl.pause else MediaControl.play,
-      MediaControl.stop,
       if (hasMultipleTracks)
         MediaControl.skipToNext
       else
         MediaControl.fastForward,
+      ..._customControls(),
+      // Last, so the notification's free slots go to like and shuffle as in
+      // other music players. Android Auto still offers it.
+      MediaControl.stop,
     ];
   }
+
+  /// Like, shuffle and repeat, for controllers that only offer the session's
+  /// custom actions: Android Auto, and the free slots of the media
+  /// notification. Each icon shows the current state. A radio station has
+  /// no queue to shuffle or repeat and cannot be liked.
+  List<MediaControl> _customControls() {
+    if (_playsRadio) return const [];
+    final l10n = _l10n;
+    final ytid = _likeableYtid;
+    final repeatMode = repeatNotifier.value;
+    return [
+      if (ytid != null && isSongAlreadyLiked(ytid))
+        MediaControl.custom(
+          androidIcon: 'drawable/media_action_liked',
+          label: l10n.removeFromLikedSongs,
+          name: _likeAction,
+        )
+      else if (ytid != null)
+        MediaControl.custom(
+          androidIcon: 'drawable/media_action_like',
+          label: l10n.addToLikedSongs,
+          name: _likeAction,
+        ),
+      MediaControl.custom(
+        androidIcon: shuffleNotifier.value
+            ? 'drawable/media_action_shuffle_on'
+            : 'drawable/media_action_shuffle',
+        label: l10n.shuffle,
+        name: _shuffleAction,
+      ),
+      MediaControl.custom(
+        androidIcon: switch (repeatMode) {
+          AudioServiceRepeatMode.one => 'drawable/media_action_repeat_one',
+          AudioServiceRepeatMode.none => 'drawable/media_action_repeat',
+          _ => 'drawable/media_action_repeat_on',
+        },
+        label: l10n.repeat,
+        name: _repeatAction,
+      ),
+    ];
+  }
+
+  /// The song on display, which is not always the queue's current song (a
+  /// radio station plays outside the queue). A live stream cannot be liked.
+  String? get _likeableYtid {
+    final item = mediaItem.valueOrNull;
+    if (item == null || item.extras?['isLive'] == true) return null;
+    final ytid = item.extras?['ytid']?.toString();
+    return ytid == null || ytid.isEmpty ? null : ytid;
+  }
+
+  Future<void> _toggleCurrentSongLike() async {
+    final ytid = _likeableYtid;
+    if (ytid == null) return;
+    final song = currentSong;
+    await updateSongLikeStatus(
+      ytid,
+      !isSongAlreadyLiked(ytid),
+      songData: song != null && song['ytid']?.toString() == ytid
+          ? song
+          : mediaItemToMap(mediaItem.value!),
+    );
+  }
+
+  /// Same order as the repeat button of the now playing screen.
+  Future<void> _cycleRepeatMode() => setRepeatMode(
+    nextRepeatMode(repeatNotifier.value, queueLength: _queueList.length),
+  );
 
   final _processingStateMap = {
     ProcessingState.idle: AudioProcessingState.idle,
@@ -1450,7 +1547,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               MediaAction.seekForward,
               MediaAction.seekBackward,
             },
-            androidCompactActionIndices: const [0, 1, 3],
+            androidCompactActionIndices: const [0, 1, 2],
+            repeatMode: repeatNotifier.value,
+            shuffleMode: _shuffleMode,
             processingState: newProcessingState,
             playing: isPlaying,
             updatePosition: currentPosition,
@@ -2381,15 +2480,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           controls: [
             MediaControl.skipToPrevious,
             MediaControl.pause,
-            MediaControl.stop,
             MediaControl.skipToNext,
+            ..._customControls(),
+            MediaControl.stop,
           ],
           systemActions: const {
             MediaAction.seek,
             MediaAction.seekForward,
             MediaAction.seekBackward,
           },
-          androidCompactActionIndices: const [0, 1, 3],
+          androidCompactActionIndices: const [0, 1, 2],
+          repeatMode: repeatNotifier.value,
+          shuffleMode: _shuffleMode,
           processingState: AudioProcessingState.loading,
           playing: _playsWhenLoaded,
           speed: audioPlayer.speed,
@@ -2754,7 +2856,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           MediaAction.seekForward,
           MediaAction.seekBackward,
         },
-        androidCompactActionIndices: const [0, 1, 3],
+        androidCompactActionIndices: const [0, 1, 2],
+        repeatMode: repeatNotifier.value,
+        shuffleMode: _shuffleMode,
         processingState: AudioProcessingState.ready,
         queueIndex: 0,
         updateTime: DateTime.now(),
@@ -4246,6 +4350,21 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Future<void> customAction(String name, [Map<String, dynamic>? extras]) async {
     try {
       switch (name) {
+        case _likeAction:
+          await _toggleCurrentSongLike();
+          break;
+        case _shuffleAction:
+          if (!_playsRadio) {
+            await setShuffleMode(
+              shuffleNotifier.value
+                  ? AudioServiceShuffleMode.none
+                  : AudioServiceShuffleMode.all,
+            );
+          }
+          break;
+        case _repeatAction:
+          if (!_playsRadio) await _cycleRepeatMode();
+          break;
         case 'clearQueue':
           clearQueue();
           break;

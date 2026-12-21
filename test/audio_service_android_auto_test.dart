@@ -13,7 +13,7 @@ void main() {
   late _FakeAndroidAutoHost host;
   late AndroidAutoBrowser browser;
 
-  useAppSettings(boxes: ['userNoBackup', 'settings']);
+  useAppSettings(boxes: ['user', 'userNoBackup', 'settings']);
 
   setUp(() {
     host = _FakeAndroidAutoHost();

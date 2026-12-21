@@ -34,6 +34,7 @@ import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
+import 'package:musify/utilities/repeat_mode_utils.dart';
 import 'package:musify/widgets/now_playing/marquee_text_widget.dart';
 import 'package:musify/widgets/now_playing/player_chrome.dart';
 import 'package:musify/widgets/playback_icon_button.dart';
@@ -448,14 +449,9 @@ class PlaybackModeButton extends StatelessWidget {
             : mode == AudioServiceRepeatMode.all
             ? FluentIcons.arrow_repeat_all_24_filled
             : FluentIcons.arrow_repeat_all_24_regular,
-        () => audioHandler.setRepeatMode(switch (mode) {
-          AudioServiceRepeatMode.none =>
-            audioHandler.queue.value.length <= 1
-                ? AudioServiceRepeatMode.one
-                : AudioServiceRepeatMode.all,
-          AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
-          _ => AudioServiceRepeatMode.none,
-        }),
+        () => audioHandler.setRepeatMode(
+          nextRepeatMode(mode, queueLength: audioHandler.queue.value.length),
+        ),
       ),
     );
   }
