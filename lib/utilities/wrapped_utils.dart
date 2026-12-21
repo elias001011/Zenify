@@ -137,44 +137,49 @@ WrappedSummary buildWrappedSummary(
       topMonthSeconds = seconds;
     }
 
-    // Artists are summed over as many songs as the annual recap ranks
-    // (250), not just the month's top 30: an artist spread over many
-    // songs below that cut is the recap's number one and must be here
-    // for artistOrder to place. Finished months keep fewer songs
-    // anyway, so in practice only the current month widens.
     final songs = sortedListeningSongs(
       stats['songs'] is Map
           ? Map<String, dynamic>.from(stats['songs'] as Map)
           : null,
-      limit: wrappedCurrentMonthSongsLimit,
+      limit: 1,
     );
     if (songs.isNotEmpty) topSongByMonth[month] = WrappedSongStat(songs.first);
+  }
 
-    for (final song in songs) {
-      final artist = song['artist']?.toString().trim() ?? '';
-      if (artist.isEmpty) continue;
-      // Group by the credited artist like the annual recap does, so a
-      // collaboration counts toward her instead of listing 'Anitta' at
-      // 2 plays beside 'Anitta & Pedro Sampaio' at 50. Stats from
-      // before credited ids stay grouped by their name.
-      final creditedId = song['creditedArtistId']?.toString().trim() ?? '';
-      final key = creditedId.isEmpty
-          ? 'name:${artist.toLowerCase()}'
-          : 'credited:$creditedId';
-      final stat = artists.putIfAbsent(key, () => WrappedArtistStat(artist));
-      if (creditedId.isNotEmpty) {
-        final plays = _readInt(song['playCount']);
-        final group = credits[key];
-        credits[key] = (
-          lines: {...?group?.lines, artist},
-          top: group == null || plays > group.plays ? artist : group.top,
-          plays: group == null || plays > group.plays ? plays : group.plays,
-        );
-      }
-      stat
-        ..plays += _readInt(song['playCount'])
-        ..seconds += _readInt(song['seconds']);
+  // Artists are summed over the annual recap's own list (its 250 songs,
+  // each song already merged across months), not month by month: a song
+  // heard before credited ids were stored and again after would
+  // otherwise list its artist twice, plays split between the months.
+  // An artist spread over many songs below a month's top 30 is the
+  // recap's number one and must be here for artistOrder to place.
+  final annualSongs = annualListeningSongsFromMonths(
+    yearMonths,
+    limit: wrappedCurrentMonthSongsLimit,
+  );
+  for (final song in annualSongs) {
+    final artist = song['artist']?.toString().trim() ?? '';
+    if (artist.isEmpty) continue;
+    // Group by the credited artist like the annual recap does, so a
+    // collaboration counts toward her instead of listing 'Anitta' at
+    // 2 plays beside 'Anitta & Pedro Sampaio' at 50. Stats from
+    // before credited ids stay grouped by their name.
+    final creditedId = song['creditedArtistId']?.toString().trim() ?? '';
+    final key = creditedId.isEmpty
+        ? 'name:${artist.toLowerCase()}'
+        : 'credited:$creditedId';
+    final stat = artists.putIfAbsent(key, () => WrappedArtistStat(artist));
+    if (creditedId.isNotEmpty) {
+      final plays = _readInt(song['playCount']);
+      final group = credits[key];
+      credits[key] = (
+        lines: {...?group?.lines, artist},
+        top: group == null || plays > group.plays ? artist : group.top,
+        plays: group == null || plays > group.plays ? plays : group.plays,
+      );
     }
+    stat
+      ..plays += _readInt(song['playCount'])
+      ..seconds += _readInt(song['seconds']);
   }
 
   for (final entry in credits.entries) {
@@ -202,10 +207,7 @@ WrappedSummary buildWrappedSummary(
   return WrappedSummary(
     year: year,
     totalSeconds: totalSeconds,
-    topSongs: annualListeningSongsFromMonths(
-      yearMonths,
-      limit: limit,
-    ).map(WrappedSongStat.new).toList(),
+    topSongs: annualSongs.take(limit).map(WrappedSongStat.new).toList(),
     topArtists: rankedArtists.take(limit).toList(),
     topSongByMonth: topSongByMonth,
     topMonth: topMonth,

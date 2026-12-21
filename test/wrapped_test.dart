@@ -114,21 +114,34 @@ void main() {
     expect(summary.topArtists.map((a) => a.plays), [52, 30]);
   });
 
+  test('an artist credited in only one month is listed once', () {
+    // The same song was heard before credited ids were stored and after:
+    // the annual recap merges the song first, so the Wrapped must not
+    // list Anitta twice with her plays split between the two months.
+    final summary = buildWrappedSummary({
+      '2026-01': month(20000, [song('a', 'Anitta', plays: 30)]),
+      '2026-02': month(20000, [
+        song('a', 'Anitta', plays: 30, creditedArtistId: 'anitta'),
+        song('b', 'Beta', plays: 40, creditedArtistId: 'beta'),
+      ]),
+    }, 2026);
+
+    expect(summary.topArtists.map((a) => a.name), ['Anitta', 'Beta']);
+    expect(summary.topArtists.map((a) => a.plays), [60, 40]);
+  });
+
   test('a group of collaborations keeps the most played credit line', () {
-    final summary = buildWrappedSummary(
-      {
-        '2026-12': month(20000, [
-          song(
-            'a',
-            'João Gomes & Zé Vaqueiro',
-            plays: 50,
-            creditedArtistId: 'joao',
-          ),
-          song('b', 'Zé & Li', plays: 2, creditedArtistId: 'joao'),
-        ]),
-      },
-      2026,
-    );
+    final summary = buildWrappedSummary({
+      '2026-12': month(20000, [
+        song(
+          'a',
+          'João Gomes & Zé Vaqueiro',
+          plays: 50,
+          creditedArtistId: 'joao',
+        ),
+        song('b', 'Zé & Li', plays: 2, creditedArtistId: 'joao'),
+      ]),
+    }, 2026);
 
     expect(summary.topArtists.single.name, 'João Gomes & Zé Vaqueiro');
     expect(summary.topArtists.single.plays, 52);
