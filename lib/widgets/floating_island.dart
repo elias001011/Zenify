@@ -19,8 +19,6 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
-import 'dart:async';
-
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -30,7 +28,6 @@ import 'package:musify/extensions/l10n.dart';
 import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/floating_surface.dart';
-import 'package:musify/widgets/island_search_panel.dart';
 import 'package:musify/widgets/spinner.dart';
 
 const double _islandHeight = 44;
@@ -94,7 +91,7 @@ class IslandScaffold extends StatefulWidget {
   /// Turns the search shortcut into a live filter of this page (playlists).
   final ValueChanged<String>? onFilter;
 
-  /// Offer the search shortcut, which opens the search page on Enter.
+  /// Offer the search shortcut, which opens the search page.
   final bool globalSearch;
 
   /// The title in the scrolling header. Show the island title only once its
@@ -290,11 +287,8 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       widget.pageSearch?.controller ?? _ownController;
   FocusNode get _focusNode => widget.pageSearch?.focusNode ?? _ownFocusNode;
 
-  Timer? _leaveTimer;
-
   @override
   void dispose() {
-    _leaveTimer?.cancel();
     if (_usesOnlineSearch(widget))
       offlineMode.removeListener(_onOfflineChanged);
     _fieldCurve.dispose();
@@ -305,30 +299,16 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   }
 
   void _openSearch() {
-    if (_leaveTimer != null) {
-      _leaveTimer!.cancel();
-      _leaveTimer = null;
-      _ownController.clear();
+    // The global search is its own page, history included; the island
+    // field is only for filtering this page.
+    if (_usesOnlineSearch(widget)) {
+      openSearch();
+      return;
     }
     setState(() => _searching = true);
     _field.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _searching) _ownFocusNode.requestFocus();
-    });
-  }
-
-  /// Sends the search to its page. The island's field stays as it is while the
-  /// page arrives, and closes behind it, so the two bars read as one.
-  void _leaveForSearchPage(String query) {
-    openSearch(query);
-    _ownFocusNode.unfocus();
-    setState(() => _searching = false);
-    _leaveTimer?.cancel();
-    _leaveTimer = Timer(Motion.long, () {
-      _leaveTimer = null;
-      if (!mounted || _searching || widget.pageSearch != null) return;
-      _ownController.clear();
-      unawaited(_field.reverse());
     });
   }
 
@@ -359,10 +339,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     if (trimmed.isEmpty || offlineMode.value) return;
     if (widget.onFilter != null && !globalSearchOnEnter.value) return;
     // Keep the page filter and its text intact for Back from global search.
-    if (_usesOnlineSearch(widget)) {
-      _leaveForSearchPage(trimmed);
-      return;
-    }
     openSearch(trimmed);
   }
 
@@ -426,13 +402,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       child: SizedBox(width: fieldWidth, child: _buildSearchField(context)),
     );
 
-    final online = _usesOnlineSearch(widget);
-    final media = MediaQuery.of(context);
-    final panelTop = media.viewPadding.top + _islandMargin + _islandHeight + 8;
-    final panelHeight =
-        (media.size.height - media.viewInsets.bottom - panelTop - _islandMargin)
-            .clamp(0.0, 420.0);
-
     // Its own layer: with blur on, resizing would repaint the page each frame.
     return PopScope(
       // Back closes an open search before it leaves the page (a page search
@@ -469,23 +438,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
               ),
             ),
           ),
-          // Recent searches and suggestions, under the field of the global
-          // search.
-          if (online && _searching)
-            FadeTransition(
-              opacity: _fieldCurve,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: SizedBox(
-                  width: fieldWidth,
-                  child: IslandSearchPanel(
-                    controller: _ownController,
-                    maxHeight: panelHeight,
-                    onSelected: _leaveForSearchPage,
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );

@@ -28,7 +28,7 @@ void main() {
     ]);
   });
 
-  testWidgets('the island shows the history itself and sends the search on', (
+  testWidgets('the search shortcut opens the search page with the history', (
     tester,
   ) async {
     final router = GoRouter(
@@ -60,11 +60,10 @@ void main() {
 
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
-    // No page of its own: the history opens under the island's field.
-    expect(find.byType(SearchPage), findsNothing);
+    // Straight to the search page: no history panel floating over Home.
+    expect(find.byType(SearchPage), findsOneWidget);
     final field = find.byType(TextField);
     expect(field, findsOneWidget);
-    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     expect(find.text('Night drive'), findsOneWidget);
     expect(find.text('Jazz piano'), findsOneWidget);
 
@@ -73,13 +72,13 @@ void main() {
     expect(find.text('Night drive'), findsNothing);
     expect(find.text('Jazz piano'), findsOneWidget);
 
-    // Back closes the field and the history with it.
+    // Back leaves the search page and its history with it.
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(SearchPage), findsNothing);
     expect(find.text('Jazz piano'), findsNothing);
 
-    // A recent search sends the search to its page.
+    // A recent search on the page searches it.
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Night drive'));
