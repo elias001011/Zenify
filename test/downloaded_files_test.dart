@@ -187,6 +187,36 @@ void main() {
     expect(File('${outside.path}/precious.txt').existsSync(), isTrue);
   });
 
+  test(
+    'an unreadable downloads folder does not stop deleting the rest',
+    () async {
+      final root = await Directory.systemTemp.createTemp('zenify_unreadable');
+      addTearDown(() => root.delete(recursive: true));
+      applicationDirPath = '${root.path}/app';
+      downloadsDirPath = '${root.path}/custom';
+      final orphan = File(
+        '$applicationDirPath/${FilePaths.tracksDir}/dQw4w9WgXcQ.m4a',
+      )..createSync(recursive: true);
+      final appStaging = Directory(
+        '$applicationDirPath/${FilePaths.tracksDir}/.zenify-download-abc',
+      )..createSync(recursive: true);
+      final customTracks = Directory('$downloadsDirPath/${FilePaths.tracksDir}')
+        ..createSync(recursive: true);
+      final customStaging = Directory(
+        '$downloadsDirPath/${FilePaths.artworksDir}/.zenify-download-def',
+      )..createSync(recursive: true);
+      await Process.run('chmod', ['000', customTracks.path]);
+      addTearDown(() => Process.run('chmod', ['755', customTracks.path]));
+
+      await FilePaths.deleteDownloadedFiles(const []);
+
+      expect(orphan.existsSync(), isFalse);
+      expect(appStaging.existsSync(), isFalse);
+      expect(customStaging.existsSync(), isFalse);
+    },
+    skip: Platform.isWindows,
+  );
+
   test('deleting every download also removes staging leftovers', () async {
     final root = await Directory.systemTemp.createTemp('zenify_staging_all');
     addTearDown(() => root.delete(recursive: true));

@@ -127,24 +127,32 @@ class FilePaths {
   static Future<void> sweepStaging(String root) async {
     for (final subDir in [tracksDir, artworksDir]) {
       final directory = Directory('$root/$subDir');
-      if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-          FileSystemEntityType.directory) {
-        continue;
-      }
-      await for (final entity in directory.list(followLinks: false)) {
-        final name = entity.uri.pathSegments
-            .where((segment) => segment.isNotEmpty)
-            .lastOrNull;
-        if (entity is! Directory ||
-            name == null ||
-            !_stagingPrefixes.any(name.startsWith)) {
+      try {
+        if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
           continue;
         }
-        try {
-          await entity.delete(recursive: true);
-        } on FileSystemException {
-          // Left for the next sweep: a leftover is harmless next to a song.
+        await for (final entity in directory.list(followLinks: false)) {
+          final name = entity.uri.pathSegments
+              .where((segment) => segment.isNotEmpty)
+              .lastOrNull;
+          if (entity is! Directory ||
+              name == null ||
+              !_stagingPrefixes.any(name.startsWith)) {
+            continue;
+          }
+          try {
+            await entity.delete(recursive: true);
+          } on FileSystemException {
+            // Left for the next sweep: a leftover is harmless next to a song.
+          }
         }
+      } on FileSystemException {
+        // A folder that cannot be listed (a custom one without
+        // permission) must not stop the sweep of the other folder, nor
+        // whatever the caller does next: startup, or deleting every
+        // download. Its leftovers stay for a sweep that can read it.
+        continue;
       }
     }
   }
