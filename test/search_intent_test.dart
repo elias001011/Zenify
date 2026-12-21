@@ -234,6 +234,31 @@ void main() {
       });
     }
 
+    test('an exact video title does not take a collection search away', () {
+      // A user upload titled exactly what was asked for is still a request
+      // for a collection, so the mood stands.
+      final mix = resolveSearchMix(
+        query: 'musica para dormir',
+        songs: [
+          {'ytid': 'x', 'title': 'Música para Dormir', 'artist': 'Relax'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(mix!.kind, SearchMixKind.mood);
+      expect(mix.moods, [Mood.sleep]);
+
+      // Without a collection word, the exact title is the song.
+      final song = resolveSearchMix(
+        query: 'good morning',
+        songs: [
+          {'ytid': 'y', 'title': 'Good Morning', 'artist': 'Kanye West'},
+        ],
+        allowQueryMix: false,
+      );
+      expect(song!.kind, SearchMixKind.song);
+      expect(song.title, 'Good Morning');
+    });
+
     test('builds a dynamic query mix for free-form vibes like chuva noturna', () {
       // Waits for playlists while allowQueryMix is false.
       expect(

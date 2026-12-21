@@ -353,6 +353,9 @@ bool _namesArtistOrSong(
       return true;
     }
   }
+  // "Música para dormir" asks for a collection, even when some upload is
+  // titled exactly that; the song match below keeps the same rule.
+  if (queryTokens.any(_collectionWords.contains)) return false;
   return songs.any((song) => _matchesExactSong(song, queryTokens));
 }
 
