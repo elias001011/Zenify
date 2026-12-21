@@ -72,6 +72,54 @@ void main() {
     ]);
   });
 
+  testWidgets('moving to a folder keeps songs added after the download', (
+    tester,
+  ) async {
+    // The offline copy a search hands over, from when the playlist was
+    // downloaded; the stored playlist has gained a song since.
+    final staleCopy = playlist('source', ids: ['a', 'b']);
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'b', 'new']),
+    ];
+    late BuildContext context;
+    await tester.pumpWidget(
+      localizedApp(
+        Builder(
+          builder: (buildContext) {
+            context = buildContext;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    await tester.runAsync(() async {
+      movePlaylistToFolder(staleCopy, 'folder', context);
+      await Hive.box('user').flush();
+    });
+
+    expect(userCustomPlaylists.value, isEmpty);
+    final inFolder = getPlaylistsInFolder('folder')
+        .firstWhere((p) => p['ytid'] == 'source');
+    expect((inFolder['list'] as List).map((song) => song['ytid']), [
+      'a',
+      'b',
+      'new',
+    ]);
+
+    // Moving back out with the same stale copy keeps them too.
+    await tester.runAsync(() async {
+      movePlaylistToFolder(staleCopy, null, context);
+      await Hive.box('user').flush();
+    });
+    expect(
+      (userCustomPlaylists.value.single['list'] as List).map(
+        (song) => song['ytid'],
+      ),
+      ['a', 'b', 'new'],
+    );
+  });
+
   test('undoing a removal puts each track back in its place', () async {
     final snapshot = playlist('source', ids: ['a', 'b', 'c', 'd', 'e']);
     userCustomPlaylists.value = [snapshot];
