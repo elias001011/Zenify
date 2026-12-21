@@ -107,7 +107,10 @@ class SearchMix {
 /// Resolves the best mix to offer for [query] given the results already found
 /// by the search page. Set [allowQueryMix] to true once online playlists have
 /// arrived so a free-form query ("chuva noturna") waits for its playlists
-/// instead of flashing prematurely.
+/// instead of flashing prematurely. Set [awaitingResults] for the first
+/// calculation, before the online results land: a phrase with a word that
+/// only fills ("Cold Play") holds its mood back, since that word may be half
+/// of an artist the online search is about to name.
 SearchMix? resolveSearchMix({
   required String query,
   String? videoId,
@@ -115,6 +118,7 @@ SearchMix? resolveSearchMix({
   List<Map> songs = const [],
   List<Map> playlists = const [],
   bool allowQueryMix = true,
+  bool awaitingResults = false,
 }) {
   final label = query.trim();
   if (label.isEmpty) return null;
@@ -146,6 +150,11 @@ SearchMix? resolveSearchMix({
       ? null
       : resolveSearchIntent(label);
   if (intent != null) {
+    if (awaitingResults &&
+        queryTokens.length >= 2 &&
+        queryTokens.any((token) => !_lexicon.containsKey(token))) {
+      return null;
+    }
     return SearchMix(
       kind: SearchMixKind.mood,
       title: intent.label,

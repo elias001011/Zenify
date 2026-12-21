@@ -112,6 +112,45 @@ void main() {
       );
     });
 
+    test('before the online results, a filler word holds the mood back', () {
+      // "Cold Play" may still turn out to be Coldplay online.
+      expect(
+        resolveSearchMix(
+          query: 'Cold Play',
+          allowQueryMix: false,
+          awaitingResults: true,
+        ),
+        isNull,
+      );
+      // The library already naming the artist settles it at once.
+      final fromLibrary = resolveSearchMix(
+        query: 'Cold Play',
+        artists: [
+          {'ytid': 'UC1', 'title': 'Coldplay'},
+        ],
+        allowQueryMix: false,
+        awaitingResults: true,
+      );
+      expect(fromLibrary!.kind, SearchMixKind.artist);
+      // Words that are all mood show at once, and one word keeps its mood.
+      expect(
+        resolveSearchMix(
+          query: 'chuva domingo',
+          allowQueryMix: false,
+          awaitingResults: true,
+        )!.kind,
+        SearchMixKind.mood,
+      );
+      expect(
+        resolveSearchMix(
+          query: 'cold',
+          allowQueryMix: false,
+          awaitingResults: true,
+        )!.kind,
+        SearchMixKind.mood,
+      );
+    });
+
     test('matches an artist even with music filler words and articles', () {
       final mix = resolveSearchMix(
         query: 'mix muse',

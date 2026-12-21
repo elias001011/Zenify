@@ -326,10 +326,20 @@ class _SearchPageState extends State<SearchPage> {
             playlists: <Map>[],
           );
     // Curated moods resolve locally at once; artist, song and free-form query
-    // mixes fill in as soon as the search results arrive.
+    // mixes fill in as soon as the search results arrive. The library's own
+    // artists and songs count already here, so "Cold Play" with Coldplay
+    // liked is the artist, not the winter mood, from the first frame. Every
+    // liked artist, not only the matching ones: the library search matches
+    // by substring and "cold play" is no substring of "Coldplay".
     _mix = offline || !moodsEnabled.value || videoId != null
         ? null
-        : resolveSearchMix(query: query, allowQueryMix: false);
+        : resolveSearchMix(
+            query: query,
+            artists: getLikedArtistItems(),
+            songs: _libraryResult.songs,
+            allowQueryMix: false,
+            awaitingResults: true,
+          );
     // What the library holds shows at once and stays first in each section.
     _songsSearchResult = libraryFirst(_libraryResult.songs, const []);
     _artistsSearchResult = [];
@@ -476,7 +486,10 @@ class _SearchPageState extends State<SearchPage> {
     _mix = resolveSearchMix(
       query: query,
       videoId: videoId,
-      artists: [..._libraryResult.artists, ..._artistsSearchResult],
+      // Liked artists too, for the same substring reason as the first
+      // calculation: if the online artist search fails, the card the
+      // library already settled must not fall back to a mood.
+      artists: [...getLikedArtistItems(), ..._artistsSearchResult],
       songs: _songsSearchResult.whereType<Map>().toList(),
       playlists: _playlistsSearchResult.whereType<Map>().toList(),
       allowQueryMix: allowQueryMix,
