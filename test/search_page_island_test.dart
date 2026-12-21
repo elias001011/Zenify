@@ -33,9 +33,15 @@ void main() {
   );
   final songs = find.byType(SongBar);
 
-  Future<void> openPage(WidgetTester tester, {String? initialQuery}) async {
+  Future<void> openPage(
+    WidgetTester tester, {
+    String? initialQuery,
+    bool autofocus = false,
+  }) async {
     await tester.pumpWidget(
-      localizedApp(SearchPage(initialQuery: initialQuery)),
+      localizedApp(
+        SearchPage(initialQuery: initialQuery, autofocus: autofocus),
+      ),
     );
     await tester.pumpAndSettle();
   }
@@ -166,9 +172,9 @@ void main() {
         expect(focus.hasFocus, isTrue);
         await tester.pumpWidget(const SizedBox());
 
-        // The same request, made from another tab before the page exists.
-        requestSearchFocus();
-        await openPage(tester);
+        // Opened by the shortcut from another tab: the route's focus
+        // parameter autofocuses the field instead.
+        await openPage(tester, autofocus: true);
         expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
         await tester.pumpWidget(const SizedBox());
       } finally {
