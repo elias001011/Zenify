@@ -516,4 +516,39 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 700));
     expect(service.hasOutgoingSession, isFalse);
   });
+
+  test('K4: refreshPeerOnce retargets the pinned outgoing peer', () async {
+    final oldReceiver = _FakeWsReceiver();
+    await oldReceiver.start();
+    addTearDown(oldReceiver.close);
+    final newReceiver = _FakeWsReceiver();
+    await newReceiver.start();
+    addTearDown(newReceiver.close);
+    final peer = await startController(oldReceiver.port);
+    final link = await service.connectLink(peer);
+    expect(service.hasOutgoingSession, isTrue);
+    await link.close();
+
+    // The receiver restarted on a new port with a new epoch; discovery
+    // finds it there while the session still pins the dead endpoint.
+    await oldReceiver.close();
+    final restarted = ZenifyConnectPeer(
+      id: peer.id,
+      name: peer.name,
+      host: peer.host,
+      port: newReceiver.port,
+      paired: true,
+      epoch: 'BBBBBBBBBBBBBBBBBBBBBB',
+    );
+    service.debugSeedDiscoveredPeer(restarted);
+    final refreshed = await service.refreshPeerOnce(peer);
+    expect(refreshed?.port, newReceiver.port);
+
+    // The next link must go to the refreshed endpoint, not the pinned
+    // dead one (discovery is closed again by now, clearing the found
+    // peer, so only the pin can carry it).
+    final relinked = await service.connectLink(refreshed!);
+    await relinked.close();
+    service.releaseOutgoingSession(peer);
+  });
 }

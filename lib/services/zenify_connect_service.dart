@@ -475,6 +475,17 @@ class ZenifyConnectService {
   @visibleForTesting
   String? get receiverEpoch => _epoch;
 
+  /// Seeds a discovery result without UDP, for tests in environments
+  /// where datagram sends are not permitted.
+  @visibleForTesting
+  void debugSeedDiscoveredPeer(ZenifyConnectPeer peer) {
+    _discovered[peer.id] = (
+      peer: peer,
+      expires: DateTime.now().add(_peerLifetime),
+    );
+    _publishPeers();
+  }
+
   /// Configure once after Hive opens and whenever the feature or Offline Mode
   /// changes. Await disabling both sides before closing the Hive boxes.
   Future<void> configure({
@@ -587,7 +598,7 @@ class ZenifyConnectService {
         return;
       }
       _receiverSocket = socket;
-      socket.listen(_answerDiscovery);
+      socket.listen(_answerDiscovery, onError: (_) {});
     }
 
     if (_discover && generation == _generation) {
@@ -601,7 +612,7 @@ class ZenifyConnectService {
         ..connectionTimeout = _ioTimeout
         ..idleTimeout = _ioTimeout
         ..findProxy = (_) => 'DIRECT';
-      socket.listen(_receiveDiscovery);
+      socket.listen(_receiveDiscovery, onError: (_) {});
       _syncDiscoveryPolling();
     }
     _syncMulticastLock();
@@ -1587,6 +1598,7 @@ class ZenifyConnectService {
   Future<ZenifyConnectPeer?> refreshPeerOnce(ZenifyConnectPeer requested) async {
     if (!_discover || _senderSocket == null || !_appForeground) return null;
     final close = openDiscoveryView();
+    ZenifyConnectPeer? refreshed;
     try {
       final deadline = DateTime.now().add(const Duration(milliseconds: 1500));
       while (DateTime.now().isBefore(deadline)) {
@@ -1596,17 +1608,27 @@ class ZenifyConnectService {
             (found.peer.port != requested.port ||
                 found.peer.epoch != requested.epoch ||
                 found.peer.host != requested.host)) {
-          return found.peer;
+          refreshed = found.peer;
+          break;
         }
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
-      final found = _discovered[requested.id];
-      return found != null && found.expires.isAfter(DateTime.now())
-          ? found.peer
-          : null;
+      if (refreshed == null) {
+        final found = _discovered[requested.id];
+        if (found != null && found.expires.isAfter(DateTime.now())) {
+          refreshed = found.peer;
+        }
+      }
     } finally {
       close();
     }
+    // Closing the discovery view clears _discovered, and connectLink
+    // prefers the pinned peer over the requested one: without updating
+    // the pin, reconnects keep going to the dead endpoint.
+    if (refreshed != null && _outgoingOwner == requested.id) {
+      _pinnedOutgoingPeer = refreshed;
+    }
+    return refreshed;
   }
 
   static const _wsMagicGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
