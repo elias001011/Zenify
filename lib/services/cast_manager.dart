@@ -313,7 +313,11 @@ class CastManager {
   int _switchGeneration = 0;
 
   static const _connectTimeout = Duration(seconds: 15);
-  static const _loadMediaTimeout = Duration(seconds: 15);
+
+  @visibleForTesting
+  static Duration? loadMediaTimeoutOverride;
+  static Duration get _loadMediaTimeout =>
+      loadMediaTimeoutOverride ?? const Duration(seconds: 15);
 
   /// Looks for devices for ten seconds. Scanning again replaces the list.
   Future<void> scan() async {
@@ -576,13 +580,25 @@ class CastManager {
   /// Sends the song that is playing to the device, from where it is.
   /// Serializes `loadMedia` calls per session so rapid track switches coalesce
   /// to the latest selection instead of being silently ignored by the receiver.
-  Future<bool> castCurrent({Duration? from, bool? playWhenReady}) {
-    final pending = _castCurrent(from: from, playWhenReady: playWhenReady);
+  Future<bool> castCurrent({
+    Duration? from,
+    bool? playWhenReady,
+    bool resumeLocalOnTimeout = false,
+  }) {
+    final pending = _castCurrent(
+      from: from,
+      playWhenReady: playWhenReady,
+      resumeLocalOnTimeout: resumeLocalOnTimeout,
+    );
     _latestCast = pending;
     return pending;
   }
 
-  Future<bool> _castCurrent({Duration? from, bool? playWhenReady}) async {
+  Future<bool> _castCurrent({
+    Duration? from,
+    bool? playWhenReady,
+    bool resumeLocalOnTimeout = false,
+  }) async {
     final session = _session;
     if (session == null) return false;
     final item = audioHandler.mediaItem.value;
@@ -685,7 +701,16 @@ class CastManager {
         // The receiver may still be handling the timed-out request. Its next
         // load would be ignored by dart_cast until that original load ends.
         if (identical(session, _session)) {
-          unawaited(_release(resume: false, stopPlayback: true));
+          // A pause during the load is the user's latest word; without
+          // one, a timed-out track switch resumes locally instead of
+          // leaving silence on both devices.
+          final resume =
+              resumeLocalOnTimeout && _playWhenLoaded != false;
+          unawaited(
+            _release(resume: false, stopPlayback: true).then((_) async {
+              if (resume && !isCasting) await audioHandler.play();
+            }),
+          );
         }
         rethrow;
       } finally {
@@ -865,8 +890,9 @@ class CastManager {
     if (item.id == _requestedItemId) return;
     final switchGen = ++_switchGeneration;
     _switchingItem = true;
+    final wasPlaying = isPlaying;
     unawaited(
-      castCurrent(from: Duration.zero)
+      castCurrent(from: Duration.zero, resumeLocalOnTimeout: wasPlaying)
           .then((sent) async {
             if (!sent && switchGen == _switchGeneration && isCasting) {
               logger.log('Could not follow the player to a cast device');

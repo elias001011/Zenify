@@ -478,6 +478,128 @@ void main() {
     expect(handler.playRequests, 0);
   });
 
+  test('a slow receiver timing out on track switch resumes local playback',
+      () async {
+    offlineMode.value = false;
+    final handler = _TrackingAudioHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    CastManager.loadMediaTimeoutOverride =
+        const Duration(milliseconds: 300);
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_r6');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    const trackId = 'dQw4w9WgXcQ';
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry-1',
+        title: 'Track',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    userOfflineSongs.value = [
+      {'ytid': trackId, 'audioPath': track.path},
+    ];
+    var loads = 0;
+    final heldLoads = <Completer<void>>[];
+    final loadReceived = <Completer<void>>[
+      Completer<void>(),
+      Completer<void>(),
+    ];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final action = request.headers
+          .value('soapaction')
+          ?.split('#')
+          .last
+          .replaceAll('"', '');
+      await request.drain<void>();
+      if (action == 'SetAVTransportURI') {
+        loads++;
+        if (loads == 2 || loads == 4) {
+          final held = Completer<void>();
+          heldLoads.add(held);
+          loadReceived[loads ~/ 2 - 1].complete();
+          await held.future;
+        }
+      }
+      request.response.headers.contentType = ContentType('text', 'xml');
+      final reply = switch (action) {
+        'GetPositionInfo' =>
+          '<TrackDuration>00:00:30</TrackDuration><RelTime>00:00:05</RelTime>',
+        'GetTransportInfo' =>
+          '<CurrentTransportState>PLAYING</CurrentTransportState>',
+        _ => '',
+      };
+      request.response.write('<Envelope><Body>$reply</Body></Envelope>');
+      await request.response.close();
+    });
+    addTearDown(() async {
+      CastManager.loadMediaTimeoutOverride = null;
+      for (final held in heldLoads) {
+        if (!held.isCompleted) held.complete();
+      }
+      await cast.disconnect();
+      await server.close(force: true);
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+    final device = CastDevice(
+      id: 'dlna-r6',
+      name: 'DLNA receiver',
+      protocol: CastProtocol.dlna,
+      address: server.address,
+      port: server.port,
+      metadata: {
+        'avTransportControlUrl':
+            'http://${server.address.address}:${server.port}/control',
+      },
+    );
+    const timeout = Duration(seconds: 3);
+    Future<void> waitUntilPlaying() => handler.playbackState
+        .firstWhere((state) => state.playing)
+        .timeout(timeout);
+
+    expect(await cast.connect(device), CastConnectResult.connected);
+    await waitUntilPlaying();
+    // Skip to the next song; the receiver takes longer than the load
+    // timeout to answer, so local playback must take over.
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry-2',
+        title: 'Next',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    await loadReceived[0].future.timeout(timeout);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(CastManager.hasActiveSession, isFalse);
+    expect(handler.playRequests, 1);
+    heldLoads[0].complete();
+
+    // Same slow switch, but the user pauses while it loads: the timeout
+    // must not undo that pause.
+    expect(await cast.connect(device), CastConnectResult.connected);
+    await waitUntilPlaying();
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry-3',
+        title: 'Third',
+        duration: Duration(seconds: 30),
+        extras: {'ytid': trackId},
+      ),
+    );
+    await loadReceived[1].future.timeout(timeout);
+    await handler.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(CastManager.hasActiveSession, isFalse);
+    expect(handler.playRequests, 1);
+    heldLoads[1].complete();
+  });
+
   test('live media is refused before connecting to a receiver', () async {
     offlineMode.value = false;
     final handler = audioHandler = MusifyAudioHandler();
