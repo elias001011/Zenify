@@ -48,7 +48,7 @@ Future<void> showCastDialog(BuildContext context) async {
   }
   final cast = CastManager.instance;
   // Looking costs a few seconds of network: only when none has the song.
-  if (!cast.isCasting) unawaited(cast.scan());
+  if (!CastManager.hasActiveSession) unawaited(cast.scan());
   final closeDiscovery = ZenifyConnectService.instance.openDiscoveryView();
   try {
     await showDialog<void>(
@@ -118,7 +118,7 @@ class _CastDialogState extends State<_CastDialog> {
             cast.devices,
             cast.scanning,
             cast.connecting,
-            cast.active,
+            CastManager.activeDevice,
             connect.peers,
             connect.outgoingPairing,
             connect.incomingController,
@@ -128,7 +128,7 @@ class _CastDialogState extends State<_CastDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (cast.active.value case final device?)
+                if (CastManager.activeDevice.value case final device?)
                   _ActiveDevice(device: device),
                 if (connect.incomingController.value case final controller?)
                   _IncomingController(name: controller),
@@ -141,7 +141,7 @@ class _CastDialogState extends State<_CastDialog> {
                   ),
                 for (final peer in connect.peers.value)
                   if (ZenifyConnectCastSession.deviceId(peer) !=
-                      cast.active.value?.id)
+                      CastManager.activeDevice.value?.id)
                     _ZenifyDeviceTile(peer: peer),
                 if (cast.scanning.value)
                   Padding(
@@ -163,12 +163,12 @@ class _CastDialogState extends State<_CastDialog> {
                     ),
                   ),
                 for (final device in cast.devices.value)
-                  if (device.id != cast.active.value?.id)
+                  if (device.id != CastManager.activeDevice.value?.id)
                     _DeviceTile(device: device),
                 if (cast.devices.value.isEmpty &&
                     connect.peers.value.isEmpty &&
                     !cast.scanning.value &&
-                    cast.active.value == null)
+                    CastManager.activeDevice.value == null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(

@@ -51,6 +51,17 @@ final String? _packageName = () {
   }
 }();
 
+/// The app's translations in the language picked in the app, for services
+/// that run without a navigator context (Android Auto can browse while the
+/// app's UI is not running); English if it cannot be read.
+AppLocalizations get serviceLocalizations {
+  try {
+    return lookupAppLocalizations(languageSetting);
+  } catch (_) {
+    return lookupAppLocalizations(const Locale('en'));
+  }
+}
+
 abstract interface class AndroidAutoHost {
   List<Map> get browserQueue;
   Stream<List<MediaItem>> get browserQueueStream;
@@ -234,19 +245,8 @@ class AndroidAutoBrowser {
     ),
   ];
 
-  /// The app's translations in the language picked in the app. Android
-  /// Auto can browse while the app's UI is not running, so this does not
-  /// depend on a navigator context; English if it cannot be read.
-  AppLocalizations get _l10n {
-    try {
-      return lookupAppLocalizations(languageSetting);
-    } catch (_) {
-      return lookupAppLocalizations(const Locale('en'));
-    }
-  }
-
   String? _emptyCategoryMessage(String parentMediaId) {
-    final l10n = _l10n;
+    final l10n = serviceLocalizations;
     switch (parentMediaId) {
       case _rootQueue:
         return l10n.noSongsInQueue;
@@ -356,7 +356,7 @@ class AndroidAutoBrowser {
     }
 
     if (parentMediaId == AudioService.browsableRootId) {
-      final l10n = _l10n;
+      final l10n = serviceLocalizations;
       return [
         _browsableCategory(_rootQueue, l10n.queue),
         _browsableCategory(_rootLiked, l10n.likedSongs),

@@ -21,7 +21,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show Locale;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -30,7 +29,6 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musify/constants/app_constants.dart';
 import 'package:musify/constants/clients.dart';
-import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart';
 import 'package:musify/models/position_data.dart';
 import 'package:musify/models/radio_model.dart';
@@ -756,14 +754,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     );
   }
 
-  AppLocalizations get _l10n {
-    try {
-      return lookupAppLocalizations(languageSetting);
-    } catch (_) {
-      return lookupAppLocalizations(const Locale('en'));
-    }
-  }
-
   List<MediaControl> _controls(bool playing) {
     final hasMultipleTracks = _playsRadio
         ? _canSkipRadio
@@ -792,7 +782,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// no queue to shuffle or repeat and cannot be liked.
   List<MediaControl> _customControls() {
     if (_playsRadio) return const [];
-    final l10n = _l10n;
+    final l10n = serviceLocalizations;
     final ytid = _likeableYtid;
     final repeatMode = repeatNotifier.value;
     return [

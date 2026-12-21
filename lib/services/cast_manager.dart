@@ -90,7 +90,7 @@ class CastManager {
   void _onOfflineModeChanged() {
     if (!offlineMode.value) return;
     unawaited(stopScan());
-    if (connecting.value != null || isCasting) {
+    if (connecting.value != null || hasActiveSession) {
       unawaited(disconnect());
     }
   }
@@ -102,14 +102,13 @@ class CastManager {
   /// allocates nothing.
   static CastManager get instance => _instance ??= CastManager._();
 
-  /// Active cast device, readable without instantiating [CastManager].
-  static final ValueNotifier<CastDevice?> _activeDevice = ValueNotifier(null);
-
-  /// Listenable active device for UI buttons without waking the manager.
-  static ValueListenable<CastDevice?> get activeDevice => _activeDevice;
+  /// The device that has the song, or null. Readable and listenable
+  /// without instantiating [CastManager], so unused casting allocates
+  /// nothing.
+  static final ValueNotifier<CastDevice?> activeDevice = ValueNotifier(null);
 
   /// Whether a cast session is currently active, without waking the manager.
-  static bool get hasActiveSession => _activeDevice.value != null;
+  static bool get hasActiveSession => activeDevice.value != null;
 
   static CastManager? get activeSession => hasActiveSession ? _instance : null;
 
@@ -158,16 +157,12 @@ class CastManager {
   /// The device being connected to, before it answers.
   final ValueNotifier<CastDevice?> connecting = ValueNotifier(null);
 
-  /// The device that has the song, or null.
-  ValueNotifier<CastDevice?> get active => _activeDevice;
-
   /// What the device is doing; null with no device.
   final ValueNotifier<SessionState?> state = ValueNotifier(null);
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> duration = ValueNotifier(Duration.zero);
   final ValueNotifier<double?> remoteVolume = ValueNotifier(null);
 
-  bool get isCasting => active.value != null;
   bool get isPlaying =>
       state.value == SessionState.playing ||
       state.value == SessionState.buffering;
@@ -450,7 +445,7 @@ class CastManager {
     }
     final generation = ++_generation;
     final cancelled = _cancelConnection = Completer<void>();
-    final wasPlayingOnReceiver = isCasting ? isPlaying : null;
+    final wasPlayingOnReceiver = hasActiveSession ? isPlaying : null;
     // A local start paused nothing yet, so there is nothing to resume
     // until the handoff itself stops local playback.
     _connectResumeLocal = wasPlayingOnReceiver ?? false;
@@ -489,7 +484,7 @@ class CastManager {
           wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
       _connectResumeLocal = playing;
       _session = session;
-      active.value = device;
+      activeDevice.value = device;
       state.value = session.state;
       _previousState = state.value;
       _listen(session);
@@ -560,7 +555,7 @@ class CastManager {
 
   /// A failed or cancelled handoff must not leave silence behind.
   Future<void> _resumeLocalAfterFailure() async {
-    if (!_connectResumeLocal || isCasting) return;
+    if (!_connectResumeLocal || hasActiveSession) return;
     _connectResumeLocal = false;
     await audioHandler.play();
   }
@@ -715,7 +710,7 @@ class CastManager {
               resumeLocalOnTimeout && _playWhenLoaded != false;
           unawaited(
             _release(resume: false, stopPlayback: true).then((_) async {
-              if (resume && !isCasting) await audioHandler.play();
+              if (resume && !hasActiveSession) await audioHandler.play();
             }),
           );
         }
@@ -769,7 +764,7 @@ class CastManager {
       );
     }
     if (isLocalSongId(id) || offlineMode.value) return null;
-    final preferMuxed = active.value?.protocol == CastProtocol.dlna;
+    final preferMuxed = activeDevice.value?.protocol == CastProtocol.dlna;
     final url = await fetchCastStreamUrl(id, preferMuxed: preferMuxed);
     if (url == null || url.isEmpty) return null;
     final headers = headersForStreamUrl(url, id);
@@ -878,14 +873,14 @@ class CastManager {
   }
 
   void _onItem(MediaItem? item) {
-    if (!isCasting) return;
+    if (!hasActiveSession) return;
     // Radio streams cannot be cast yet: release the cast session so the
     // station plays locally instead of fighting with the TV.
     if (item == null || item.extras?['isLive'] == true) {
       final wasPlaying = isPlaying;
       unawaited(
         _release(resume: true, stopPlayback: true).then((_) async {
-          if (wasPlaying && item != null && !isCasting) {
+          if (wasPlaying && item != null && !hasActiveSession) {
             await audioHandler.play();
           }
         }),
@@ -902,12 +897,12 @@ class CastManager {
     unawaited(
       castCurrent(from: Duration.zero, resumeLocalOnTimeout: wasPlaying)
           .then((sent) async {
-            if (!sent && switchGen == _switchGeneration && isCasting) {
+            if (!sent && switchGen == _switchGeneration && hasActiveSession) {
               logger.log('Could not follow the player to a cast device');
               final wasPlaying = isPlaying;
               final pausedDuringLoad = _lastLoadPaused;
               await _release(resume: true, stopPlayback: true);
-              if (wasPlaying && !pausedDuringLoad && !isCasting) {
+              if (wasPlaying && !pausedDuringLoad && !hasActiveSession) {
                 await audioHandler.play();
               }
             }
@@ -1004,7 +999,7 @@ class CastManager {
       _playWhenLoaded = null;
       _loadGeneration++;
       _switchGeneration++;
-      active.value = null;
+      activeDevice.value = null;
       state.value = null;
       position.value = Duration.zero;
       duration.value = Duration.zero;
@@ -1061,7 +1056,7 @@ class CastManager {
     _playWhenLoaded = null;
     _loadGeneration++;
     _switchGeneration++;
-    active.value = null;
+    activeDevice.value = null;
     state.value = null;
     position.value = Duration.zero;
     duration.value = Duration.zero;
@@ -1288,7 +1283,7 @@ class CastManager {
       }
     }();
     if (session is ZenifyConnectCastSession) _connectCleanup = cleanup;
-    active.value = null;
+    activeDevice.value = null;
     state.value = null;
     position.value = Duration.zero;
     duration.value = Duration.zero;

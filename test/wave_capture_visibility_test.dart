@@ -66,14 +66,14 @@ void main() {
     AudioLevels.resetForTesting();
     // Playback state follows the receiver while casting; the local player
     // is paused, so a precise reading would only read silence.
-    CastManager.instance.active.value = CastDevice(
+    CastManager.activeDevice.value = CastDevice(
       id: 'tv',
       name: 'TV',
       protocol: CastProtocol.dlna,
       address: InternetAddress.loopbackIPv4,
       port: 1234,
     );
-    addTearDown(() => CastManager.instance.active.value = null);
+    addTearDown(() => CastManager.activeDevice.value = null);
     audioHandler.playbackState.add(
       PlaybackState(
         playing: true,
@@ -93,13 +93,13 @@ void main() {
     expect(h.listens, 0);
 
     // Casting ends: the precise reader takes over again.
-    CastManager.instance.active.value = null;
+    CastManager.activeDevice.value = null;
     await tester.pump();
     await settleCapture();
     expect(h.listens, 1);
 
     // Casting again releases the reader at once.
-    CastManager.instance.active.value = CastDevice(
+    CastManager.activeDevice.value = CastDevice(
       id: 'tv',
       name: 'TV',
       protocol: CastProtocol.dlna,
