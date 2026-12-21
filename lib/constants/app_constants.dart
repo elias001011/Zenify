@@ -52,6 +52,9 @@ const commonBarPadding = EdgeInsetsDirectional.symmetric(
 );
 const commonBarArtworkSize = 52.0;
 
+/// Corner radius of a list row's cover, everywhere one is shown.
+const commonBarArtworkRadius = 10.0;
+
 /// The like icon of a list row, by whether the row is liked.
 const likeStatusIcons = {
   true: FluentIcons.heart_off_24_regular,

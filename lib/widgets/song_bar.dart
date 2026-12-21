@@ -605,7 +605,7 @@ class _SongBarState extends State<SongBar> {
                   final download = DownloadManager.instance.activeFor(_ytid);
                   if (download == null) return const SizedBox.shrink();
                   return ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(commonBarArtworkRadius),
                     child: ColoredBox(
                       color: colorScheme.scrim.withValues(alpha: 0.42),
                       child: Center(
@@ -806,7 +806,7 @@ class _OfflineArtwork extends StatelessWidget {
       width: size,
       height: size,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(commonBarArtworkRadius),
         child: Stack(
           children: [
             Image.file(
@@ -883,7 +883,7 @@ class _OnlineArtwork extends StatelessWidget {
               memCacheWidth: 256,
               memCacheHeight: 256,
               imageBuilder: (context, imageProvider) => ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(commonBarArtworkRadius),
                 child: Stack(
                   children: [
                     Image(

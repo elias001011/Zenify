@@ -132,7 +132,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.primary,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(commonBarArtworkRadius),
         ),
         child: Icon(_fallbackIcon, color: scheme.onPrimary, size: 26),
       ),
@@ -141,7 +141,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
     final artwork = widget.mix.artwork;
     if (artwork == null || artwork.isEmpty) return iconBox();
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(commonBarArtworkRadius),
       child: Image(
         image: ArtworkProvider.thumbnail(
           artwork,
