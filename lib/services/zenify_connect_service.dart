@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:crypto/crypto.dart' show sha1;
@@ -14,6 +15,14 @@ import 'package:musify/utilities/platform_utils.dart';
 
 part 'zenify_connect_link.dart';
 part 'zenify_connect_protocol.dart';
+
+/// Whether the app window can be seen. Desktop embedders report
+/// [AppLifecycleState.inactive] for a visible window without focus, so
+/// only paused/hidden/detached mean out of view.
+bool zenifyConnectAppInView(AppLifecycleState? state) =>
+    state != AppLifecycleState.paused &&
+    state != AppLifecycleState.hidden &&
+    state != AppLifecycleState.detached;
 
 class ZenifyConnectPeer {
   const ZenifyConnectPeer({
@@ -1295,7 +1304,11 @@ class ZenifyConnectService {
           throw const ZenifyConnectException('already_paired');
         }
         _lastPairStart.removeWhere((_, limit) => !limit.isAfter(now));
-        if (_incomingApproval != null ||
+        // Out of view the approval dialog cannot be answered; refuse as
+        // busy before creating a challenge, so the automatic refusal is
+        // not recorded as a decline with its cooldown.
+        if (!_appForeground ||
+            _incomingApproval != null ||
             _incomingOwner == id ||
             _revoked.contains(id) ||
             _challenges.length >= 8 ||
@@ -1342,6 +1355,7 @@ class ZenifyConnectService {
         await _verifyPairProof(challenge, nonce, message['proof'], 'confirm');
         if (generation != _generation ||
             !_receivingAllowed ||
+            !_appForeground ||
             _incomingApproval != null ||
             !identical(_challenges.remove(nonce), challenge)) {
           throw const ZenifyConnectException('busy');

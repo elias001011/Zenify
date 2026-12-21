@@ -206,9 +206,11 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
     // code in its cast list; only the device asked has to answer.
     if (!incoming) return true;
 
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed)
+    // An unfocused desktop window is inactive but visible: the dialog
+    // still shows where the person goes to confirm the code.
+    if (!zenifyConnectAppInView(WidgetsBinding.instance.lifecycleState)) {
       return false;
+    }
 
     final route = DialogRoute<bool>(
       context: navigator.context,

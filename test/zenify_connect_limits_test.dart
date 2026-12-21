@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/services/zenify_connect_service.dart';
@@ -332,5 +333,54 @@ void main() {
       'replace': false,
     });
     expect(retryStatus, HttpStatus.ok, reason: '$retryBody');
+  });
+
+  test('K1: an unfocused desktop window still counts as in view', () {
+    // Linux/Windows report inactive for a visible window without focus;
+    // only paused/hidden/detached mean the dialog cannot be seen.
+    expect(zenifyConnectAppInView(AppLifecycleState.resumed), isTrue);
+    expect(zenifyConnectAppInView(AppLifecycleState.inactive), isTrue);
+    expect(zenifyConnectAppInView(null), isTrue);
+    expect(zenifyConnectAppInView(AppLifecycleState.paused), isFalse);
+    expect(zenifyConnectAppInView(AppLifecycleState.hidden), isFalse);
+    expect(zenifyConnectAppInView(AppLifecycleState.detached), isFalse);
+  });
+
+  test('K1: pairing while out of view is busy, with no decline cooldown',
+      () async {
+    var approvals = 0;
+    await start(
+      approver: (_) async {
+        approvals++;
+        return true;
+      },
+    );
+    final epoch = service.receiverEpoch!;
+    final exchange = X25519();
+    Future<(int, Map<String, dynamic>)> begin() async {
+      final local = await exchange.newKeyPair();
+      return post('/remote/pair', {
+        'step': 'begin',
+        'sender': 'EEEEEEEEEEEEEEEEEEEEEE',
+        'name': 'Sender',
+        'receiver': _receiverId,
+        'epoch': epoch,
+        'publicKey': base64UrlEncode((await local.extractPublicKey()).bytes),
+        'replace': false,
+      });
+    }
+
+    service.setAppForeground(false);
+    final (status, body) = await begin();
+    expect(status, HttpStatus.conflict, reason: '$body');
+    expect(body['error'], 'busy');
+    expect(approvals, 0);
+
+    // No challenge and no cooldown were recorded: as soon as the app is
+    // back in view the same host can start pairing.
+    service.setAppForeground(true);
+    final (retryStatus, retryBody) = await begin();
+    expect(retryStatus, HttpStatus.ok, reason: '$retryBody');
+    expect(retryBody['challenge'], isA<String>());
   });
 }
