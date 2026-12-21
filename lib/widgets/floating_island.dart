@@ -368,14 +368,9 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     if (_usesOnlineSearch(widget)) offlineMode.addListener(_onOfflineChanged);
   }
 
-  void _onOfflineChanged() {
-    // Global search needs the network; a playlist filter does not.
-    if (offlineMode.value && _searching) {
-      _closeSearch();
-    } else {
-      setState(() {});
-    }
-  }
+  // The search button hides offline; the island field itself only filters
+  // this page, so there is nothing to close.
+  void _onOfflineChanged() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
