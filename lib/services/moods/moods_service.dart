@@ -25,6 +25,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart' show audioHandler, logger;
@@ -107,12 +108,14 @@ class MoodsService {
     _cancelPending();
   }
 
-  Future<T> _run<T>(
-    _Task<T> task, {
-    Duration? timeout = const Duration(seconds: 30),
-  }) {
+  /// No deadline on the reading as a whole: on a slow network a mood pool
+  /// or the weekly genre reading takes as long as its requests take, and
+  /// what already arrived is kept. Each request has its own deadline
+  /// instead (see [_musicTask]), so a socket that never answers still
+  /// cannot hold a reading for the rest of the session.
+  Future<T> _run<T>(_Task<T> task) {
     if (!_online) return Future.error(const MoodsCancelled());
-    return _worker.run(_musicTask(task), timeout: timeout);
+    return _worker.run(_musicTask(task), timeout: null);
   }
 
   // Invalidates playlists produced with the former manual tuning.
@@ -776,9 +779,20 @@ class MoodsService {
     if (_genresFresh) {
       return Future.value(_maps((cached as Map)['genres']));
     }
-    return _readingGenres ??= _readGenres(cached).whenComplete(() {
+    final reading = _readingGenres ??= _readGenres(cached).whenComplete(() {
       if (generation == _generation) _readingGenres = null;
     });
+    // A stale cache still names the genres: opening a saved genre
+    // playlist must not wait for the weekly re-reading (about a hundred
+    // requests), which runs in the background instead. Only a cache in
+    // another language, or none at all, is waited for.
+    if (cached is Map &&
+        cached['language'] == languageSetting.languageCode &&
+        _maps(cached['genres']).isNotEmpty) {
+      unawaited(reading.catchError((Object _) => const <Map>[]));
+      return Future.value(_maps(cached['genres']));
+    }
+    return reading;
   }
 
   Future<List<Map>> _readGenres(Object? cached) async {
@@ -786,11 +800,8 @@ class MoodsService {
     try {
       final region = country;
       final language = languageSetting.languageCode;
-      // About a hundred requests: the one reading allowed to take minutes.
-      final result = await _run(
-        _genresTask(region, language),
-        timeout: const Duration(minutes: 3),
-      );
+      // About a hundred requests, each on its own deadline.
+      final result = await _run(_genresTask(region, language));
       if (generation != _generation || !_enabled) return const [];
       if (result.isNotEmpty) {
         await _cache.put(_genresKey, {
@@ -1276,15 +1287,94 @@ class MoodsService {
 
 typedef _Task<T> = Future<T> Function(MusicClient music);
 
+/// How long one catalog request may take, headers and body together.
+const _requestDeadline = Duration(seconds: 15);
+
 /// A top-level factory keeps the worker closure free of service state.
 Future<T> Function() _musicTask<T>(_Task<T> task) => () async {
-  final http = YoutubeHttpClient();
+  final client = YoutubeHttpClient(
+    MoodsRequestDeadlineClient(http.Client(), _requestDeadline),
+  );
   try {
-    return await task(MusicClient(http));
+    return await task(MusicClient(client));
   } finally {
-    http.close();
+    client.close();
   }
 };
+
+/// Gives each request its own deadline, instead of the reading as a
+/// whole: a request that never answers fails on its own, and the rest of
+/// the reading keeps what it already got.
+@visibleForTesting
+class MoodsRequestDeadlineClient extends http.BaseClient {
+  MoodsRequestDeadlineClient(this._inner, this._deadline);
+
+  final http.Client _inner;
+  final Duration _deadline;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final stopwatch = Stopwatch()..start();
+    final response = await _inner.send(request).timeout(_deadline);
+    final remaining = _deadline - stopwatch.elapsed;
+    if (remaining <= Duration.zero) {
+      unawaited(response.stream.drain<void>().catchError((Object _) {}));
+      throw TimeoutException('Moods request timed out', _deadline);
+    }
+    return http.StreamedResponse(
+      _withDeadline(response.stream, remaining),
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  Stream<List<int>> _withDeadline(
+    Stream<List<int>> source,
+    Duration remaining,
+  ) {
+    late final StreamController<List<int>> controller;
+    StreamSubscription<List<int>>? subscription;
+    Timer? timer;
+    controller = StreamController<List<int>>(
+      onListen: () {
+        timer = Timer(remaining, () {
+          controller.addError(
+            TimeoutException('Moods request timed out', _deadline),
+          );
+          unawaited(subscription?.cancel());
+          unawaited(controller.close());
+        });
+        subscription = source.listen(
+          controller.add,
+          onError: (Object error, StackTrace stackTrace) {
+            timer?.cancel();
+            controller.addError(error, stackTrace);
+            unawaited(controller.close());
+          },
+          onDone: () {
+            timer?.cancel();
+            unawaited(controller.close());
+          },
+        );
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () async {
+        timer?.cancel();
+        await subscription?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
+  void close() => _inner.close();
+}
 
 /// A track's radio, and whether YouTube Music lists the track itself as
 /// music: when it doesn't, its radio would be more of it.

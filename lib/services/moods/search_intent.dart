@@ -150,9 +150,15 @@ SearchMix? resolveSearchMix({
       ? null
       : resolveSearchIntent(label);
   if (intent != null) {
+    // A phrase with a filler word may still spell an artist the online
+    // search is about to name ("Cold Play"), so its mood waits. Asking
+    // for a collection ("música para dormir") or naming a mood phrase
+    // outright ("bom dia") cannot be half an artist: those show at once,
+    // and an artist the library knows already settled it above.
     if (awaitingResults &&
         queryTokens.length >= 2 &&
-        queryTokens.any((token) => !_lexicon.containsKey(token))) {
+        !queryTokens.any(_collectionWords.contains) &&
+        !_fullyLexicon(queryTokens)) {
       return null;
     }
     return SearchMix(
@@ -338,6 +344,25 @@ List<String> _stripFillers(List<String> tokens) {
       if (!_fillers.contains(token)) token,
   ];
   return kept.isNotEmpty ? kept : tokens;
+}
+
+/// Whether every word is part of a mood phrase, with no filler between
+/// them: "bom dia" and "chuva domingo" are, "cold play" is not.
+bool _fullyLexicon(List<String> tokens) {
+  var index = 0;
+  while (index < tokens.length) {
+    var consumed = 0;
+    for (var size = _maxPhrase; size >= 1; size--) {
+      if (index + size > tokens.length) continue;
+      if (_lexicon.containsKey(tokens.sublist(index, index + size).join(' '))) {
+        consumed = size;
+        break;
+      }
+    }
+    if (consumed == 0) return false;
+    index += consumed;
+  }
+  return true;
 }
 
 bool _namesArtistOrSong(

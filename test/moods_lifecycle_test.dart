@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:http/http.dart' as http;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/moods/mix_engine.dart';
@@ -56,6 +57,16 @@ Future<String> Function() _slowReading(SendPort started, SendPort finished) =>
     };
 
 Future<int> _answer() async => 42;
+
+class _FakeHttpClient extends http.BaseClient {
+  _FakeHttpClient(this._handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest) _handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _handler(request);
+}
 
 void main() {
   late _FixtureMoods service;
@@ -195,6 +206,39 @@ void main() {
     expect(stuck.genreReads, 1);
   });
 
+  test('a saved genre playlist opens from the stale genre cache instead of '
+      'waiting for its weekly re-reading', () async {
+    final real = MoodsService();
+    addTearDown(real.dispose);
+    await Hive.box('cache').put('moods:genres', {
+      'at': DateTime.now().subtract(const Duration(days: 8)).toIso8601String(),
+      'language': 'en',
+      'genres': [
+        {
+          'title': 'Rock',
+          'label': 'Rock',
+          'artists': ['artista', 'artistb'],
+        },
+      ],
+    });
+    await Hive.box('cache').put('moods:genre:Rock', {
+      'at': DateTime.now().toIso8601String(),
+      'songs': [
+        for (var i = 0; i < 10; i++)
+          {'ytid': 'rock$i', 'title': 'Rock $i', 'artist': 'Artist $i', 'n': 1},
+      ],
+    });
+
+    // The re-reading is about a hundred requests; opening the saved
+    // playlist must not hold on it while a stale cache can name it.
+    final playlist = await real
+        .playlist('zenify:genre:Rock')
+        .timeout(const Duration(seconds: 2));
+    expect(playlist, isNotNull);
+    expect(playlist!['title'], 'Rock');
+    expect((playlist['list'] as List).length, greaterThanOrEqualTo(8));
+  });
+
   test('playlists kept in folders contribute to the taste', () {
     userPlaylistFolders.value = [
       {
@@ -274,6 +318,48 @@ void main() {
       expect(await worker.run(_answer), 42);
     },
   );
+
+  test('each catalog request has its own deadline, not the reading', () async {
+    // One request stalls, the next answers: the stalled one fails on
+    // its own deadline and the client stays usable for the rest of
+    // the reading.
+    var requests = 0;
+    final inner = _FakeHttpClient((request) async {
+      requests++;
+      if (request.url.path == '/stall') {
+        return http.StreamedResponse(
+          StreamController<List<int>>().stream,
+          200,
+          request: request,
+        );
+      }
+      if (request.url.path == '/slow') {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      return http.StreamedResponse(
+        Stream.value([111, 107]),
+        200,
+        request: request,
+      );
+    });
+    final client = MoodsRequestDeadlineClient(
+      inner,
+      const Duration(milliseconds: 50),
+    );
+    addTearDown(client.close);
+
+    await expectLater(
+      client.get(Uri.parse('http://example.test/slow')),
+      throwsA(isA<TimeoutException>()),
+    );
+    await expectLater(
+      client.get(Uri.parse('http://example.test/stall')),
+      throwsA(isA<TimeoutException>()),
+    );
+    final reply = await client.get(Uri.parse('http://example.test/fast'));
+    expect(reply.body, 'ok');
+    expect(requests, 3);
+  });
 
   test(
     'a worker cancelled before spawning never starts its operation',

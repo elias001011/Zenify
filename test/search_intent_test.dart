@@ -151,6 +151,41 @@ void main() {
       );
     });
 
+    test('before the online results, a collection mood shows at once', () {
+      // Asking for a collection is not half an artist's name: the card
+      // must not wait seconds for the online search (or its failure).
+      for (final query in ['música para dormir', 'bom dia']) {
+        expect(
+          resolveSearchMix(
+            query: query,
+            allowQueryMix: false,
+            awaitingResults: true,
+          )!.kind,
+          SearchMixKind.mood,
+          reason: query,
+        );
+      }
+      // An artist the library already knows still wins from the start.
+      final fromLibrary = resolveSearchMix(
+        query: 'bom dia',
+        artists: [
+          {'ytid': 'UC1', 'title': 'Bom Dia'},
+        ],
+        allowQueryMix: false,
+        awaitingResults: true,
+      );
+      expect(fromLibrary!.kind, SearchMixKind.artist);
+      // And a phrase that may still spell an artist online still waits.
+      expect(
+        resolveSearchMix(
+          query: 'Cold Play',
+          allowQueryMix: false,
+          awaitingResults: true,
+        ),
+        isNull,
+      );
+    });
+
     test('matches an artist even with music filler words and articles', () {
       final mix = resolveSearchMix(
         query: 'mix muse',
