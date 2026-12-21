@@ -149,6 +149,57 @@ void main() {
     });
   });
 
+  group('CastManager.receiverGone', () {
+    test('a DLNA command timeout counts as the receiver being gone', () {
+      expect(
+        CastManager.isReceiverGoneError(
+          ProtocolException(
+            'DLNA SOAP Pause timed out after 10s',
+            CastProtocol.dlna,
+          ),
+        ),
+        isTrue,
+      );
+      // A renderer refusing a command is still there.
+      expect(
+        CastManager.isReceiverGoneError(
+          ProtocolException(
+            'DLNA SOAP Pause error: HTTP 500 — UPnPError 701',
+            CastProtocol.dlna,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        CastManager.isReceiverGoneError(const SocketException('gone')),
+        isTrue,
+      );
+      expect(CastManager.isReceiverGoneError(StateError('nope')), isFalse);
+    });
+
+    test('silence is measured from the last answered poll', () {
+      final now = DateTime(2026, 12, 21, 12);
+      expect(
+        CastManager.receiverSilenceExceeded(
+          lastPollAt: now.subtract(const Duration(seconds: 2)),
+          now: now,
+        ),
+        isFalse,
+      );
+      expect(
+        CastManager.receiverSilenceExceeded(
+          lastPollAt: now.subtract(const Duration(seconds: 6)),
+          now: now,
+        ),
+        isTrue,
+      );
+      expect(
+        CastManager.receiverSilenceExceeded(lastPollAt: null, now: now),
+        isTrue,
+      );
+    });
+  });
+
   test('system Stop cancels a pending Chromecast handshake', () async {
     offlineMode.value = false;
     final handler = audioHandler = MusifyAudioHandler();
@@ -483,8 +534,7 @@ void main() {
     expect(handler.playRequests, 1);
   });
 
-  test('pausing during a failing or cancelled connect stays paused',
-      () async {
+  test('pausing during a failing or cancelled connect stays paused', () async {
     offlineMode.value = false;
     final handler = _TrackingAudioHandler()..continuePlayback = true;
     audioHandler = handler;
@@ -562,14 +612,12 @@ void main() {
     expect(handler.playRequests, 0);
   });
 
-  test('a slow receiver timing out on track switch resumes local playback',
-      () async {
+  test('a slow receiver timing out on track switch resumes local playback', () async {
     offlineMode.value = false;
     final handler = _TrackingAudioHandler()..continuePlayback = true;
     audioHandler = handler;
     final cast = CastManager.instance;
-    CastManager.loadMediaTimeoutOverride =
-        const Duration(milliseconds: 300);
+    CastManager.loadMediaTimeoutOverride = const Duration(milliseconds: 300);
     final directory = await Directory.systemTemp.createTemp('zenify_cast_r6');
     final track = await File('${directory.path}/audio.m4a')
         .writeAsString('track');
@@ -722,13 +770,78 @@ void main() {
     // The TV is switched off: nothing answers on that address any more.
     await fake.close();
     await handler.pause().timeout(const Duration(seconds: 3));
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // A command failing right after a poll answered could be a Wi-Fi
+    // blip, so the session is only handed back once the polls have been
+    // silent for a while.
+    final releaseDeadline = DateTime.now().add(const Duration(seconds: 9));
+    while (CastManager.activeDevice.value != null &&
+        DateTime.now().isBefore(releaseDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
     expect(CastManager.activeDevice.value, isNull);
     expect(handler.playbackState.value.playing, isFalse);
     // Local playback stays paused where the TV left the song.
     expect(handler.seeks, contains(const Duration(seconds: 5)));
     expect(handler.playRequests, 0);
   });
+
+  test(
+    'a DLNA command failing while polls still answer keeps the session',
+    () async {
+      offlineMode.value = false;
+      final handler = _TrackingAudioHandler()..continuePlayback = true;
+      audioHandler = handler;
+      final cast = CastManager.instance;
+      final directory = await Directory.systemTemp.createTemp(
+        'zenify_cast_blip',
+      );
+      const trackId = 'dQw4w9WgXcQ';
+      await _downloadedTrack(directory, trackId);
+      handler.mediaItem.add(
+        const MediaItem(
+          id: 'entry',
+          title: 'Track',
+          duration: Duration(seconds: 30),
+          extras: {'ytid': trackId},
+        ),
+      );
+      final fake = await _DlnaFake.start();
+      var dropPauses = true;
+      fake.onAction = (action, request) async {
+        if (action != 'Pause' || !dropPauses) return false;
+        // The connection dies mid-command, twice (dart_cast retries once),
+        // while the position polls keep being answered.
+        (await request.response.detachSocket()).destroy();
+        return true;
+      };
+      addTearDown(() async {
+        await cast.disconnect();
+        await fake.close();
+        await handler.audioPlayer.dispose();
+        userOfflineSongs.value = [];
+        await directory.delete(recursive: true);
+      });
+
+      expect(await cast.connect(fake.device), CastConnectResult.connected);
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (cast.position.value != const Duration(seconds: 5) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(cast.position.value, const Duration(seconds: 5));
+
+      await handler.pause().timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // The receiver is still answering polls: a blip must not hand the
+      // song back to this device.
+      expect(CastManager.hasActiveSession, isTrue);
+
+      dropPauses = false;
+      await handler.pause().timeout(const Duration(seconds: 3));
+      expect(fake.requests, contains('Pause'));
+      expect(CastManager.hasActiveSession, isTrue);
+    },
+  );
 
   test('stopping a slow receiver restores the local position first', () async {
     offlineMode.value = false;
@@ -784,61 +897,62 @@ void main() {
     expect(CastManager.hasActiveSession, isFalse);
   });
 
-  test('pausing during a track switch whose cast URL fails stays paused',
-      () async {
-    offlineMode.value = false;
-    final handler = _TrackingAudioHandler()..continuePlayback = true;
-    audioHandler = handler;
-    final cast = CastManager.instance;
-    final directory = await Directory.systemTemp.createTemp('zenify_cast_a2');
-    const trackId = 'dQw4w9WgXcQ';
-    await _downloadedTrack(directory, trackId);
-    MediaItem entry(String id, String ytid) => MediaItem(
-      id: id,
-      title: 'Track $id',
-      duration: const Duration(seconds: 30),
-      extras: {'ytid': ytid},
-    );
-    handler.mediaItem.add(entry('entry-1', trackId));
-    final fake = await _DlnaFake.start();
-    final secondLoad = Completer<void>();
-    final releaseSecondLoad = Completer<void>();
-    fake.onAction = (action, request) async {
-      if (action == 'SetAVTransportURI' && fake.loads == 2) {
-        secondLoad.complete();
-        await releaseSecondLoad.future;
-      }
-      return false;
-    };
-    addTearDown(() async {
-      if (!releaseSecondLoad.isCompleted) releaseSecondLoad.complete();
-      await cast.disconnect();
-      await fake.close();
-      await handler.audioPlayer.dispose();
-      userOfflineSongs.value = [];
-      await directory.delete(recursive: true);
-    });
+  test(
+    'pausing during a track switch whose cast URL fails stays paused',
+    () async {
+      offlineMode.value = false;
+      final handler = _TrackingAudioHandler()..continuePlayback = true;
+      audioHandler = handler;
+      final cast = CastManager.instance;
+      final directory = await Directory.systemTemp.createTemp('zenify_cast_a2');
+      const trackId = 'dQw4w9WgXcQ';
+      await _downloadedTrack(directory, trackId);
+      MediaItem entry(String id, String ytid) => MediaItem(
+        id: id,
+        title: 'Track $id',
+        duration: const Duration(seconds: 30),
+        extras: {'ytid': ytid},
+      );
+      handler.mediaItem.add(entry('entry-1', trackId));
+      final fake = await _DlnaFake.start();
+      final secondLoad = Completer<void>();
+      final releaseSecondLoad = Completer<void>();
+      fake.onAction = (action, request) async {
+        if (action == 'SetAVTransportURI' && fake.loads == 2) {
+          secondLoad.complete();
+          await releaseSecondLoad.future;
+        }
+        return false;
+      };
+      addTearDown(() async {
+        if (!releaseSecondLoad.isCompleted) releaseSecondLoad.complete();
+        await cast.disconnect();
+        await fake.close();
+        await handler.audioPlayer.dispose();
+        userOfflineSongs.value = [];
+        await directory.delete(recursive: true);
+      });
 
-    expect(await cast.connect(fake.device), CastConnectResult.connected);
-    await handler.playbackState
-        .firstWhere((state) => state.playing)
-        .timeout(const Duration(seconds: 3));
-    // Skip twice: the second switch waits behind the held load, and its
-    // own media cannot be resolved (a local file that is not there), so
-    // the cast fails before loadMedia is ever reached.
-    handler.mediaItem.add(entry('entry-2', trackId));
-    await secondLoad.future.timeout(const Duration(seconds: 3));
-    handler.mediaItem.add(entry('entry-3', 'local:missing'));
-    await Future<void>.delayed(Duration.zero);
-    await handler.pause();
-    releaseSecondLoad.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    expect(CastManager.hasActiveSession, isFalse);
-    expect(handler.playRequests, 0);
-  });
+      expect(await cast.connect(fake.device), CastConnectResult.connected);
+      await handler.playbackState
+          .firstWhere((state) => state.playing)
+          .timeout(const Duration(seconds: 3));
+      // Skip twice: the second switch waits behind the held load, and its
+      // own media cannot be resolved (a local file that is not there), so
+      // the cast fails before loadMedia is ever reached.
+      handler.mediaItem.add(entry('entry-2', trackId));
+      await secondLoad.future.timeout(const Duration(seconds: 3));
+      handler.mediaItem.add(entry('entry-3', 'local:missing'));
+      await Future<void>.delayed(Duration.zero);
+      await handler.pause();
+      releaseSecondLoad.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(CastManager.hasActiveSession, isFalse);
+      expect(handler.playRequests, 0);
+    },
+  );
 
-  test('a failed local load does not skip the song on the receiver',
-      () async {
+  test('a failed local load does not skip the song on the receiver', () async {
     offlineMode.value = false;
     final handler = _LocalFailingHandler()..continuePlayback = true;
     audioHandler = handler;

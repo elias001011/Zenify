@@ -276,6 +276,32 @@ class CastManager {
           duration <= Duration.zero ||
           duration - lastProgress <= const Duration(seconds: 3));
 
+  /// How long a DLNA receiver's polls may stay silent before a failed
+  /// command is taken as the receiver being gone. Polls run every second,
+  /// so this is several missed answers, not one Wi-Fi blip.
+  static const receiverSilenceLimit = Duration(seconds: 5);
+
+  /// Whether [error] from a cast command means the receiver is
+  /// unreachable, as opposed to it refusing the command. A DLNA command
+  /// that times out inside dart_cast surfaces as a [ProtocolException],
+  /// not a socket or timeout error.
+  @visibleForTesting
+  static bool isReceiverGoneError(Object error) =>
+      error is SocketException ||
+      error is TimeoutException ||
+      error is http.ClientException ||
+      (error is ProtocolException &&
+          error.protocol == CastProtocol.dlna &&
+          error.message.contains('timed out'));
+
+  /// Whether no DLNA poll has answered within [receiverSilenceLimit].
+  /// Never having answered counts: the receiver loaded nothing.
+  @visibleForTesting
+  static bool receiverSilenceExceeded({
+    required DateTime? lastPollAt,
+    required DateTime now,
+  }) => lastPollAt == null || now.difference(lastPollAt) > receiverSilenceLimit;
+
   LanMulticastLock? _multicastLease;
   Future<void> _multicastWork = Future.value();
 
@@ -289,6 +315,10 @@ class CastManager {
   String? _requestedItemId;
   String? _loadedItemId;
   Duration? _lastProgress;
+
+  /// When the DLNA receiver last answered a position poll.
+  DateTime? _lastDlnaPollAt;
+  Timer? _receiverSilenceCheck;
   bool _endedNaturally = false;
   bool _loadingMedia = false;
 
@@ -565,9 +595,10 @@ class CastManager {
     if (_cancelConnection == null) return;
     _invalidateConnection();
     unawaited(
-      _release(resume: true, stopPlayback: true).then(
-        (_) => _resumeLocalAfterFailure(),
-      ),
+      _release(
+        resume: true,
+        stopPlayback: true,
+      ).then((_) => _resumeLocalAfterFailure()),
     );
   }
 
@@ -706,8 +737,7 @@ class CastManager {
           // A pause during the load is the user's latest word; without
           // one, a timed-out track switch resumes locally instead of
           // leaving silence on both devices.
-          final resume =
-              resumeLocalOnTimeout && _playWhenLoaded != false;
+          final resume = resumeLocalOnTimeout && _playWhenLoaded != false;
           unawaited(
             _release(resume: false, stopPlayback: true).then((_) async {
               if (resume && !hasActiveSession) await audioHandler.play();
@@ -810,9 +840,15 @@ class CastManager {
   }
 
   void _listen(CastSession session) {
+    _lastDlnaPollAt = null;
+    _receiverSilenceCheck?.cancel();
+    _receiverSilenceCheck = null;
     _sessionSubscriptions = [
       session.stateStream.listen(_onState),
       session.positionStream.listen((value) {
+        // A position report is a poll the receiver answered, even while
+        // the next track loads and the value itself is ignored.
+        if (session is DlnaSession) _lastDlnaPollAt = DateTime.now();
         // The old track still reports while the new one loads.
         if (_loadingMedia && session is! ZenifyConnectCastSession) return;
         // Receivers may reset their position to zero on stopping or ending.
@@ -1145,17 +1181,39 @@ class CastManager {
   /// A DLNA receiver never reports itself disconnected: its polling errors
   /// are swallowed inside dart_cast, so a TV that is switched off or leaves
   /// the Wi-Fi would leave Zenify "playing" to nothing, with every control
-  /// failing into the log. A network error on a command is the sign it is
-  /// gone; hand the song back to this device, paused where it left it,
-  /// like a Chromecast dropping its session. Connect keeps its own
-  /// reconnection, so it is left alone.
+  /// failing into the log. A network error on a command is a sign it may
+  /// be gone, but one failed command right after a poll answered is just
+  /// as likely a Wi-Fi blip: only hand the song back to this device,
+  /// paused where it left it, once the polls have also been silent for
+  /// [receiverSilenceLimit]. Connect keeps its own reconnection, so it is
+  /// left alone.
   void _releaseIfReceiverGone(CastSession session, Object error) {
     if (session is ZenifyConnectCastSession || !identical(session, _session)) {
       return;
     }
-    if (error is! SocketException &&
-        error is! TimeoutException &&
-        error is! http.ClientException) {
+    if (!isReceiverGoneError(error)) return;
+    if (session is DlnaSession &&
+        !receiverSilenceExceeded(
+          lastPollAt: _lastDlnaPollAt,
+          now: DateTime.now(),
+        )) {
+      // The receiver answered a poll moments ago. If it really vanished,
+      // the polls stay silent and the recheck hands the song back; if
+      // they keep answering, it was a blip and nothing happens.
+      _receiverSilenceCheck?.cancel();
+      final silenceEnds = _lastDlnaPollAt!.add(
+        receiverSilenceLimit + const Duration(milliseconds: 250),
+      );
+      _receiverSilenceCheck = Timer(silenceEnds.difference(DateTime.now()), () {
+        _receiverSilenceCheck = null;
+        if (!identical(session, _session)) return;
+        if (receiverSilenceExceeded(
+          lastPollAt: _lastDlnaPollAt,
+          now: DateTime.now(),
+        )) {
+          unawaited(_release(resume: true));
+        }
+      });
       return;
     }
     unawaited(_release(resume: true));
@@ -1229,6 +1287,9 @@ class CastManager {
     final loading = _loadMediaTail;
     _dlnaClients[session]?.stopping = true;
     _session = null;
+    _receiverSilenceCheck?.cancel();
+    _receiverSilenceCheck = null;
+    _lastDlnaPollAt = null;
     _connectQueueSync?.cancel();
     _connectQueueSync = null;
     _sessionSubscriptions = [];
