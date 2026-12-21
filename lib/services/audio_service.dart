@@ -46,6 +46,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/sleep_timer.dart';
 import 'package:musify/services/song_fade.dart';
 import 'package:musify/services/zenify_connect_cast_session.dart';
+import 'package:musify/utilities/app_utils.dart' show skipBackRestartsSong;
 import 'package:musify/utilities/map_utils.dart';
 import 'package:musify/utilities/media_duration.dart';
 import 'package:musify/utilities/mediaitem.dart';
@@ -3979,6 +3980,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Future<void> skipToPrevious({bool playWhenReady = true}) async {
     beginPlaybackRequest();
     if (_playsRadio) return _skipRadio(-1);
+    // Back a few seconds into a song means "play this again", not "play
+    // the one before". A live stream has no start to go back to.
+    if (currentSong != null &&
+        mediaItem.valueOrNull?.extras?['isLive'] != true &&
+        skipBackRestartsSong(
+          position: currentPositionData.position,
+          hasPrevious: hasPrevious,
+        )) {
+      await playAgain();
+      return;
+    }
     try {
       if (_currentQueueIndex > 0) {
         await _playFromQueue(

@@ -513,7 +513,12 @@ class PlaybackTransportControls extends StatelessWidget {
                     _PlaybackControlButton(
                       icon: FluentIcons.previous_24_filled,
                       forward: false,
-                      isEnabled: audioHandler.hasPrevious || repeats,
+                      // Back restarts the song when nothing sits behind
+                      // it, so it is never a dead end outside live.
+                      isEnabled:
+                          audioHandler.hasPrevious ||
+                          repeats ||
+                          (!live && audioHandler.currentSong != null),
                       tooltip: context.l10n!.skipToPrevious,
                       onPressed: () => audioHandler.skipToPrevious(),
                       colorScheme: colorScheme,
