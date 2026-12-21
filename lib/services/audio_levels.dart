@@ -235,18 +235,52 @@ class AudioLevels {
   // Some devices stop delivering Visualizer callbacks without changing the
   // audio session. Recreate that capture after a stall, without remounting
   // either visualizer; stream forwarding awaits the old native release first.
-  static Stream<dynamic> _recoveringSessionFrames(int session) async* {
+  static Stream<dynamic> _recoveringSessionFrames(int session) {
+    late final StreamController<dynamic> controller;
+    StreamSubscription<dynamic>? sub;
+    Timer? retry;
     var failures = 0;
-    while (true) {
-      try {
-        yield* _watchedSessionFrames(session);
-        failures = 0;
-      } on Object {
-        // One Visualizer error must not kill the precise reading.
-        if (++failures >= 5) rethrow;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+    var cancelled = false;
+
+    void attach() {
+      if (cancelled) return;
+      var failed = false;
+      sub = _watchedSessionFrames(session).listen(
+        (event) {
+          failures = 0;
+          if (!controller.isClosed) controller.add(event);
+        },
+        onError: (Object error, StackTrace stack) {
+          failed = true;
+          // One Visualizer error must not kill the precise reading, but
+          // a broken one must not be recreated forever either.
+          if (++failures >= 5) {
+            if (!controller.isClosed) {
+              controller.addError(error, stack);
+              unawaited(controller.close());
+            }
+            return;
+          }
+          retry = Timer(const Duration(milliseconds: 250), attach);
+        },
+        onDone: () {
+          // An error already scheduled its retry (or gave up) above.
+          if (failed) return;
+          failures = 0;
+          retry = Timer(const Duration(milliseconds: 250), attach);
+        },
+      );
     }
+
+    controller = StreamController<dynamic>(
+      onListen: attach,
+      onCancel: () async {
+        cancelled = true;
+        retry?.cancel();
+        await sub?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   /// Watches [_sessionFrames] with a repeating stall watchdog so pausing for

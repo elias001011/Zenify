@@ -81,4 +81,26 @@ void main() {
     expect(levels, isNotEmpty);
     await reading.cancel();
   });
+
+  test('a broken Visualizer stops being recreated after five errors',
+      () async {
+    h.permission = true;
+    final reading = AudioLevels.listen().listen((_) {});
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(h.listens, 1);
+    const codec = StandardMethodCodec();
+    for (var error = 1; error <= 5; error++) {
+      await h.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'zenify/audio_levels/frames',
+        codec.encodeErrorEnvelope(code: 'visualizer', message: 'failed'),
+        (_) {},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      // Each error recreates the capture, until the fifth gives up.
+      expect(h.listens, error < 5 ? error + 1 : 5);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(h.listens, 5);
+    await reading.cancel();
+  });
 }
