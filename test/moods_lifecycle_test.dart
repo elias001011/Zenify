@@ -340,7 +340,16 @@ void main() {
     },
   );
 
-  test('each catalog request has its own deadline, not the reading', () async {
+  test('a reading as a whole has a deadline, the weekly genres apart', () {
+    // One stuck request is retried by the client under it, so the
+    // per-request deadline alone lets a pool hold for minutes. The
+    // reading gets its own, except the weekly genre reading: about a
+    // hundred requests, and it runs behind a stale cache.
+    expect(MoodsService.readingTimeout(), const Duration(seconds: 90));
+    expect(MoodsService.readingTimeout(weeklyGenres: true), isNull);
+  });
+
+  test('each catalog request has its own deadline too', () async {
     // One request stalls, the next answers: the stalled one fails on
     // its own deadline and the client stays usable for the rest of
     // the reading.

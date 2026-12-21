@@ -108,14 +108,23 @@ class MoodsService {
     _cancelPending();
   }
 
-  /// No deadline on the reading as a whole: on a slow network a mood pool
-  /// or the weekly genre reading takes as long as its requests take, and
-  /// what already arrived is kept. Each request has its own deadline
-  /// instead (see [_musicTask]), so a socket that never answers still
-  /// cannot hold a reading for the rest of the session.
-  Future<T> _run<T>(_Task<T> task) {
+  /// How long a reading as a whole may take. Each request also has its
+  /// own deadline (see [_musicTask]), but the client under a request
+  /// retries a timed-out one several times, so on a stuck network one
+  /// call holds for over a minute and a pool's batches for several:
+  /// the reading needs a deadline of its own. The weekly genre reading
+  /// is the exception, at about a hundred requests behind a stale
+  /// cache; its requests keep their own deadlines either way.
+  @visibleForTesting
+  static Duration? readingTimeout({bool weeklyGenres = false}) =>
+      weeklyGenres ? null : const Duration(seconds: 90);
+
+  Future<T> _run<T>(_Task<T> task, {bool weeklyGenres = false}) {
     if (!_online) return Future.error(const MoodsCancelled());
-    return _worker.run(_musicTask(task), timeout: null);
+    return _worker.run(
+      _musicTask(task),
+      timeout: readingTimeout(weeklyGenres: weeklyGenres),
+    );
   }
 
   // Invalidates playlists produced with the former manual tuning.
@@ -800,8 +809,12 @@ class MoodsService {
     try {
       final region = country;
       final language = languageSetting.languageCode;
-      // About a hundred requests, each on its own deadline.
-      final result = await _run(_genresTask(region, language));
+      // About a hundred requests, each on its own deadline, and no
+      // deadline on the reading as a whole (see [readingTimeout]).
+      final result = await _run(
+        _genresTask(region, language),
+        weeklyGenres: true,
+      );
       if (generation != _generation || !_enabled) return const [];
       if (result.isNotEmpty) {
         await _cache.put(_genresKey, {
@@ -1306,9 +1319,9 @@ Future<T> Function() _musicTask<T>(_Task<T> task) => () async {
   }
 };
 
-/// Gives each request its own deadline, instead of the reading as a
-/// whole: a request that never answers fails on its own, and the rest of
-/// the reading keeps what it already got.
+/// Gives each request its own deadline, on top of the reading's: a
+/// request that never answers fails on its own, and the rest of the
+/// reading keeps what it already got.
 @visibleForTesting
 class MoodsRequestDeadlineClient extends http.BaseClient {
   MoodsRequestDeadlineClient(this._inner, this._deadline);
