@@ -152,4 +152,61 @@ void main() {
       expect(personal.readAsStringSync(), 'personal recording');
     },
   );
+
+  test('staging left by a killed download is swept, the rest stays', () async {
+    final root = await Directory.systemTemp.createTemp('zenify_staging');
+    addTearDown(() => root.delete(recursive: true));
+    final outside = await Directory.systemTemp.createTemp('zenify_outside');
+    addTearDown(() => outside.delete(recursive: true));
+    downloadsDirPath = root.path;
+    applicationDirPath = root.path;
+    final tracks = Directory('${root.path}/${FilePaths.tracksDir}')
+      ..createSync();
+    final artworks = Directory('${root.path}/${FilePaths.artworksDir}')
+      ..createSync();
+    final staging = Directory('${tracks.path}/.zenify-download-abc123')
+      ..createSync();
+    File('${staging.path}/audio.part').writeAsStringSync('half a song');
+    final artworkStaging = Directory('${artworks.path}/.zenify-download-def456')
+      ..createSync();
+    File('${artworkStaging.path}/artwork.part').writeAsStringSync('half');
+    final kept = File('${tracks.path}/dQw4w9WgXcQ.m4a')
+      ..writeAsStringSync('whole');
+    final mine = Directory('${tracks.path}/my own folder')..createSync();
+    File('${outside.path}/precious.txt').writeAsStringSync('mine');
+    final link = Link('${tracks.path}/.zenify-download-link');
+    await link.create(outside.path);
+
+    await FilePaths.sweepStaging(root.path);
+
+    expect(staging.existsSync(), isFalse);
+    expect(artworkStaging.existsSync(), isFalse);
+    expect(kept.readAsStringSync(), 'whole');
+    expect(mine.existsSync(), isTrue);
+    // A link wearing our name must not take what it points at with it.
+    expect(File('${outside.path}/precious.txt').existsSync(), isTrue);
+  });
+
+  test('deleting every download also removes staging leftovers', () async {
+    final root = await Directory.systemTemp.createTemp('zenify_staging_all');
+    addTearDown(() => root.delete(recursive: true));
+    downloadsDirPath = '${root.path}/custom';
+    applicationDirPath = '${root.path}/app';
+    for (final base in [downloadsDirPath, applicationDirPath]) {
+      final staging = Directory(
+        '$base/${FilePaths.tracksDir}/.zenify-download-xyz',
+      )..createSync(recursive: true);
+      File('${staging.path}/audio.part').writeAsStringSync('half');
+    }
+
+    await FilePaths.deleteDownloadedFiles(const []);
+
+    for (final base in [downloadsDirPath, applicationDirPath]) {
+      expect(
+        Directory('$base/${FilePaths.tracksDir}/.zenify-download-xyz')
+            .existsSync(),
+        isFalse,
+      );
+    }
+  });
 }

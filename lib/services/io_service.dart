@@ -117,8 +117,44 @@ class FilePaths {
     return false;
   }
 
+  /// Staging folders a download (or a move of the downloads folder) writes
+  /// into before publishing its file. A killed process leaves them behind.
+  static const _stagingPrefixes = ['.zenify-download-', '.zenify-move-'];
+
+  /// Removes staging folders left under [root]'s `tracks/` and `artworks/`.
+  /// Only real folders wearing our names go: a link is left, and what it
+  /// points at with it. Call only when no transfer can be using them.
+  static Future<void> sweepStaging(String root) async {
+    for (final subDir in [tracksDir, artworksDir]) {
+      final directory = Directory('$root/$subDir');
+      if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        continue;
+      }
+      await for (final entity in directory.list(followLinks: false)) {
+        final name = entity.uri.pathSegments
+            .where((segment) => segment.isNotEmpty)
+            .lastOrNull;
+        if (entity is! Directory ||
+            name == null ||
+            !_stagingPrefixes.any(name.startsWith)) {
+          continue;
+        }
+        try {
+          await entity.delete(recursive: true);
+        } on FileSystemException {
+          // Left for the next sweep: a leftover is harmless next to a song.
+        }
+      }
+    }
+  }
+
   /// Deletes registered downloads and orphaned files in the app's own folder.
   static Future<void> deleteDownloadedFiles(List offlineSongs) async {
+    // Runs stopped and exclusive, so no staging folder is in use.
+    for (final root in {applicationDirPath, downloadsDirPath}) {
+      await sweepStaging(root);
+    }
     final paths = <String>{
       for (final song in offlineSongs)
         if (song is Map) ...[

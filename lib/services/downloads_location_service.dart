@@ -67,18 +67,26 @@ class DownloadsLocation {
   /// Resolves [downloadsDirPath]. Must run after [applicationDirPath] is set.
   static Future<void> initialise() async {
     downloadsDirPath = defaultPath;
-    if (!isDesktopPlatform) return;
+    if (isDesktopPlatform) {
+      final custom = customPath;
+      if (custom != null) {
+        // Never recreated: it could fill the mount point of an unplugged drive.
+        if (await Directory(custom).exists()) {
+          downloadsDirPath = custom;
+          unavailable = false;
+        } else {
+          unavailable = true;
+          logger.log(
+            'Downloads folder $custom is unavailable, using the default',
+          );
+        }
+      }
+    }
 
-    final custom = customPath;
-    if (custom == null) return;
-
-    // Never recreated: it could fill the mount point of an unplugged drive.
-    if (await Directory(custom).exists()) {
-      downloadsDirPath = custom;
-      unavailable = false;
-    } else {
-      unavailable = true;
-      logger.log('Downloads folder $custom is unavailable, using the default');
+    // No transfer can be running yet, so staging folders are leftovers of
+    // a download the system killed, in whichever folder it wrote to.
+    for (final root in {applicationDirPath, downloadsDirPath}) {
+      await FilePaths.sweepStaging(root);
     }
   }
 

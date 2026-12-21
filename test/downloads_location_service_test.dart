@@ -299,4 +299,15 @@ void main() {
       expect(File(FilePaths.getAudioPath(songId)).readAsStringSync(), 'audio');
     },
   );
+
+  test('starting up sweeps staging left by a killed download', () async {
+    final staging = Directory('$defaultRoot/tracks/.zenify-download-abc')
+      ..createSync();
+    File('${staging.path}/audio.part').writeAsStringSync('half a song');
+
+    await DownloadsLocation.initialise();
+
+    expect(staging.existsSync(), isFalse);
+    expect(File(FilePaths.getAudioPath(songId)).existsSync(), isTrue);
+  });
 }
