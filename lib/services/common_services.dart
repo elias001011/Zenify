@@ -172,8 +172,7 @@ Future<StreamManifest?> _fetchStreamManifest(String songId) async {
   }
 }
 
-/// Returns a cached song URL if present and still valid. A fresh one is
-/// trusted as is; an old one is checked with a HEAD request first.
+/// Returns a cached song URL if present and still valid.
 Future<String?> _getCachedSongUrl(
   String songId,
   String cacheKey,
@@ -200,10 +199,15 @@ Future<String?> _getCachedSongUrl(
 
   final cacheBox = await Hive.openBox('cache');
   final cacheDate = cacheBox.get('${cacheKey}_date') as DateTime?;
+  final now = DateTime.now();
   final isOld =
-      cacheDate != null &&
-      DateTime.now().difference(cacheDate) > _cacheValidationDuration;
-  if (!isOld || await _validateCachedUrl(songId, cachedUrl)) {
+      cacheDate != null && now.difference(cacheDate) > _cacheValidationDuration;
+
+  if (!isOld) {
+    return cachedUrl;
+  }
+
+  if (await _validateCachedUrl(songId, cachedUrl)) {
     return cachedUrl;
   }
 
@@ -482,9 +486,7 @@ Future<void> updateSongLikeStatus(
   Map? songData,
 }) async {
   final normalizedSongId = songId?.toString().trim() ?? '';
-  if (normalizedSongId.isEmpty) return;
-  // A local file cannot be liked; the UI hides the action, this is the guard.
-  if (isLocalSongId(normalizedSongId)) return;
+  if (normalizedSongId.isEmpty || isLocalSongId(normalizedSongId)) return;
 
   final updateToken = ++_songLikeUpdateToken;
   _latestSongLikeUpdateTokens[normalizedSongId] = updateToken;

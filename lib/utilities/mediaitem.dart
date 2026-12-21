@@ -19,6 +19,8 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
@@ -49,17 +51,16 @@ MediaItem mapToMediaItem(Map song) {
   final offlineSong = ytid != null && !local
       ? getOfflineSongByYtid(ytid)
       : <String, dynamic>{};
-  final isOffline = offlineSong.isNotEmpty;
 
-  final highResImage = song['highResImage']?.toString();
-  final storedArtwork = local
+  final highRes = song['highResImage']?.toString();
+  final artworkPath = local
       ? localFileArtworkPath(song)
       : offlineSong['artworkPath']?.toString();
-  final artUri = storedArtwork != null
-      ? Uri.file(storedArtwork)
-      : local || highResImage == null || highResImage.isEmpty
+  final artUri = artworkPath != null
+      ? Uri.file(artworkPath)
+      : local || highRes == null || highRes.isEmpty
       ? null
-      : Uri.tryParse(highResImage);
+      : Uri.tryParse(highRes);
 
   return MediaItem(
     id: (song['id'] ?? song['ytid'] ?? '').toString(),
@@ -75,18 +76,19 @@ MediaItem mapToMediaItem(Map song) {
       'videoAuthor': song['videoAuthor'],
       'isLive': song['isLive'],
       'highResImage': song['highResImage'],
-      'artWorkPath': (local || isOffline ? storedArtwork : highResImage) ?? '',
+      'artWorkPath': artworkPath ?? (local ? null : highRes) ?? '',
     },
   );
 }
 
-/// Where [item]'s artwork is: a file path for a downloaded song, otherwise
-/// its URL; null without one.
+/// Supplies a native path for local files and the URL for online artwork.
 String? mediaItemArtworkSource(MediaItem item) {
   final uri = item.artUri;
   if (uri == null || uri.toString().isEmpty) return null;
   if (uri.scheme == 'file') {
-    return item.extras?['artWorkPath']?.toString() ?? uri.toFilePath();
+    final path = item.extras?['artWorkPath'];
+    if (path is String && path.isNotEmpty) return path;
+    return uri.toFilePath(windows: Platform.isWindows);
   }
   return uri.toString();
 }
