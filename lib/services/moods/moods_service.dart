@@ -107,9 +107,12 @@ class MoodsService {
     _cancelPending();
   }
 
-  Future<T> _run<T>(_Task<T> task) {
+  Future<T> _run<T>(
+    _Task<T> task, {
+    Duration? timeout = const Duration(seconds: 30),
+  }) {
     if (!_online) return Future.error(const MoodsCancelled());
-    return _worker.run(_musicTask(task));
+    return _worker.run(_musicTask(task), timeout: timeout);
   }
 
   // Invalidates playlists produced with the former manual tuning.
@@ -778,7 +781,11 @@ class MoodsService {
     try {
       final region = country;
       final language = languageSetting.languageCode;
-      final result = await _run(_genresTask(region, language));
+      // About a hundred requests: the one reading allowed to take minutes.
+      final result = await _run(
+        _genresTask(region, language),
+        timeout: const Duration(minutes: 3),
+      );
       if (generation != _generation || !_enabled) return const [];
       if (result.isNotEmpty) {
         await _cache.put(_genresKey, {

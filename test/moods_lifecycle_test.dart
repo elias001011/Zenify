@@ -254,6 +254,28 @@ void main() {
   );
 
   test(
+    'a worker reading that never answers times out, its isolate is '
+    'stopped, and the worker can be reused',
+    () async {
+      final worker = MoodsWorker();
+      final started = ReceivePort(), finished = ReceivePort();
+      addTearDown(started.close);
+      addTearDown(finished.close);
+      addTearDown(worker.cancel);
+      final lateMessages = <dynamic>[];
+      finished.listen(lateMessages.add);
+      final result = worker.run(
+        _slowReading(started.sendPort, finished.sendPort),
+        timeout: const Duration(milliseconds: 50),
+      );
+      await expectLater(result, throwsA(isA<TimeoutException>()));
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      expect(lateMessages, isEmpty);
+      expect(await worker.run(_answer), 42);
+    },
+  );
+
+  test(
     'a worker cancelled before spawning never starts its operation',
     () async {
       final worker = MoodsWorker();

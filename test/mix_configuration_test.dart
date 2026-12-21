@@ -44,5 +44,8 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await moodsService.setMixConfig(discovery: Discovery.balanced);
+    // The dialog's genre reading has no network here; let its deadline
+    // pass instead of leaving the worker's timer pending.
+    await tester.pump(const Duration(minutes: 3));
   });
 }

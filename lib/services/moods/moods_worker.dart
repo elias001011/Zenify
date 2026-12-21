@@ -11,9 +11,25 @@ class MoodsCancelled implements Exception {
 class MoodsWorker {
   final _jobs = <_Job<dynamic>>{};
 
-  Future<T> run<T>(Future<T> Function() task) {
+  /// Runs [task] in its own isolate. A reading that outlives [timeout]
+  /// fails with a [TimeoutException] and its isolate is stopped, so a
+  /// socket that never answers cannot hold the reading (or a memo of it)
+  /// for the rest of the session. Pass null for no deadline.
+  Future<T> run<T>(
+    Future<T> Function() task, {
+    Duration? timeout = const Duration(seconds: 30),
+  }) {
     final job = _Job<T>();
     _jobs.add(job);
+    final timer = timeout == null
+        ? null
+        : Timer(timeout, () {
+            if (!job.result.isCompleted) {
+              job.result.completeError(
+                TimeoutException('Moods reading timed out', timeout),
+              );
+            }
+          });
     job.port.listen((message) {
       if (job.result.isCompleted) return;
       if (message is (bool, Object?)) {
@@ -28,6 +44,7 @@ class MoodsWorker {
     });
     unawaited(_start(job, task));
     return job.result.future.whenComplete(() {
+      timer?.cancel();
       _jobs.remove(job);
       job.port.close();
       job.isolate?.kill(priority: Isolate.immediate);
