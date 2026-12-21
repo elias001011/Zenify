@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/keyboard_shortcuts_manager.dart';
+import 'package:musify/services/settings_manager.dart' show repeatNotifier;
 
 import '../support/app_harness.dart';
 
@@ -22,6 +23,13 @@ class _Player implements AudioPlayer {
 class _Handler extends BaseAudioHandler implements MusifyAudioHandler {
   final calls = <String>[];
   final _player = _Player();
+  bool next = false;
+
+  @override
+  bool get hasNext => next;
+
+  @override
+  Future<void> skipOrRepeat() async => calls.add('skipOrRepeat');
 
   @override
   AudioPlayer get audioPlayer => _player;
@@ -65,6 +73,49 @@ void main() {
     );
     KeyboardShortcutsManager.invoke(ShortcutAction.playPause);
     expect(handler.calls, ['pause', 'play']);
+  });
+
+  testWidgets('next track follows the Next button rule', (tester) async {
+    final handler = _Handler();
+    audioHandler = handler;
+    addTearDown(() => repeatNotifier.value = AudioServiceRepeatMode.none);
+    handler.mediaItem.add(
+      const MediaItem(id: 'a', title: 'Song', extras: {'ytid': 'a'}),
+    );
+
+    // Last song, no repeat: the button is disabled, so the shortcut does
+    // nothing instead of stopping playback.
+    repeatNotifier.value = AudioServiceRepeatMode.none;
+    KeyboardShortcutsManager.invoke(ShortcutAction.nextTrack);
+    await tester.pump();
+    expect(handler.calls, isEmpty);
+
+    // Repeat one on the last song restarts it, as the button does.
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    KeyboardShortcutsManager.invoke(ShortcutAction.nextTrack);
+    await tester.pump();
+    expect(handler.calls, ['skipOrRepeat']);
+
+    // A song after this one goes to it, repeat or not.
+    repeatNotifier.value = AudioServiceRepeatMode.none;
+    handler.next = true;
+    KeyboardShortcutsManager.invoke(ShortcutAction.nextTrack);
+    await tester.pump();
+    expect(handler.calls, ['skipOrRepeat', 'skipOrRepeat']);
+
+    // A live stream has no repeat to restart with.
+    handler.next = false;
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'live',
+        title: 'Live',
+        extras: {'ytid': 'live', 'isLive': true},
+      ),
+    );
+    KeyboardShortcutsManager.invoke(ShortcutAction.nextTrack);
+    await tester.pump();
+    expect(handler.calls, ['skipOrRepeat', 'skipOrRepeat']);
   });
 
   test('labels modifiers before the key', () {

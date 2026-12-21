@@ -280,7 +280,14 @@ class KeyboardShortcutsManager {
           audioHandler.play();
         }
       case ShortcutAction.nextTrack:
-        unawaited(skipWithDirection(1, audioHandler.skipToNext));
+        // The Next button's rule: a song after this one, or a repeat mode
+        // to go on with. On the last song without repeat the button is
+        // disabled; the shortcut must not stop playback instead.
+        final live = audioHandler.mediaItem.value?.extras?['isLive'] == true;
+        if (audioHandler.hasNext ||
+            (!live && repeatNotifier.value != AudioServiceRepeatMode.none)) {
+          unawaited(skipWithDirection(1, audioHandler.skipOrRepeat));
+        }
       case ShortcutAction.previousTrack:
         unawaited(skipWithDirection(-1, audioHandler.skipToPrevious));
       case ShortcutAction.seekForward:
