@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart'
-    show MediaItem;
+    show AudioServiceRepeatMode, MediaItem;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
@@ -925,6 +925,273 @@ void main() {
     expect(peer.id, _senderId);
     expect(peer.port, 45678);
     expect(service.hasIncomingSession, isFalse);
+  });
+
+  test('HTTP state without probe needs the controlling sender', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+
+    // Paired but not controlling: the real state stays private, unlike
+    // the probe, which only proves identity.
+    final (deniedStatus, denied) =
+        await signed('/remote/state', const {}, nonce());
+    expect(deniedStatus, HttpStatus.conflict, reason: '$denied');
+    expect(denied['error'], 'not_controlling');
+
+    final (playStatus, _) = await signed('/remote/play', {
+      ...playPayload(),
+      'options': {'speed': 1.25, 'repeat': 'one'},
+    }, nonce());
+    expect(playStatus, HttpStatus.ok);
+    expect(receiver.playOptions?.speed, 1.25);
+    expect(receiver.playOptions?.repeat, AudioServiceRepeatMode.one);
+
+    final (status, reply) = await signed('/remote/state', const {}, nonce());
+    expect(status, HttpStatus.ok, reason: '$reply');
+    final state = reply['state'] as Map<String, dynamic>;
+    expect(state['index'], 0);
+    expect(state['position'], 5000);
+    expect(state['duration'], 180000);
+    expect(state['playing'], isTrue);
+    expect(state['ytid'], 'video000001');
+  });
+
+  test('HTTP control commands reach the receiver', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+
+    // Nothing to control before a handoff makes this sender the owner.
+    final (deniedStatus, denied) = await signed('/remote/control', {
+      'command': 'pause',
+    }, nonce());
+    expect(deniedStatus, HttpStatus.conflict, reason: '$denied');
+    expect(denied['error'], 'not_controlling');
+    expect(receiver.commands, isEmpty);
+
+    final (playStatus, _) =
+        await signed('/remote/play', playPayload(), nonce());
+    expect(playStatus, HttpStatus.ok);
+
+    for (final command in [
+      'togglePlay',
+      'play',
+      'pause',
+      'next',
+      'previous',
+    ]) {
+      final (status, reply) = await signed('/remote/control', {
+        'command': command,
+      }, nonce());
+      expect(status, HttpStatus.ok, reason: '$command: $reply');
+      expect((reply['state'] as Map)['ytid'], 'video000001');
+    }
+    final (seekStatus, seekReply) = await signed('/remote/control', {
+      'command': 'seek',
+      'position': 42000,
+    }, nonce());
+    expect(seekStatus, HttpStatus.ok, reason: '$seekReply');
+    expect(receiver.commands, [
+      ZenifyConnectCommand.togglePlay,
+      ZenifyConnectCommand.play,
+      ZenifyConnectCommand.pause,
+      ZenifyConnectCommand.skipNext,
+      ZenifyConnectCommand.skipPrevious,
+      ZenifyConnectCommand.seek,
+    ]);
+    expect(receiver.positions.last, const Duration(seconds: 42));
+    // Controlling commands keep the session; only stop ends it.
+    expect(service.hasIncomingSession, isTrue);
+
+    final (badStatus, bad) = await signed('/remote/control', {
+      'command': 'explode',
+    }, nonce());
+    expect(badStatus, HttpStatus.badRequest, reason: '$bad');
+    expect(bad['error'], 'invalid_command');
+    expect(receiver.commands, hasLength(6));
+  });
+
+  test('HTTP options, volume, sleep and queue commands', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+    final (playStatus, _) =
+        await signed('/remote/play', playPayload(), nonce());
+    expect(playStatus, HttpStatus.ok);
+
+    final (optionsStatus, optionsReply) = await signed('/remote/control', {
+      'command': 'playbackOptions',
+      'options': {'speed': 1.5, 'repeat': 'all'},
+    }, nonce());
+    expect(optionsStatus, HttpStatus.ok, reason: '$optionsReply');
+    expect(receiver.options?.speed, 1.5);
+    expect(receiver.options?.repeat, AudioServiceRepeatMode.all);
+    expect((optionsReply['state'] as Map)['speed'], 1.5);
+
+    final (badOptionsStatus, badOptions) = await signed('/remote/control', {
+      'command': 'playbackOptions',
+      'options': {'speed': 99},
+    }, nonce());
+    expect(badOptionsStatus, HttpStatus.badRequest, reason: '$badOptions');
+    expect(badOptions['error'], 'invalid_playback_options');
+    expect(receiver.options?.speed, 1.5);
+
+    final (volumeStatus, volumeReply) = await signed('/remote/control', {
+      'command': 'setVolume',
+      'volume': 0.4,
+    }, nonce());
+    expect(volumeStatus, HttpStatus.ok, reason: '$volumeReply');
+    expect(receiver.volume, 0.4);
+    expect((volumeReply['state'] as Map)['volume'], 0.4);
+
+    final (badVolumeStatus, badVolume) = await signed('/remote/control', {
+      'command': 'setVolume',
+      'volume': 2,
+    }, nonce());
+    expect(badVolumeStatus, HttpStatus.badRequest, reason: '$badVolume');
+    expect(badVolume['error'], 'invalid_volume');
+    expect(receiver.volume, 0.4);
+
+    final (sleepStatus, sleepReply) = await signed('/remote/control', {
+      'command': 'sleepAtTrackEnd',
+      'enabled': true,
+    }, nonce());
+    expect(sleepStatus, HttpStatus.ok, reason: '$sleepReply');
+    expect(receiver.sleepAtTrackEnd, isTrue);
+
+    final (badSleepStatus, badSleep) = await signed('/remote/control', {
+      'command': 'sleepAtTrackEnd',
+      'enabled': 'yes',
+    }, nonce());
+    expect(badSleepStatus, HttpStatus.badRequest, reason: '$badSleep');
+    expect(badSleep['error'], 'invalid_command');
+    expect(receiver.sleepAtTrackEnd, isTrue);
+
+    final (syncStatus, syncReply) = await signed('/remote/control', {
+      'command': 'syncQueue',
+      'queue': [
+        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
+        {'ytid': 'video000002', 'title': 'Next', 'artist': 'Artist'},
+      ],
+      'index': 1,
+      'previousIndex': 0,
+    }, nonce());
+    expect(syncStatus, HttpStatus.ok, reason: '$syncReply');
+    expect(receiver.syncedQueue, hasLength(2));
+    expect(receiver.syncedIndex, 1);
+    expect(receiver.syncedPreviousIndex, 0);
+
+    final (badSyncStatus, badSync) = await signed('/remote/control', {
+      'command': 'syncQueue',
+      'queue': [
+        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
+      ],
+      'index': 5,
+      'previousIndex': 0,
+    }, nonce());
+    expect(badSyncStatus, HttpStatus.badRequest, reason: '$badSync');
+    expect(badSync['error'], 'invalid_queue');
+    expect(receiver.syncedIndex, 1);
+  });
+
+  test('HTTP cancelHandoff before the play refuses that handoff', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+    final handoff = nonce();
+
+    final (status, reply) = await signed('/remote/control', {
+      'command': 'cancelHandoff',
+      'handoff': handoff,
+    }, nonce());
+    expect(status, HttpStatus.ok, reason: '$reply');
+    expect(reply.containsKey('state'), isFalse);
+
+    // The cancelled handoff itself arriving late must not start.
+    final (playStatus, playReply) =
+        await signed('/remote/play', playPayload(), handoff);
+    expect(playStatus, HttpStatus.conflict, reason: '$playReply');
+    expect(playReply['error'], 'not_controlling');
+    expect(receiver.plays, 0);
+    expect(service.hasIncomingSession, isFalse);
+
+    // A fresh handoff from the same sender still works.
+    final (retryStatus, _) =
+        await signed('/remote/play', playPayload(), nonce());
+    expect(retryStatus, HttpStatus.ok);
+    expect(receiver.plays, 1);
+  });
+
+  test('HTTP cancelHandoff stops a handoff still loading', () async {
+    final receiver = _Receiver()..playGate = Completer<void>();
+    await start(receiver: receiver);
+    final handoff = nonce();
+    final playing = signed('/remote/play', playPayload(), handoff);
+    await receiver.playStarted.future.timeout(const Duration(seconds: 5));
+    expect(service.hasIncomingSession, isTrue);
+
+    final (status, reply) = await signed('/remote/control', {
+      'command': 'cancelHandoff',
+      'handoff': handoff,
+    }, nonce());
+    expect(status, HttpStatus.ok, reason: '$reply');
+    expect(service.hasIncomingSession, isFalse);
+
+    receiver.playGate!.complete();
+    final (playStatus, playReply) = await playing;
+    expect(playStatus, HttpStatus.conflict, reason: '$playReply');
+    expect(playReply['error'], 'not_controlling');
+
+    // The queued stop lands once the load unwinds, so a track that
+    // finished loading in the meantime does not keep playing.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(receiver.commands, [ZenifyConnectCommand.stop]);
+    expect(service.hasIncomingSession, isFalse);
+  });
+
+  test('HTTP cancelHandoff rejects a malformed handoff id', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+    final (status, reply) = await signed('/remote/control', {
+      'command': 'cancelHandoff',
+      'handoff': 'nope',
+    }, nonce());
+    expect(status, HttpStatus.badRequest, reason: '$reply');
+    expect(reply['error'], 'invalid_request');
+    expect(receiver.commands, isEmpty);
+  });
+
+  test('HTTP routes reject unknown paths, wrong methods, no auth', () async {
+    await start();
+
+    final (unknownStatus, unknown) = await post('/remote/nope', const {});
+    expect(unknownStatus, HttpStatus.notFound);
+    expect(unknown['error'], 'unknown_route');
+
+    final controlRequest = await client.getUrl(uri('/remote/control'));
+    final controlResponse = await controlRequest.close();
+    final controlBody = jsonDecode(
+      await utf8.decoder.bind(controlResponse).join(),
+    ) as Map<String, dynamic>;
+    expect(controlResponse.statusCode, HttpStatus.methodNotAllowed);
+    expect(controlBody['error'], 'wrong_method');
+    expect(
+      controlResponse.headers.value(HttpHeaders.allowHeader),
+      'POST',
+    );
+
+    final stateRequest = await client.postUrl(uri('/remote/state'));
+    stateRequest.write('{}');
+    final stateResponse = await stateRequest.close();
+    await stateResponse.drain<void>();
+    expect(stateResponse.statusCode, HttpStatus.methodNotAllowed);
+    expect(stateResponse.headers.value(HttpHeaders.allowHeader), 'GET');
+
+    // State without the signed envelope never reaches the receiver.
+    final bareRequest = await client.getUrl(uri('/remote/state'));
+    final bareResponse = await bareRequest.close();
+    final bareBody = jsonDecode(
+      await utf8.decoder.bind(bareResponse).join(),
+    ) as Map<String, dynamic>;
+    expect(bareResponse.statusCode, HttpStatus.badRequest);
+    expect(bareBody['error'], 'invalid_request');
   });
 
   test(
