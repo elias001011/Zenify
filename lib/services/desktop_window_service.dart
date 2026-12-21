@@ -293,6 +293,7 @@ class _DesktopTitleBarThemeState extends State<DesktopTitleBarTheme>
             resizeEdgeSize: 4,
             enableResizeEdges: _maximized || _fullScreen ? const [] : null,
             child: ClipRRect(
+              clipBehavior: radius == 0 ? Clip.none : Clip.antiAlias,
               borderRadius: BorderRadius.circular(radius),
               child: Stack(
                 fit: StackFit.expand,

@@ -101,6 +101,7 @@ class _HomePageState extends State<HomePage> {
   /// Back in the app after a while, the playlist of the moment or of the
   /// day may have changed; the rest come from the cache.
   void _refreshIfStale() {
+    if (!_showsMoods) return;
     final now = DateTime.now();
     final crossedSlot =
         now.hour ~/ 4 != _zenifyLoadedAt.hour ~/ 4 ||

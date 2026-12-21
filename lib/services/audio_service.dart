@@ -390,6 +390,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// Keeps the fade in step with the player. While a song loads the player
   /// still holds the one before it: the fade waits for the new one.
   void _updateSongFade() {
+    // Fade off and already at full volume: nothing to keep in step. A gain
+    // below 1 still updates, so switching the fade off restores it.
+    if (songFadeSeconds.value == 0 && _songFade.gain == 1) {
+      _songFade.cancel();
+      return;
+    }
     if (_currentLoadingIndex < 0) {
       unawaited(_songFade.update());
     } else {
