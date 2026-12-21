@@ -1354,6 +1354,7 @@ class ZenifyConnectService {
         _incomingChallenge = challenge;
         final timeout = Timer(_approvalTimeout, () => _end(ended));
         try {
+          var declined = false;
           final approved = await Future.any([
             approver(
               ZenifyConnectPairingRequest(
@@ -1361,17 +1362,25 @@ class ZenifyConnectService {
                 code: challenge.code,
                 ended: ended.future,
               ),
-            ),
+            ).then((value) {
+              // The dialog also answers false when the attempt ends
+              // under it; that is not a decline.
+              if (!value && !ended.isCompleted) declined = true;
+              return value;
+            }),
             ended.future.then((_) => false),
           ]);
           if (!approved ||
               ended.isCompleted ||
               generation != _generation ||
               !_receivingAllowed) {
-            // Declined or expired: this host waits before asking again.
-            _lastPairStart[host] = DateTime.now().add(
-              const Duration(seconds: 15),
-            );
+            // Only a real decline cools the host down; the sender
+            // cancelling its own attempt must not block its retry.
+            if (declined) {
+              _lastPairStart[host] = DateTime.now().add(
+                const Duration(seconds: 15),
+              );
+            }
             throw const ZenifyConnectException('pairing_declined');
           }
           _approvedChallenges[nonce] = challenge._withExpiry(

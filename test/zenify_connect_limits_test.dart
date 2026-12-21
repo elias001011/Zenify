@@ -81,7 +81,10 @@ void main() {
   late ZenifyConnectService service;
   late HttpClient client;
 
-  Future<void> start({bool approve = true}) async {
+  Future<void> start({
+    bool approve = true,
+    Future<bool> Function(ZenifyConnectPairingRequest)? approver,
+  }) async {
     await box.put('zenifyConnectV1Identity', _receiverId);
     await box.put('zenifyConnectV1Pairings', {
       _senderId: {'name': 'Sender', 'incoming': _pairKey},
@@ -91,7 +94,7 @@ void main() {
       receive: true,
       name: 'Receiver',
       receiver: _Receiver(),
-      approvePairing: (_) async => approve,
+      approvePairing: approver ?? (_) async => approve,
     );
   }
 
@@ -253,5 +256,81 @@ void main() {
     });
     expect(status, HttpStatus.conflict);
     expect(body['error'], 'busy');
+  });
+
+  test('cancelling own pairing does not trigger the decline cooldown',
+      () async {
+    // The dialog stays open until the attempt ends, then answers false,
+    // like the real one closing on cancel.
+    await start(
+      approver: (request) async {
+        await request.ended;
+        return false;
+      },
+    );
+    final epoch = service.receiverEpoch!;
+    final exchange = X25519();
+    const sender = 'EEEEEEEEEEEEEEEEEEEEEE';
+    final local = await exchange.newKeyPair();
+    final clientKey = base64UrlEncode((await local.extractPublicKey()).bytes);
+    final (status, challenge) = await post('/remote/pair', {
+      'step': 'begin',
+      'sender': sender,
+      'name': 'Sender',
+      'receiver': _receiverId,
+      'epoch': epoch,
+      'publicKey': clientKey,
+      'replace': false,
+    });
+    expect(status, HttpStatus.ok, reason: '$challenge');
+    final nonce = challenge['challenge'] as String;
+    final context =
+        'zenify-connect-v1|pair|$sender|$_receiverId|$epoch|$nonce'
+        '|$clientKey|${challenge['publicKey']}';
+    final shared = await exchange.sharedSecretKey(
+      keyPair: local,
+      remotePublicKey: SimplePublicKey(
+        base64Url.decode(base64Url.normalize(challenge['publicKey'] as String)),
+        type: KeyPairType.x25519,
+      ),
+    );
+    final derived = await Hkdf(hmac: Hmac.sha256(), outputLength: 36)
+        .deriveKey(
+          secretKey: SecretKey(await shared.extractBytes()),
+          info: utf8.encode(context),
+        );
+    final key = base64UrlEncode(
+      Uint8List.fromList(await derived.extractBytes()).sublist(0, 32),
+    );
+    final confirming = post('/remote/pair', {
+      'step': 'confirm',
+      'challenge': nonce,
+      'proof': await _seal(key, {'challenge': nonce}, '$context|confirm'),
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final (cancelStatus, _) = await post('/remote/pair', {
+      'step': 'cancel',
+      'challenge': nonce,
+      'proof': await _seal(key, {'challenge': nonce}, '$context|cancel'),
+    });
+    expect(cancelStatus, HttpStatus.ok);
+    final (confirmStatus, confirmBody) = await confirming;
+    expect(confirmStatus, HttpStatus.forbidden);
+    expect(confirmBody['error'], 'pairing_declined');
+
+    // Only the 3 s begin throttle applies, not the 15 s decline cooldown:
+    // a fresh attempt from the same host goes through right after it.
+    await Future<void>.delayed(const Duration(milliseconds: 3200));
+    final retry = await exchange.newKeyPair();
+    final (retryStatus, retryBody) = await post('/remote/pair', {
+      'step': 'begin',
+      'sender': 'FFFFFFFFFFFFFFFFFFFFFF',
+      'name': 'Sender',
+      'receiver': _receiverId,
+      'epoch': epoch,
+      'publicKey': base64UrlEncode((await retry.extractPublicKey()).bytes),
+      'replace': false,
+    });
+    expect(retryStatus, HttpStatus.ok, reason: '$retryBody');
   });
 }
