@@ -24,7 +24,6 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:musify/constants/app_constants.dart';
 import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/widgets/no_artwork_cube.dart';
 import 'package:musify/widgets/spinner.dart';
@@ -34,7 +33,7 @@ class SongArtworkWidget extends StatelessWidget {
     super.key,
     required this.size,
     required this.metadata,
-    this.borderRadius = commonBarArtworkRadius,
+    this.borderRadius = 10.0,
     this.errorWidgetIconSize = 20.0,
   });
   final double size;

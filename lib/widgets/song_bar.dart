@@ -806,7 +806,7 @@ class _OfflineArtwork extends StatelessWidget {
       width: size,
       height: size,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(commonBarArtworkRadius),
+        borderRadius: BorderRadius.circular(10),
         child: Stack(
           children: [
             Image.file(
@@ -883,7 +883,7 @@ class _OnlineArtwork extends StatelessWidget {
               memCacheWidth: 256,
               memCacheHeight: 256,
               imageBuilder: (context, imageProvider) => ClipRRect(
-                borderRadius: BorderRadius.circular(commonBarArtworkRadius),
+                borderRadius: BorderRadius.circular(10),
                 child: Stack(
                   children: [
                     Image(
