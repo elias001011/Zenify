@@ -57,6 +57,15 @@ import 'package:musify/utilities/queue_entry_utils.dart';
 import 'package:musify/utilities/repeat_mode_utils.dart';
 import 'package:rxdart/rxdart.dart';
 
+/// The likeable song on display, which is not always the queue's current
+/// song (a radio station plays outside the queue). A live stream and a
+/// local file cannot be liked, as in the app.
+String? likeableYtidOf(MediaItem? item) {
+  if (item == null || item.extras?['isLive'] == true) return null;
+  final ytid = item.extras?['ytid']?.toString();
+  return ytid == null || ytid.isEmpty || isLocalSongId(ytid) ? null : ytid;
+}
+
 class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   MusifyAudioHandler() {
     final androidEqualizer = Platform.isAndroid ? AndroidEqualizer() : null;
@@ -758,14 +767,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     ];
   }
 
-  /// The song on display, which is not always the queue's current song (a
-  /// radio station plays outside the queue). A live stream cannot be liked.
-  String? get _likeableYtid {
-    final item = mediaItem.valueOrNull;
-    if (item == null || item.extras?['isLive'] == true) return null;
-    final ytid = item.extras?['ytid']?.toString();
-    return ytid == null || ytid.isEmpty ? null : ytid;
-  }
+  String? get _likeableYtid => likeableYtidOf(mediaItem.valueOrNull);
 
   Future<void> _toggleCurrentSongLike() async {
     final ytid = _likeableYtid;
