@@ -2,6 +2,7 @@ library just_audio_media_kit;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
@@ -14,6 +15,13 @@ import 'src/audio_sources.dart';
 /// An [AudioPlayerPlatform] which wraps `package:media_kit`'s [Player]
 class MediaKitPlayer extends AudioPlayerPlatform {
   static const kErrorCode = 1;
+
+  /// Where mpv must go for [position] inside a clip starting at
+  /// [clipStart]: positions the app sees are relative to the clip, mpv's
+  /// are relative to the whole file.
+  @visibleForTesting
+  static Duration nativePosition(Duration position, Duration? clipStart) =>
+      clipStart == null ? position : position + clipStart;
 
   /// `package:media_kit`'s [Player]
   late final Player _player;
@@ -342,7 +350,13 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         if (!identical(_loadCompleter, loading) || loading.isCompleted) return;
         _mediaOpened = true;
         if (request.initialPosition != null) {
-          _setPosition = _position = request.initialPosition!;
+          _position = request.initialPosition!;
+          // _setPosition is handed to mpv as-is, so it needs the clip
+          // start the app-relative position leaves out, like seek does.
+          _setPosition = nativePosition(
+            _position,
+            playable.medias.elementAtOrNull(index)?.start,
+          );
         }
         // A short local file can finish buffering before open() returns;
         // that event was ignored above, so settle the load here instead
@@ -444,13 +458,11 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     if (position != null) {
       _position = position;
 
-      final start = _currentMedia?.start;
-      var nativePosition = position;
-      if (start != null) nativePosition += start;
+      final target = nativePosition(position, _currentMedia?.start);
       if (_player.state.duration.inSeconds > 0) {
-        await _player.seek(nativePosition);
+        await _player.seek(target);
       } else {
-        _setPosition = nativePosition;
+        _setPosition = target;
       }
     } else {
       _position = Duration.zero;
