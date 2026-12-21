@@ -135,6 +135,117 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+  test(
+    'a seek into another clip lands at its position, not its start',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final previousMode = NativePlayer.test;
+      NativePlayer.test = true;
+      addTearDown(() => NativePlayer.test = previousMode);
+      MediaKit.ensureInitialized(libmpv: library);
+      // Half a minute of silence behind a slow server, as a stream
+      // would be when the TV hands playback back: jumping to the clip
+      // that holds the resume point reloads the entry, and the seek
+      // right after the jump must not be dropped by that load.
+      final wav = silentWav(size: 16000 * 30);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serving = server.listen((request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final range = RegExp(r'bytes=(\d+)-(\d*)')
+            .firstMatch(request.headers.value('range') ?? '');
+        final start = range == null ? 0 : int.parse(range[1]!);
+        final end = range == null || range[2]!.isEmpty
+            ? wav.length - 1
+            : int.parse(range[2]!).clamp(0, wav.length - 1);
+        request.response.headers.contentType = ContentType('audio', 'wav');
+        request.response.headers.set('accept-ranges', 'bytes');
+        if (range != null) {
+          request.response.statusCode = HttpStatus.partialContent;
+          request.response.headers.set(
+            'content-range',
+            'bytes $start-$end/${wav.length}',
+          );
+        }
+        request.response.contentLength = end - start + 1;
+        request.response.add(wav.sublist(start, end + 1));
+        await request.response.close();
+      });
+      addTearDown(() async {
+        await server.close(force: true);
+        await serving.cancel();
+      });
+      final player = MediaKitPlayer('native-clip-seek');
+      addTearDown(() => bounded('player.release', player.release));
+      await player.ready();
+      await player.setVolume(SetVolumeRequest(volume: 0));
+      final events = <PlaybackEventMessage>[];
+      final subscription = player.playbackEventMessageStream.listen(events.add);
+      addTearDown(subscription.cancel);
+      final uri = ProgressiveAudioSourceMessage(
+        id: 'song',
+        uri: 'http://127.0.0.1:${server.port}/audio.wav',
+      );
+      // SponsorBlock cut 0:10-0:15 out.
+      final source = ConcatenatingAudioSourceMessage(
+        id: '',
+        useLazyPreparation: true,
+        shuffleOrder: [0, 1],
+        children: [
+          ClippingAudioSourceMessage(
+            id: 'first',
+            child: uri,
+            start: Duration.zero,
+            end: const Duration(seconds: 10),
+          ),
+          ClippingAudioSourceMessage(
+            id: 'last',
+            child: uri,
+            start: const Duration(seconds: 15),
+            end: const Duration(seconds: 29),
+          ),
+        ],
+      );
+      await player
+          .load(LoadRequest(audioSourceMessage: source))
+          .timeout(const Duration(seconds: 15));
+
+      Future<void> seekIntoClip(int index, int seconds) async {
+        events.clear();
+        await player.seek(
+          SeekRequest(
+            position: Duration(seconds: seconds),
+            index: index,
+          ),
+        );
+        // The load the jump started settles, then a late reset to the
+        // clip's start would show. Paused, the position must stay put.
+        await Future<void>.delayed(const Duration(seconds: 3));
+        final settled = events.lastWhere(
+          (event) => event.currentIndex == index,
+          orElse: () => throw TestFailure('never reached clip $index'),
+        );
+        expect(
+          (settled.updatePosition - Duration(seconds: seconds)).abs(),
+          lessThan(const Duration(seconds: 1)),
+          reason:
+              'clip $index settled at ${settled.updatePosition}, '
+              'not 0:0$seconds',
+        );
+      }
+
+      await seekIntoClip(1, 5);
+      // Same clip again: a whole-song seek names the clip even when
+      // playback is already in it.
+      await seekIntoClip(1, 7);
+      await seekIntoClip(0, 3);
+      await seekIntoClip(1, 7);
+    },
+    skip: library == null
+        ? 'Set MUSIFY_TEST_LIBMPV to run the native backend regression'
+        : false,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   for (final release in [false, true]) {
     test(
       'a native load aborts when ${release ? 'the player closes' : 'a new track loads'}',

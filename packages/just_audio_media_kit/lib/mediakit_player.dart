@@ -110,6 +110,10 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// [LoadRequest.initialPosition] or [seek] request before [Player.play] was called and/or finished loading.
   Duration? _setPosition;
 
+  /// Bumped by every load and seek, so a seek still waiting for its
+  /// entry to load knows when a newer command has taken the player.
+  int _seekGeneration = 0;
+
   Media? get _currentMedia {
     var medias = _player.state.playlist.medias;
     if (medias.isEmpty) return null;
@@ -347,6 +351,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _interruptLoad();
     _mediaOpened = false;
     _setPosition = null;
+    _seekGeneration++;
     final loading = _loadCompleter = Completer<Duration?>();
     _loadingUri = playable.medias.elementAtOrNull(index)?.uri;
     _currentIndex = index;
@@ -459,9 +464,32 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     return SetShuffleModeResponse();
   }
 
+  /// Waits until mpv can seek the entry a jump landed on. The jump only
+  /// sets `playlist-pos`; the entry then loads, and a seek issued while
+  /// it does is rejected by mpv and lost, leaving playback at the
+  /// clip's start. `seekable` is unavailable for exactly that window.
+  /// Returns false when a newer load or seek took the player, or the
+  /// entry is still loading after the wait.
+  Future<bool> _waitUntilSeekable(int? index, int generation) async {
+    if (!_mediaOpened || _player.platform is! NativePlayer) return true;
+    final deadline = DateTime.now().add(const Duration(seconds: 15));
+    while (true) {
+      if (generation != _seekGeneration) return false;
+      final seekable = await getProperty(_player, 'seekable');
+      final atIndex = index == null ||
+          await getProperty(_player, 'playlist-pos') == '$index';
+      // 'no' is a loaded entry that cannot seek (a live stream): let
+      // the seek go and be ignored, as before, instead of waiting.
+      if (atIndex && (seekable == 'yes' || seekable == 'no')) return true;
+      if (DateTime.now().isAfter(deadline)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+  }
+
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     _logger.finest('seek(${request.toMap()})');
+    final generation = ++_seekGeneration;
     if (request.index != null) {
       await _player.jump(request.index!);
       if (!_playing) await _player.pause();
@@ -479,7 +507,12 @@ class MediaKitPlayer extends AudioPlayerPlatform {
           _currentMedia?.start,
         ),
       );
-      if (_player.state.duration.inSeconds > 0) {
+      if (!await _waitUntilSeekable(request.index, generation)) {
+        if (generation != _seekGeneration) return SeekResponse();
+        // Still loading: hand the target to the duration listener,
+        // which seeks once the entry reports one.
+        _setPosition = target;
+      } else if (_player.state.duration.inSeconds > 0) {
         await _player.seek(target);
       } else {
         _setPosition = target;
@@ -546,6 +579,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _logger.info('releasing player resources');
     _interruptLoad();
     _mediaOpened = false;
+    _seekGeneration++;
     await _player.dispose();
     // cancel all stream subscriptions
     for (final StreamSubscription subscription in _streamSubscriptions) {
