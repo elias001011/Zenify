@@ -30,6 +30,8 @@ class _Handler extends MusifyAudioHandler {
   bool get hasPrevious => previous;
   @override
   bool get canSkipToNext => next;
+  @override
+  bool get canSkipToPrevious => previous;
 
   @override
   Future<void> skipToNext({bool playWhenReady = true}) async => skippedToNext++;
