@@ -352,12 +352,10 @@ class KeyboardShortcutsManager {
         _openSearchShortcut();
       case ShortcutAction.goBack:
         final navigator = NavigationManager.parentNavigatorKey.currentState;
-        if (navigator != null) {
-          if (_isPlayerOnTop(navigator)) {
-            // Respects PopScope: an open panel closes before the player.
-            unawaited(navigator.maybePop());
-            break;
-          }
+        if (navigator != null && _isPlayerOnTop) {
+          // Respects PopScope: an open panel closes before the player.
+          unawaited(navigator.maybePop());
+          break;
         }
         if (NavigationManager.router.canPop()) {
           NavigationManager.router.pop();
@@ -385,8 +383,7 @@ class KeyboardShortcutsManager {
     }
   }
 
-  static bool _isPlayerOnTop(NavigatorState navigator) =>
-      nowPlayingRoute?.isCurrent ?? false;
+  static bool get _isPlayerOnTop => nowPlayingRoute?.isCurrent ?? false;
 
   /// Same as the offline action in the song menu (`song_bar.dart`).
   static Future<void> _toggleCurrentSongOffline(Map song, String ytid) async {

@@ -544,14 +544,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
     return Row(
       children: [
         if (canPop) _backButton(context),
-        // As on the search page, so the island carries over to it.
-        if (online)
-          IconButton(
-            icon: const Icon(FluentIcons.arrow_left_24_regular),
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: _closeSearch,
-          ),
-        SizedBox(width: canPop || online ? 2 : 14),
+        SizedBox(width: canPop ? 2 : 14),
         if (page?.loading case final notifier?)
           ValueListenableBuilder<bool>(
             valueListenable: notifier,

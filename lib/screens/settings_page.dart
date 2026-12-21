@@ -50,10 +50,10 @@ import 'package:musify/utilities/language_utils.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/utilities/url_launcher.dart';
 import 'package:musify/widgets/bottom_sheet_bar.dart';
+import 'package:musify/widgets/choice_bar.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/desktop_settings_section.dart';
-import 'package:musify/widgets/floating_effect_bar.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/picker.dart';
@@ -199,7 +199,33 @@ class SettingsPage extends StatelessWidget {
             onChanged: (value) => _toggleSystemColor(context, value),
           ),
         ),
-        const FloatingEffectBar(),
+        ChoiceBar<FloatingEffect>(
+          title: context.l10n!.floatingEffect,
+          icon: FluentIcons.layer_24_regular,
+          setting: floatingEffect,
+          choices: [
+            (
+              value: FloatingEffect.solid,
+              label: context.l10n!.floatingEffectSolid,
+              icon: FluentIcons.square_24_filled,
+            ),
+            (
+              value: FloatingEffect.translucent,
+              label: context.l10n!.floatingEffectTranslucent,
+              icon: FluentIcons.square_multiple_24_regular,
+            ),
+            (
+              value: FloatingEffect.blurred,
+              label: context.l10n!.floatingEffectBlurred,
+              icon: FluentIcons.blur_24_regular,
+            ),
+          ],
+          onChosen: (effect) => addOrUpdateData<String>(
+            'settings',
+            'floatingEffect',
+            effect.name,
+          ),
+        ),
         CustomBar(
           context.l10n!.dynamicBackground,
           FluentIcons.color_24_regular,
