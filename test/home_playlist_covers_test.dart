@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/settings_manager.dart';
-import 'package:musify/widgets/glow_row.dart';
 import 'package:musify/widgets/playlist_cube.dart';
 import 'package:musify/widgets/zenify_cover.dart';
 
@@ -20,11 +19,14 @@ Widget _app(Widget child) => localizedApp(Scaffold(body: Center(child: child)));
 
 Widget _carousel(bool zenify) => SizedBox(
   height: 190,
-  child: GlowCarousel(
-    itemCount: 6,
+  child: CarouselView.weighted(
+    flexWeights: const <int>[3, 2, 1],
+    itemSnapping: true,
     onTap: (_) {},
-    itemBuilder: (_, index) =>
-        PlaylistCube(_playlist(index, zenify: zenify), size: 380),
+    children: List.generate(
+      6,
+      (index) => PlaylistCube(_playlist(index, zenify: zenify), size: 380),
+    ),
   ),
 );
 

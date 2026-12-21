@@ -54,6 +54,7 @@ List<PopupMenuEntry<String>> _buildSongMenuItems({
   required ValueListenable<bool> songLikeStatus,
   required ValueListenable<bool> songOfflineStatus,
   required ValueNotifier<bool> songDownloadStatus,
+  required bool showQueueActions,
   bool isRecentSong = false,
   bool canRename = false,
   bool canRemove = false,
@@ -75,12 +76,13 @@ List<PopupMenuEntry<String>> _buildSongMenuItems({
   final renameSongText = l10n.renameSong;
 
   return [
-    buildPopupMenuItem<String>(
-      value: 'play_next',
-      icon: FluentIcons.receipt_play_24_regular,
-      label: playNextText,
-      colorScheme: colorScheme,
-    ),
+    if (showQueueActions)
+      buildPopupMenuItem<String>(
+        value: 'play_next',
+        icon: FluentIcons.receipt_play_24_regular,
+        label: playNextText,
+        colorScheme: colorScheme,
+      ),
     if (showGoToArtist)
       buildPopupMenuItem<String>(
         value: 'go_to_artist',
@@ -88,12 +90,13 @@ List<PopupMenuEntry<String>> _buildSongMenuItems({
         label: l10n.goToArtist,
         colorScheme: colorScheme,
       ),
-    buildPopupMenuItem<String>(
-      value: 'add_to_queue',
-      icon: FluentIcons.text_bullet_list_add_24_regular,
-      label: addToQueueText,
-      colorScheme: colorScheme,
-    ),
+    if (showQueueActions)
+      buildPopupMenuItem<String>(
+        value: 'add_to_queue',
+        icon: FluentIcons.text_bullet_list_add_24_regular,
+        label: addToQueueText,
+        colorScheme: colorScheme,
+      ),
     // The radio comes from YouTube Music: online, and not for a local file.
     if (!offlineMode.value && !isLocal)
       buildPopupMenuItem<String>(
@@ -329,6 +332,7 @@ class SongBar extends StatefulWidget {
     this.onRemove,
     this.borderRadius = BorderRadius.zero,
     this.isFromLikedSongs = false,
+    this.showQueueActions = true,
     this.showPlayTime = false,
     this.playlistId,
     this.onRenamed,
@@ -353,6 +357,7 @@ class SongBar extends StatefulWidget {
   final bool showPlayTime;
   final BorderRadius borderRadius;
   final bool isFromLikedSongs;
+  final bool showQueueActions;
   final String? playlistId;
   final VoidCallback? onRenamed;
   final EdgeInsetsGeometry? barPadding;
@@ -697,6 +702,7 @@ class _SongBarState extends State<SongBar> {
       songLikeStatus: _songLikeStatus,
       songOfflineStatus: _songOfflineStatus,
       songDownloadStatus: _songDownloadStatus,
+      showQueueActions: widget.showQueueActions,
       isRecentSong: widget.isRecentSong == true,
       canRename: canRename,
       canRemove: widget.onRemove != null,

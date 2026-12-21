@@ -173,29 +173,3 @@ class _ArrowButton extends StatelessWidget {
     );
   }
 }
-
-/// The phones' weighted carousel (3 : 2 : 1).
-class GlowCarousel extends StatelessWidget {
-  const GlowCarousel({
-    super.key,
-    required this.itemCount,
-    required this.itemBuilder,
-    required this.onTap,
-  });
-
-  final int itemCount;
-  final IndexedWidgetBuilder itemBuilder;
-  final ValueChanged<int> onTap;
-
-  static const weights = [3, 2, 1];
-
-  @override
-  Widget build(BuildContext context) {
-    return CarouselView.weighted(
-      flexWeights: weights,
-      itemSnapping: true,
-      onTap: onTap,
-      children: [for (var i = 0; i < itemCount; i++) itemBuilder(context, i)],
-    );
-  }
-}

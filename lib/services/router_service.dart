@@ -291,14 +291,14 @@ class NavigationManager {
               _artistRoute(),
               _albumRoute(),
               GoRoute(
-                path: 'local-files',
-                pageBuilder: (context, state) =>
-                    _pushPage(child: const LocalFilesPage(), state: state),
-              ),
-              GoRoute(
                 path: 'radioStations',
                 pageBuilder: (context, state) =>
                     _pushPage(child: const RadioStationsPage(), state: state),
+              ),
+              GoRoute(
+                path: 'localFiles',
+                pageBuilder: (context, state) =>
+                    _pushPage(child: const LocalFilesPage(), state: state),
               ),
             ],
           ),

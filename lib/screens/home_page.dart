@@ -269,13 +269,15 @@ class _HomePageState extends State<HomePage> {
     int itemCount,
     double height,
   ) {
-    return GlowCarousel(
-      itemCount: itemCount,
+    return CarouselView.weighted(
+      flexWeights: const <int>[3, 2, 1],
+      itemSnapping: true,
       onTap: (index) => context.push(
         '/home/playlist/${Uri.encodeComponent('${playlists[index]['ytid']}')}',
       ),
-      itemBuilder: (context, index) =>
-          PlaylistCube(playlists[index], size: height * 2),
+      children: List.generate(itemCount, (index) {
+        return PlaylistCube(playlists[index], size: height * 2);
+      }),
     );
   }
 

@@ -31,9 +31,14 @@ class DialogItem extends StatelessWidget {
     required this.iconBgColor,
     required this.label,
     required this.onTap,
-    this.padding = const EdgeInsets.symmetric(vertical: 6),
-    this.backgroundColor,
     this.leading,
+    this.padding = const EdgeInsets.symmetric(vertical: 6),
+    this.iconRightPadding = 12,
+    this.iconSize = 22,
+    this.iconContainerSize = 44,
+    this.fontSize = 15,
+    this.showChevron = true,
+    this.backgroundColor,
     this.trailing,
   });
 
@@ -42,13 +47,18 @@ class DialogItem extends StatelessWidget {
   final Color iconBgColor;
   final String label;
   final VoidCallback onTap;
-  final EdgeInsets padding;
-
-  /// Sets the row apart from the others; the surface by default.
-  final Color? backgroundColor;
 
   /// Replaces the default icon box (e.g. with playlist artwork).
   final Widget? leading;
+  final EdgeInsets padding;
+  final double iconRightPadding;
+  final double iconSize;
+  final double iconContainerSize;
+  final double fontSize;
+  final bool showChevron;
+
+  /// Sets the row apart from the others; the surface by default.
+  final Color? backgroundColor;
 
   /// Takes the chevron's place.
   final Widget? trailing;
@@ -66,18 +76,21 @@ class DialogItem extends StatelessWidget {
           mouseCursor: WidgetStateMouseCursor.clickable,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: iconRightPadding,
+              vertical: 12,
+            ),
             child: Row(
               children: [
                 leading ??
                     Container(
-                      width: 44,
-                      height: 44,
+                      width: iconContainerSize,
+                      height: iconContainerSize,
                       decoration: BoxDecoration(
                         color: iconBgColor,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Icon(icon, color: iconColor, size: 22),
+                      child: Icon(icon, color: iconColor, size: iconSize),
                     ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -86,13 +99,13 @@ class DialogItem extends StatelessWidget {
                     style: TextStyle(
                       color: colorScheme.onSurface,
                       fontWeight: FontWeight.w600,
-                      fontSize: 15,
+                      fontSize: fontSize,
                     ),
                   ),
                 ),
                 if (trailing != null)
                   trailing!
-                else
+                else if (showChevron)
                   Icon(
                     FluentIcons.chevron_right_24_regular,
                     color: colorScheme.onSurfaceVariant,

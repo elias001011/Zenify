@@ -474,7 +474,7 @@ class _LibraryPageState extends State<LibraryPage> {
               if (showLocalRow)
                 PlaylistBar(
                   context.l10n!.localFiles,
-                  onPressed: () => context.push('/library/local-files'),
+                  onPressed: () => context.push('/library/localFiles'),
                   cubeIcon: FluentIcons.music_note_2_24_filled,
                   borderRadius:
                       showFixedRows || hasFolders || hasCustomPlaylists

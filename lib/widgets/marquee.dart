@@ -27,6 +27,7 @@ class MarqueeWidget extends StatefulWidget {
   const MarqueeWidget({
     super.key,
     required this.child,
+    this.direction = Axis.horizontal,
     this.animationDuration = const Duration(milliseconds: 6000),
     this.backDuration = const Duration(milliseconds: 800),
     this.pauseDuration = const Duration(milliseconds: 800),
@@ -34,6 +35,7 @@ class MarqueeWidget extends StatefulWidget {
   });
 
   final Widget child;
+  final Axis direction;
   final Duration animationDuration, backDuration, pauseDuration;
   final bool manualScrollEnabled;
 
@@ -100,7 +102,7 @@ class _MarqueeWidgetState extends State<MarqueeWidget>
       },
       child: RepaintBoundary(
         child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+          scrollDirection: widget.direction,
           controller: _scrollController,
           physics: widget.manualScrollEnabled
               ? const AlwaysScrollableScrollPhysics()
