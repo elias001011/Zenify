@@ -365,6 +365,47 @@ void main() {
       expect(saved['ms'], inInclusiveRange(149000, 151000));
     });
 
+    test('a whole-song seek lands in the clip that holds it', () async {
+      // The cast release hands back the receiver's whole-song time. With
+      // 1:00-1:30 cut, 2:50 is 1:20 into the second clip; seeking the
+      // player to a raw 2:50 would resume at 4:20 of the song.
+      platform.songLength = const Duration(seconds: 300);
+      const item = MediaItem(
+        id: 'entry-aaa',
+        title: 'Song aaa',
+        extras: {'ytid': 'aaa'},
+      );
+      final child = AudioSource.uri(
+        Uri.parse('http://127.0.0.1/aaa.mp3'),
+        tag: item,
+      );
+      await handler.audioPlayer.setAudioSources(
+        [
+          ClippingAudioSource(
+            child: child,
+            start: Duration.zero,
+            end: const Duration(seconds: 60),
+            tag: item,
+          ),
+          ClippingAudioSource(
+            child: child,
+            start: const Duration(seconds: 90),
+            tag: item,
+          ),
+        ],
+        initialIndex: 1,
+        initialPosition: const Duration(seconds: 60),
+      );
+      platform.emit(const Duration(seconds: 60), currentIndex: 1);
+      await settle();
+
+      await handler.seekWholeSong(const Duration(seconds: 170));
+      await settle();
+
+      expect(platform.seeks.last.index, 1);
+      expect(platform.seeks.last.position, const Duration(seconds: 80));
+    });
+
     test('a restored position lands in its clip', () async {
       final directory = await Directory.systemTemp.createTemp('zenify_p3');
       addTearDown(() => directory.delete(recursive: true));

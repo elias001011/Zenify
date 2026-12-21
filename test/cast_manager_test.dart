@@ -11,7 +11,7 @@ import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart' show userOfflineSongs;
 import 'package:musify/services/settings_manager.dart'
-    show offlineMode, remoteControlEnabled;
+    show offlineMode, remoteControlEnabled, sponsorBlockSupport;
 import 'package:musify/services/zenify_connect_service.dart'
     show ZenifyConnectPeer;
 
@@ -75,6 +75,7 @@ class _DlnaFake {
 
   final HttpServer server;
   final requests = <String>[];
+  final bodies = <String>[];
   Future<bool> Function(String action, HttpRequest request)? onAction;
 
   CastDevice get device => CastDevice(
@@ -103,7 +104,7 @@ class _DlnaFake {
               .replaceAll('"', '') ??
           '';
       fake.requests.add(action);
-      await request.drain<void>();
+      fake.bodies.add(await utf8.decoder.bind(request).join());
       if (await fake.onAction?.call(action, request) ?? false) return;
       request.response.headers.contentType = ContentType('text', 'xml');
       final reply = switch (action) {
@@ -852,6 +853,74 @@ void main() {
       expect(CastManager.hasActiveSession, isTrue);
     },
   );
+
+  test('casting a restored SponsorBlock song starts the receiver at the '
+      'whole-song position', () async {
+    // The queue was saved at 2:30 of a song whose 1:00-1:30 segment
+    // SponsorBlock cuts. Before Play the bar shows 1:00 into the second
+    // clip; the receiver gets the whole song, so it must start at 2:30,
+    // not at 1:00 inside the cut segment.
+    offlineMode.value = false;
+    sponsorBlockSupport.value = true;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_c1');
+    final track = await File('${directory.path}/audio.m4a')
+        .writeAsString('track');
+    userOfflineSongs.value = [
+      {
+        'ytid': 'bbb',
+        'title': 'Song bbb',
+        'artist': 'Artist',
+        'audioPath': track.path,
+        'sponsorSegments': [
+          {'start': 60, 'end': 90},
+        ],
+      },
+    ];
+    final box = Hive.box('userNoBackup');
+    await box.clear();
+    await box.put('playbackQueue', {
+      'version': 1,
+      'songs': [
+        {
+          'ytid': 'bbb',
+          'queueEntryId': 'entry-bbb',
+          'title': 'Song bbb',
+          'artist': 'Artist',
+          'duration': 300,
+        },
+      ],
+      'index': 0,
+      'keepGoing': false,
+    });
+    await box.put('playbackQueuePosition', {
+      'entry': 'entry-bbb',
+      'ms': 150000,
+    });
+    final handler = audioHandler = MusifyAudioHandler();
+    final cast = CastManager.instance;
+    final fake = await _DlnaFake.start();
+    addTearDown(() async {
+      sponsorBlockSupport.value = false;
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await box.clear();
+      await directory.delete(recursive: true);
+    });
+
+    expect(handler.currentPositionData.position, const Duration(seconds: 60));
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    // The start position reaches a DLNA receiver as a deferred Seek
+    // once it reports PLAYING.
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (!fake.requests.contains('Seek') &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    final seek = fake.bodies[fake.requests.indexOf('Seek')];
+    expect(seek, contains('<Target>00:02:30</Target>'));
+  });
 
   test('stopping a slow receiver restores the local position first', () async {
     offlineMode.value = false;

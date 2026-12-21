@@ -231,14 +231,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         : position;
   }
 
-  /// Where a saved whole-song position starts in [source]: the clip that
-  /// holds it and the position inside that clip. A position inside a cut
+  /// Where a whole-song position starts in [source]: the clip that holds
+  /// it and the position inside that clip. A position inside a cut
   /// segment starts the next clip; a source without clips keeps the
   /// position as it is.
-  ({int? index, Duration? position}) _resumeSeek(AudioSource source) {
-    final resume = _resumePosition;
+  ({int? index, Duration? position}) _resumeSeek(AudioSource source) =>
+      _seekInSequence(source.sequence, _resumePosition);
+
+  ({int? index, Duration? position}) _seekInSequence(
+    List<IndexedAudioSource> sequence,
+    Duration? resume,
+  ) {
     if (resume == null) return (index: null, position: null);
-    final sequence = source.sequence;
     if (sequence.isEmpty ||
         (sequence.length == 1 && sequence.first is! ClippingAudioSource)) {
       return (index: null, position: resume);
@@ -499,6 +503,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _knownDuration(cast.duration.value),
     );
   }
+
+  /// Where the current song is in whole-song time, for handing it to a
+  /// receiver, which gets the whole song. The bar shows a SponsorBlock
+  /// clip's own scale instead: a song saved at 2:30 past a 1:00-1:30 cut
+  /// shows 1:00 there, and the player reports the same while it plays
+  /// the second clip.
+  Duration get wholeSongPosition =>
+      _resumePosition ?? _wholeSongPosition(audioPlayer.position);
 
   /// Current snapshot, for listeners that subscribe while paused and would
   /// otherwise see nothing until the next position event.
@@ -3404,6 +3416,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _queueMemory.savePosition(_resumeEntryId!, _resumePosition!);
         _resumeSeeks.add(null);
         _updatePlaybackState(force: true);
+      } else if (wholeSong && audioPlayer.sequence.isNotEmpty) {
+        // The player seeks inside a SponsorBlock clip, so a whole-song
+        // time lands in the clip that holds it, not that far into the
+        // clip that happens to be current.
+        final target = _seekInSequence(audioPlayer.sequence, position);
+        await audioPlayer.seek(
+          target.position ?? position,
+          index: target.index,
+        );
+        await persistPlaybackState();
       } else {
         await audioPlayer.seek(position);
         await persistPlaybackState();

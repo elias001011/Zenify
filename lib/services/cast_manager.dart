@@ -516,7 +516,7 @@ class CastManager {
         return CastConnectResult.cancelled;
       }
       pendingSession = null;
-      final start = audioHandler.currentPositionData.position;
+      final start = audioHandler.wholeSongPosition;
       final playing =
           wasPlayingOnReceiver ?? audioHandler.shouldContinuePlayback;
       _connectResumeLocal = playing;
@@ -664,7 +664,7 @@ class CastManager {
           return false;
         }
       }
-      final start = from ?? audioHandler.audioPlayer.position;
+      final start = from ?? audioHandler.wholeSongPosition;
       final connect = session is ZenifyConnectCastSession ? session : null;
       if (connect != null && !ZenifyConnectCastSession.supports(item)) {
         return false;
