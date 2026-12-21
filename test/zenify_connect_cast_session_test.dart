@@ -86,7 +86,9 @@ class _Transport implements ZenifyConnectService {
     duration: Duration(minutes: 1),
     playing: false,
   );
-  late final link = _FakeLink(this);
+  late var link = _FakeLink(this);
+  final connectResumes = <bool>[];
+  bool failConnect = false;
 
   void pushState(ZenifyConnectState state) {
     snapshot = state;
@@ -160,7 +162,12 @@ class _Transport implements ZenifyConnectService {
   Future<ZenifyConnectLink> connectLink(
     ZenifyConnectPeer requested, {
     bool resume = false,
-  }) async => link;
+  }) async {
+    connectResumes.add(resume);
+    if (failConnect) throw const ZenifyConnectException('timeout');
+    if (link.isClosed) link = _FakeLink(this);
+    return link;
+  }
 
   @override
   Future<void> swapOverLink(
@@ -430,6 +437,50 @@ void main() {
       expect(session.state, SessionState.disconnected);
     },
   );
+
+  test('disconnect with a dropped link reconnects to stop the receiver',
+      () async {
+    final transport = _Transport();
+    final session = ZenifyConnectCastSession(
+      peer,
+      transport,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    await session.loadQueue([first], first,
+        from: Duration.zero, playing: true);
+    // The link drops (Wi-Fi blip) while the other device keeps playing.
+    await transport.link.close();
+    await Future<void>.delayed(Duration.zero);
+
+    await session.disconnect();
+
+    expect(transport.connectResumes, [false, true]);
+    expect(transport.commands, contains(ZenifyConnectCommand.stop));
+    expect(transport.link.isClosed, isTrue);
+    expect(session.state, SessionState.disconnected);
+  });
+
+  test('disconnect still finishes when the resume link cannot open', () async {
+    final transport = _Transport();
+    final session = ZenifyConnectCastSession(
+      peer,
+      transport,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    await session.loadQueue([first], first,
+        from: Duration.zero, playing: true);
+    await transport.link.close();
+    await Future<void>.delayed(Duration.zero);
+    transport.failConnect = true;
+
+    await session.disconnect().timeout(const Duration(seconds: 6));
+
+    expect(session.state, SessionState.disconnected);
+  });
 
   test(
     'receiver without volume ignores setVolume and failed swap keeps session alive',

@@ -354,11 +354,9 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     _connectingLink = future;
     // ignore(): the caller owns the error; the whenComplete copy of it
     // must not surface as an unhandled async error.
-    future
-        .whenComplete(() {
-          if (identical(_connectingLink, future)) _connectingLink = null;
-        })
-        .ignore();
+    future.whenComplete(() {
+      if (identical(_connectingLink, future)) _connectingLink = null;
+    }).ignore();
     return future;
   }
 
@@ -733,8 +731,13 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
         await _service.cancelPairing(peer);
       } else if (_hasLoaded && !_handoffInFlight) {
         await _commandTail;
-        if (_link != null && !_link!.isClosed) {
-          await _link!.request({'type': 'control', 'command': 'stop'});
+        final link = _link;
+        if (link != null && !link.isClosed) {
+          await link.request({'type': 'control', 'command': 'stop'});
+        } else {
+          // The link dropped but the receiver may still be playing:
+          // disconnecting here must not leave it playing to nobody.
+          await _stopOverResumeLink();
         }
       }
       // A handoff still in flight is revoked by closing the link below:
@@ -743,6 +746,47 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       _detachLink(closeSocket: true);
       _service.releaseOutgoingSession(peer);
       stateMachine.transitionTo(SessionState.disconnected);
+    }
+  }
+
+  /// Opens a resume link just to tell the receiver to stop, giving the
+  /// whole attempt five seconds. Best effort: an unreachable receiver, or
+  /// Connect switched off meanwhile, must not hold disconnect up.
+  Future<void> _stopOverResumeLink() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    Duration remaining() {
+      final left = deadline.difference(DateTime.now());
+      return left > Duration.zero ? left : Duration.zero;
+    }
+
+    ZenifyConnectLink? link;
+    try {
+      // A reconnect already in flight would race this link at the
+      // receiver; it closes itself once it sees the session closed.
+      final reconnecting = _connectingLink;
+      if (reconnecting != null) {
+        await reconnecting
+            .then<void>((_) {}, onError: (Object _) {})
+            .timeout(remaining());
+      }
+      final opening = _service.connectLink(peer, resume: true);
+      try {
+        link = await opening.timeout(remaining());
+      } on TimeoutException {
+        // A link that opens after the deadline is nobody's: close it.
+        unawaited(
+          opening.then<void>((late) => late.close(), onError: (Object _) {}),
+        );
+        rethrow;
+      }
+      await link.request({
+        'type': 'control',
+        'command': 'stop',
+      }, timeout: remaining());
+    } on Object {
+      // Nothing more can be done from here.
+    } finally {
+      if (link != null) unawaited(link.close());
     }
   }
 
