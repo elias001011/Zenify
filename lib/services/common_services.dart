@@ -261,6 +261,7 @@ Future<void> _dropCachedStream(String songId, String cacheKey) async {
   await deleteData('cache', cacheKey);
   await deleteData('cache', '${cacheKey}_date');
   await deleteData('cache', '$cacheKey$_streamHeadersSuffix');
+  await deleteData('cache', '$cacheKey${_streamHeadersSuffix}_date');
 }
 
 /// Whether a stream URL's `expire` timestamp (Unix seconds) has passed.

@@ -100,4 +100,24 @@ void main() {
     expect(asked, 0);
     expect(streamPlaybackHeaders(songId)['user-agent'], 'MintingClient/1.0');
   });
+
+  test('dropping a cached URL drops its headers date too', () async {
+    const songId = 'droppedHeadersSong';
+    final key = 'song_${songId}_${audioQualitySetting.value}_url';
+    final cache = Hive.box('cache');
+    await cache.put(key, 'https://example.com/stream');
+    await cache.put('${key}_date', DateTime.now());
+    await cache.put(
+      '${key}_headers',
+      jsonEncode({'user-agent': 'MintingClient/1.0'}),
+    );
+    await cache.put('${key}_headers_date', DateTime.now());
+
+    await invalidateSongStreamCache(songId);
+
+    expect(cache.containsKey(key), isFalse);
+    expect(cache.containsKey('${key}_date'), isFalse);
+    expect(cache.containsKey('${key}_headers'), isFalse);
+    expect(cache.containsKey('${key}_headers_date'), isFalse);
+  });
 }
