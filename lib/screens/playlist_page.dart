@@ -552,7 +552,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
     return PlaylistDownloadButton(
       playlistId: playlistId,
       songs: _playlist?['list'] as List? ?? const [],
-      resolvePlaylist: () async => _playlist,
+      // The offline copy is stored in the playlist's own order, not the
+      // sort on screen.
+      resolvePlaylist: () async => _storedPlaylist,
     );
   }
 

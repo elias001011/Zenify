@@ -7,6 +7,7 @@ import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/edit_playlist_dialog.dart';
+import 'package:musify/widgets/playlist_page/download_button.dart';
 import 'package:musify/widgets/playlist_page/empty_playlist_state.dart';
 import 'package:musify/widgets/song_bar.dart';
 
@@ -84,6 +85,34 @@ void main() {
         find.byType(EditPlaylistDialog),
       );
       expect((dialog.playlistData['list'] as List).map((s) => s['ytid']), [
+        'a',
+        'b',
+        'c',
+      ]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+    },
+  );
+
+  testWidgets(
+    'the offline copy of a sorted playlist keeps its stored order',
+    (tester) async {
+      await mount(tester);
+      await tester.ensureVisible(find.text('Date Added'));
+      await tester.tap(find.text('Date Added'));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(find.text('Track c')).dy,
+        lessThan(tester.getTopLeft(find.text('Track a')).dy),
+      );
+
+      // What resolvePlaylist hands back is written as the offline copy.
+      final button = tester.widget<PlaylistDownloadButton>(
+        find.byType(PlaylistDownloadButton),
+      );
+      final resolved = await tester.runAsync(button.resolvePlaylist);
+      expect((resolved!['list'] as List).map((s) => s['ytid']), [
         'a',
         'b',
         'c',
