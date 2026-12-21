@@ -272,7 +272,9 @@ class KeyboardShortcutsManager {
   static void invoke(ShortcutAction action) {
     switch (action) {
       case ShortcutAction.playPause:
-        if (audioHandler.audioPlayer.playing) {
+        // The shown state, not the local player: during Cast/Connect the
+        // local player is stopped while the receiver plays.
+        if (audioHandler.playbackState.value.playing) {
           audioHandler.pause();
         } else {
           audioHandler.play();
