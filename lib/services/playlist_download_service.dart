@@ -333,6 +333,8 @@ class OfflinePlaylistService {
     if (progressNotifier.value.isCancelled) return;
     progressNotifier.value.isCancelled = true;
     progressNotifier.notifyListeners();
+    // The queued songs leave the list now, not as their turns come.
+    DownloadManager.instance.dropAbandoned();
     showToast(context, context.l10n!.cancellingDownload);
     await run.done.future;
     if (context.mounted) showToast(context, context.l10n!.downloadCancelled);
@@ -425,6 +427,8 @@ class OfflinePlaylistService {
         notifier.notifyListeners();
       }
     }
+
+    DownloadManager.instance.dropAbandoned();
 
     // Wait for transfers to release their files before clearing the library.
     await DownloadManager.instance.stopAll();

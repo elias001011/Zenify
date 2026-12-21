@@ -300,18 +300,55 @@ class DownloadManager {
   /// Whether the download of [ytid] was cancelled, so its saver stops.
   bool isCancelled(Object? ytid) => _inFlight[ytid]?.cancelled ?? false;
 
+  /// Drops queued downloads nobody wants any more: every asker says
+  /// cancelled. They leave the list and the batch count now instead of
+  /// when their turn would have come, which on a slow network is minutes
+  /// of a queue that is not going anywhere. One another playlist or a
+  /// single-song ask still wants stays.
+  void dropAbandoned() {
+    final dropped = <DownloadEntry>{};
+    for (final entry in entries.value) {
+      if (entry.status != DownloadStatus.queued) continue;
+      final request = _inFlight[entry.ytid];
+      if (request == null || request.cancelled || !_abandoned(request)) {
+        continue;
+      }
+      request.cancelled = true;
+      _inFlight.remove(entry.ytid);
+      dropped.add(entry);
+    }
+    if (dropped.isEmpty) return;
+    entries.value = [
+      for (final entry in entries.value)
+        if (!dropped.contains(entry)) entry,
+    ];
+    for (final entry in dropped) {
+      _dropFromBatch(entry.ytid);
+    }
+    _checkIdle();
+  }
+
+  bool _abandoned(_Request request) {
+    try {
+      return request.askers.every((cancelled) => cancelled());
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _run(
     Map song,
     SongSaver save,
     _Request request, {
     Future<void>? after,
+    bool fromPlaylist = false,
   }) async {
     final earlier = entries.value
         .where((e) => e.ytid == song['ytid'].toString() && !_isActive(e))
         .firstOrNull;
     final epoch = _historyEpoch;
     final stopEpoch = _stopEpoch;
-    final entry = queued(song);
+    final entry = queued(song, fromPlaylist: fromPlaylist);
     bool stopped() => stopEpoch != _stopEpoch || request.cancelled;
     bool leave() {
       // Asked for again since it was cancelled: the new one keeps its place.

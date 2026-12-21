@@ -453,6 +453,41 @@ void main() {
       },
     );
 
+    test('dropping abandoned downloads clears the queue at once', () async {
+      var cancelled = false;
+      final all = [
+        for (var i = 0; i < 10; i++)
+          manager.download(
+            song('p$i'),
+            save,
+            cancelled: () => cancelled,
+            fromPlaylist: true,
+          ),
+      ];
+      // Another playlist still wants this one.
+      final wanted = manager.download(song('p9'), save);
+      await Future<void>.delayed(Duration.zero);
+      expect(manager.active, hasLength(10));
+      expect(manager.progress.value.total, 10);
+
+      cancelled = true;
+      manager.dropAbandoned();
+
+      // The three running and the one still wanted stay; the rest leave
+      // the list and the count now, not when their turn would have come.
+      expect(manager.active.map((e) => e.ytid), ['p9', 'p2', 'p1', 'p0']);
+      expect(manager.progress.value.total, 4);
+
+      for (var i = 0; i < 10; i++) {
+        open('p$i');
+      }
+      final results = await Future.wait(all);
+      expect(results.sublist(0, 3), everyElement(isTrue));
+      expect(results.sublist(3, 9), everyElement(isFalse));
+      expect(await wanted, isTrue);
+      expect(saved, containsAll(['p0', 'p1', 'p2', 'p9']));
+    });
+
     group('the end of a run', () {
       final notices = <DownloadBatch>[];
       void listen() => notices.add(manager.batch.value!);
