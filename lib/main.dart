@@ -383,7 +383,7 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ZenifyConnectService.instance.setAppForeground(
-      state == AppLifecycleState.resumed,
+      zenifyConnectAppInView(state),
     );
     if (state == AppLifecycleState.resumed) {
       unawaited(LocalSyncService.instance.syncOnResume());

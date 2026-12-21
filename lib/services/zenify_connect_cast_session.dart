@@ -188,7 +188,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_closed) return;
-    _appForeground = state == AppLifecycleState.resumed;
+    _appForeground = zenifyConnectAppInView(state);
     _syncPositionTicker();
     if (!_useWebSocket) return;
     if (_appForeground) {

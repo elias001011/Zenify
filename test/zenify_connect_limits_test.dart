@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/services/zenify_connect_service.dart';
 
 // Direct-TCP tests for the Connect hardening that does not need UDP
@@ -76,6 +77,37 @@ Future<Map<String, dynamic>> _open(
   return jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
 }
 
+/// A receiver that only completes the WebSocket upgrade and records the
+/// frames it gets; the encrypted payloads are never answered.
+class _FakeWsReceiver {
+  HttpServer? _server;
+  WebSocket? socket;
+  int requests = 0;
+  final frames = <dynamic>[];
+  Future<void> Function(int request)? beforeUpgrade;
+
+  int get port => _server!.port;
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0)
+      ..listen((request) async {
+      final number = ++requests;
+      await beforeUpgrade?.call(number);
+      try {
+        socket = await WebSocketTransformer.upgrade(request)
+          ..listen(frames.add, onError: (_) {}, onDone: () {});
+      } on Object {
+        // The client may have given up while the upgrade was held.
+      }
+      });
+  }
+
+  Future<void> close() async {
+    await socket?.close();
+    await _server?.close(force: true);
+  }
+}
+
 void main() {
   late Directory temp;
   late Box<dynamic> box;
@@ -96,6 +128,29 @@ void main() {
       name: 'Receiver',
       receiver: _Receiver(),
       approvePairing: approver ?? (_) async => approve,
+    );
+  }
+
+  /// Configures [service] as a controller paired with [_receiverId], with
+  /// discovery on demand so no UDP polling runs.
+  Future<ZenifyConnectPeer> startController(int port) async {
+    await box.put('zenifyConnectV1Identity', _senderId);
+    await box.put('zenifyConnectV1Pairings', {
+      _receiverId: {'name': 'Receiver', 'outgoing': _pairKey},
+    });
+    await service.configure(
+      discover: true,
+      receive: false,
+      discoverOnDemand: true,
+      name: 'Controller',
+    );
+    return ZenifyConnectPeer(
+      id: _receiverId,
+      name: 'Receiver',
+      host: '127.0.0.1',
+      port: port,
+      paired: true,
+      epoch: 'AAAAAAAAAAAAAAAAAAAAAA',
     );
   }
 
@@ -382,5 +437,28 @@ void main() {
     final (retryStatus, retryBody) = await begin();
     expect(retryStatus, HttpStatus.ok, reason: '$retryBody');
     expect(retryBody['challenge'], isA<String>());
+  });
+
+  test('K2: inactive lifecycle still counts as foreground for the session',
+      () async {
+    final receiver = _FakeWsReceiver();
+    await receiver.start();
+    addTearDown(receiver.close);
+    final peer = await startController(receiver.port);
+    final session = ZenifyConnectCastSession(
+      peer,
+      service,
+      onEntryChanged: (_, _) {},
+    );
+    addTearDown(session.dispose);
+    await session.connect();
+    expect(service.hasOutgoingSession, isTrue);
+
+    // A visible but unfocused desktop window reports inactive; the
+    // session must stay foreground and re-sync state over the link.
+    session.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(receiver.frames, isNotEmpty);
+    await session.disconnect();
   });
 }
