@@ -1095,6 +1095,7 @@ Future<bool> makeSongOffline(
     (song, progress) =>
         saveSongFiles(song, progress, fromPlaylist: fromPlaylist),
     cancelled: cancelled,
+    fromPlaylist: fromPlaylist,
   );
   // The manager shares downloads across callers. A single-track request may
   // have joined a transfer started by a playlist, so record its intent too.

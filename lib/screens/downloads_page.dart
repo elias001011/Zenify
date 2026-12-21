@@ -299,7 +299,7 @@ Future<void> _retryAll(BuildContext context, List<DownloadEntry> failed) async {
         for (final entry in failed)
           // A song retried on its own meanwhile has a new entry.
           if (DownloadManager.instance.entries.value.contains(entry))
-            makeSongOffline(entry.song),
+            makeSongOffline(entry.song, fromPlaylist: entry.fromPlaylist),
       ]),
     );
   } finally {
@@ -340,7 +340,12 @@ class _DownloadStatus extends StatelessWidget {
           ),
           tooltip:
               '${_failureText(l10n, entry.failure)}\n${l10n.downloadsRetry}',
-          onPressed: offline ? null : () => makeSongOffline(entry.song),
+          onPressed: offline
+              ? null
+              : () => makeSongOffline(
+                  entry.song,
+                  fromPlaylist: entry.fromPlaylist,
+                ),
         ),
       ),
       DownloadStatus.done => Tooltip(

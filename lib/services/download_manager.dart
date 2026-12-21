@@ -47,6 +47,7 @@ class DownloadEntry {
     required this.status,
     required this.time,
     this.failure,
+    this.fromPlaylist = false,
   });
 
   factory DownloadEntry.fromMap(Map map) => DownloadEntry(
@@ -56,12 +57,19 @@ class DownloadEntry {
     failure: map['failure'] == null
         ? null
         : DownloadFailure.values.byName(map['failure'] as String),
+    // History written before this was kept reads as a single download.
+    fromPlaylist: map['fromPlaylist'] == true,
   );
 
   final Map<String, dynamic> song;
   DownloadStatus status;
   DateTime time;
   DownloadFailure? failure;
+
+  /// Whether only playlists asked for this download, so a retry keeps it
+  /// theirs: removing the playlist offline then takes the song with it. A
+  /// single-song ask joining in turns it into a download of its own.
+  bool fromPlaylist;
 
   /// 0 to 1 while downloading; null when the size is unknown.
   final progress = ValueNotifier<double?>(null);
@@ -73,6 +81,7 @@ class DownloadEntry {
     'status': status.name,
     'time': time.millisecondsSinceEpoch,
     'failure': failure?.name,
+    'fromPlaylist': fromPlaylist,
   };
 }
 
@@ -234,6 +243,7 @@ class DownloadManager {
     Map song,
     SongSaver save, {
     bool Function()? cancelled,
+    bool fromPlaylist = false,
   }) {
     final ytid = song['ytid'].toString();
     _watchOffline();
@@ -247,6 +257,7 @@ class DownloadManager {
     // new ask must not join it, it would end as stopped too.
     if (_inFlight[ytid] case final request? when request.epoch == _stopEpoch) {
       request.askers.add(asker);
+      if (!fromPlaylist) activeFor(ytid)?.fromPlaylist = false;
       return request.result;
     }
     final request = _Request(_stopEpoch)..askers.add(asker);
@@ -254,9 +265,16 @@ class DownloadManager {
     final winding = _saving[ytid]?.future;
     // A block body: `remove` returns this very request, whose future
     // whenComplete would then wait for for ever.
-    request.result = _run(song, save, request, after: winding).whenComplete(() {
-      if (identical(_inFlight[ytid], request)) _inFlight.remove(ytid);
-    });
+    request.result =
+        _run(
+          song,
+          save,
+          request,
+          after: winding,
+          fromPlaylist: fromPlaylist,
+        ).whenComplete(() {
+          if (identical(_inFlight[ytid], request)) _inFlight.remove(ytid);
+        });
     return (_inFlight[ytid] = request).result;
   }
 
@@ -374,15 +392,21 @@ class DownloadManager {
   void _release() =>
       _waiting.isEmpty ? _running-- : _waiting.removeFirst().complete();
 
-  DownloadEntry queued(Map song) => _add(song, DownloadStatus.queued);
+  DownloadEntry queued(Map song, {bool fromPlaylist = false}) =>
+      _add(song, DownloadStatus.queued, fromPlaylist: fromPlaylist);
 
   DownloadEntry started(Map song) => _add(song, DownloadStatus.downloading);
 
-  DownloadEntry _add(Map song, DownloadStatus status) {
+  DownloadEntry _add(
+    Map song,
+    DownloadStatus status, {
+    bool fromPlaylist = false,
+  }) {
     final entry = DownloadEntry(
       song: Map<String, dynamic>.from(song),
       status: status,
       time: DateTime.now(),
+      fromPlaylist: fromPlaylist,
     );
     entries.value = [
       entry,

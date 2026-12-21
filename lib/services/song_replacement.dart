@@ -172,7 +172,7 @@ var findReplacement = findReplacementSong;
 var findFallback = findOnYoutube;
 
 @visibleForTesting
-Future<bool> Function(dynamic, {bool Function()? cancelled})
+Future<bool> Function(dynamic, {bool fromPlaylist, bool Function()? cancelled})
 downloadReplacement = makeSongOffline;
 
 /// Tells the playlist pages that are open that songs were swapped in storage.
@@ -359,7 +359,11 @@ Future<int> applyReplacements(
         .inRun(
           () => Future.wait([
             for (final id in applied)
-              Future.sync(() => downloadReplacement(live[id])),
+              // A replacement is a playlist edit: its download belongs to
+              // the playlist, so removing it offline takes the song too.
+              Future.sync(
+                () => downloadReplacement(live[id], fromPlaylist: true),
+              ),
           ]),
         )
         .then<void>((_) {}, onError: (Object _) {}),

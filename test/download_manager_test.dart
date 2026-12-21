@@ -97,6 +97,26 @@ void main() {
     expect(restored.failure, DownloadFailure.unavailable);
   });
 
+  test('history remembers a download came from a playlist', () {
+    final entry = manager.started(song('p'))..fromPlaylist = true;
+    manager
+      ..failed(entry, null)
+      ..flush();
+
+    final restored = DownloadEntry.fromMap(
+      (Hive.box('userNoBackup').get('downloadHistory') as List).first as Map,
+    );
+    expect(restored.fromPlaylist, isTrue);
+    // History written before this was kept reads as a single download.
+    final old = DownloadEntry.fromMap({
+      'song': song('q'),
+      'status': 'failed',
+      'time': 0,
+      'failure': null,
+    });
+    expect(old.fromPlaylist, isFalse);
+  });
+
   test('history keeps only the latest finished downloads', () {
     for (var i = 0; i < 250; i++) {
       manager.finished(manager.started(song('h$i')));
@@ -407,6 +427,31 @@ void main() {
       expect(await slow, isTrue);
       expect(running, 0);
     });
+
+    test(
+      'a playlist download retried later stays a playlist download',
+      () async {
+        final failed = manager.download(
+          song('bad-playlist'),
+          save,
+          fromPlaylist: true,
+        );
+        open('bad-playlist');
+        expect(await failed, isFalse);
+        expect(manager.entries.value.single.fromPlaylist, isTrue);
+
+        // Asked for on its own as well, it is kept on its own.
+        final shared = manager.download(
+          song('shared-keep'),
+          save,
+          fromPlaylist: true,
+        );
+        unawaited(manager.download(song('shared-keep'), save));
+        expect(manager.activeFor('shared-keep')?.fromPlaylist, isFalse);
+        open('shared-keep');
+        expect(await shared, isTrue);
+      },
+    );
 
     group('the end of a run', () {
       final notices = <DownloadBatch>[];

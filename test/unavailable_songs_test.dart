@@ -24,6 +24,7 @@ Map song(String id) => {'ytid': id, 'title': 'Track $id', 'artist': 'Artist'};
 void main() {
   useAppSettings(inMemory: true);
   var downloaded = <String>[];
+  var downloadedFromPlaylist = <bool>[];
   setUp(() {
     offlineMode.value = false;
     userOfflineSongs.value = [];
@@ -36,12 +37,14 @@ void main() {
     userPlaylistFolders.value = [];
     DownloadManager.instance.clearHistory();
     downloaded = [];
+    downloadedFromPlaylist = [];
     findReplacement = (song, {Set<String> exclude = const {}}) async =>
         exclude.contains('new-${song['ytid']}')
         ? null
         : {...song, 'ytid': 'new-${song['ytid']}'};
-    downloadReplacement = (song, {cancelled}) async {
+    downloadReplacement = (song, {fromPlaylist = false, cancelled}) async {
       downloaded.add(song['ytid'].toString());
+      downloadedFromPlaylist.add(fromPlaylist);
       return true;
     };
   });
@@ -113,6 +116,9 @@ void main() {
         expect(idsIn(two), ['new-b', 'c']);
         expect(idsIn(other), ['c']);
         expect(downloaded, ['new-b']);
+        // A replacement is a playlist edit: its download belongs to the
+        // playlist, so removing the playlist offline takes it too.
+        expect(downloadedFromPlaylist, [true]);
         // No playlist holds it any more: gone from the record and the tab.
         expect(unavailableSongs.contains('b'), isFalse);
         expect(
