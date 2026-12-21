@@ -61,4 +61,65 @@ void main() {
       );
     });
   });
+
+  group('previousButtonEnabled', () {
+    test('the first song can restart from the system controls too', () {
+      expect(
+        previousButtonEnabled(
+          playsRadio: false,
+          canSkipRadio: false,
+          hasPrevious: false,
+          hasCurrentSong: true,
+          isLive: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('live and nothing playing stay disabled', () {
+      expect(
+        previousButtonEnabled(
+          playsRadio: false,
+          canSkipRadio: false,
+          hasPrevious: false,
+          hasCurrentSong: true,
+          isLive: true,
+        ),
+        isFalse,
+      );
+      expect(
+        previousButtonEnabled(
+          playsRadio: false,
+          canSkipRadio: false,
+          hasPrevious: false,
+          hasCurrentSong: false,
+          isLive: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('radio follows station skipping, previous always works', () {
+      expect(
+        previousButtonEnabled(
+          playsRadio: true,
+          canSkipRadio: false,
+          hasPrevious: true,
+          hasCurrentSong: true,
+          isLive: true,
+        ),
+        isFalse,
+      );
+      expect(
+        previousButtonEnabled(
+          playsRadio: false,
+          canSkipRadio: false,
+          hasPrevious: true,
+          hasCurrentSong: false,
+          isLive: false,
+        ),
+        isTrue,
+      );
+    });
+  });
 }

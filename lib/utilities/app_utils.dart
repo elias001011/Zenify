@@ -200,3 +200,17 @@ bool skipBackRestartsSong({
 }) {
   return !hasPrevious || position >= threshold;
 }
+
+/// Whether the previous button does anything: step back, restart the first
+/// song of a queue, or switch radio station. A live stream has no start to
+/// restart from.
+bool previousButtonEnabled({
+  required bool playsRadio,
+  required bool canSkipRadio,
+  required bool hasPrevious,
+  required bool hasCurrentSong,
+  required bool isLive,
+}) {
+  if (playsRadio) return canSkipRadio;
+  return hasPrevious || (hasCurrentSong && !isLive);
+}

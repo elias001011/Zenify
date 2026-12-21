@@ -511,10 +511,7 @@ class PlaybackTransportControls extends StatelessWidget {
                       forward: false,
                       // Back restarts the song when nothing sits behind
                       // it, so it is never a dead end outside live.
-                      isEnabled:
-                          audioHandler.hasPrevious ||
-                          repeats ||
-                          (!live && audioHandler.currentSong != null),
+                      isEnabled: audioHandler.canSkipToPrevious || repeats,
                       tooltip: context.l10n!.skipToPrevious,
                       onPressed: () => audioHandler.skipToPrevious(),
                       colorScheme: colorScheme,

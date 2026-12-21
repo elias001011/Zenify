@@ -664,7 +664,7 @@ Future<String?> initialisation() async {
       final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
       final controls = WindowsMediaControls(
         canGoNext: () => audioHandler.canSkipToNext,
-        canGoPrevious: () => audioHandler.hasPrevious,
+        canGoPrevious: () => audioHandler.canSkipToPrevious,
         navigationChanges: Listenable.merge([
           repeatNotifier,
           playNextSongAutomatically,
@@ -711,7 +711,7 @@ Future<String?> initialisation() async {
           playNextSongAutomatically,
           offlineMode,
         ]),
-        canGoPrevious: () => audioHandler.hasPrevious,
+        canGoPrevious: () => audioHandler.canSkipToPrevious,
         raise: DesktopWindow.raise,
         position: () => audioHandler.currentPositionData.position,
         onError: (error, stackTrace) => logger.log(
