@@ -53,6 +53,61 @@ void main() {
     },
   );
 
+  test('removing many downloads writes the registry once', () async {
+    final root = Directory.systemTemp.createTempSync('zenify_remove_many');
+    addTearDown(() => root.deleteSync(recursive: true));
+    applicationDirPath = downloadsDirPath = root.path;
+    Directory('${root.path}/${FilePaths.tracksDir}')
+        .createSync(recursive: true);
+
+    Map<String, dynamic> stored(String id) {
+      final audio = File(FilePaths.getAudioPath(id))..writeAsStringSync('data');
+      return {'ytid': id, 'audioPath': audio.path};
+    }
+
+    final kept = stored('ccccccccccc');
+    userOfflineSongs.value = [
+      stored('aaaaaaaaaaa'),
+      stored('bbbbbbbbbbb'),
+      kept,
+    ];
+    offlinePlaylistService.offlinePlaylists.value = [
+      {
+        'ytid': 'playlist',
+        'list': [
+          {'ytid': 'aaaaaaaaaaa'},
+          {'ytid': 'ccccccccccc'},
+        ],
+      },
+    ];
+    addTearDown(() {
+      userOfflineSongs.value = [];
+      offlinePlaylistService.offlinePlaylists.value = [];
+    });
+
+    var registryWrites = 0;
+    void count() => registryWrites++;
+    userOfflineSongs.addListener(count);
+    addTearDown(() => userOfflineSongs.removeListener(count));
+
+    final removed = await offlinePlaylistService
+        .removeSongsFromOfflineAndResync([
+          'aaaaaaaaaaa',
+          'bbbbbbbbbbb',
+          'ddddddddddd',
+        ]);
+
+    // Only the two that were stored count, in one registry write, and the
+    // playlist that lost a song is no longer marked offline.
+    expect(removed, 2);
+    expect(registryWrites, 1);
+    expect(userOfflineSongs.value, [kept]);
+    expect(File(FilePaths.getAudioPath('aaaaaaaaaaa')).existsSync(), isFalse);
+    expect(File(FilePaths.getAudioPath('bbbbbbbbbbb')).existsSync(), isFalse);
+    expect(File(FilePaths.getAudioPath('ccccccccccc')).existsSync(), isTrue);
+    expect(offlinePlaylistService.offlinePlaylists.value, isEmpty);
+  });
+
   test(
     'an individual download rechecks the file after storage removal',
     () async {

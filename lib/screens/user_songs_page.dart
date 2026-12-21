@@ -153,21 +153,28 @@ class _UserSongsPageState extends State<UserSongsPage> {
   /// removing means here: unlike them, drop their download, or forget them.
   Future<void> _removeSongs(List<Map> songs) async {
     var removed = 0;
-    for (final song in songs) {
-      final ytid = song['ytid']?.toString() ?? '';
-      if (ytid.isEmpty) continue;
-      try {
-        switch (widget.page) {
-          case 'liked':
-            await updateSongLikeStatus(ytid, false);
-          case 'offline':
-            await OfflinePlaylistService().removeSongFromOfflineAndResync(ytid);
-          default:
-            await removeFromRecentlyPlayed(ytid);
+    if (widget.page == 'offline') {
+      // One pass for the lot, and the count is what was actually stored.
+      removed = await OfflinePlaylistService().removeSongsFromOfflineAndResync([
+        for (final song in songs)
+          if (song['ytid']?.toString() case final ytid? when ytid.isNotEmpty)
+            ytid,
+      ]);
+    } else {
+      for (final song in songs) {
+        final ytid = song['ytid']?.toString() ?? '';
+        if (ytid.isEmpty) continue;
+        try {
+          switch (widget.page) {
+            case 'liked':
+              await updateSongLikeStatus(ytid, false);
+            default:
+              await removeFromRecentlyPlayed(ytid);
+          }
+          removed++;
+        } catch (e, stackTrace) {
+          logger.log('Error removing song', error: e, stackTrace: stackTrace);
         }
-        removed++;
-      } catch (e, stackTrace) {
-        logger.log('Error removing song', error: e, stackTrace: stackTrace);
       }
     }
     if (mounted) {

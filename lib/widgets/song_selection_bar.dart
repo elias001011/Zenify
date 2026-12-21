@@ -427,16 +427,11 @@ class SongSelectionBar extends StatelessWidget {
     BuildContext context,
     List<Map> songs,
   ) async {
-    final offline = OfflinePlaylistService();
-    var removed = 0;
-    for (final song in songs) {
-      final id = songYtid(song);
-      if (id != null &&
-          isSongAlreadyOffline(id) &&
-          await offline.removeSongFromOfflineAndResync(id)) {
-        removed++;
-      }
-    }
+    final removed = await OfflinePlaylistService()
+        .removeSongsFromOfflineAndResync([
+          for (final song in songs)
+            if (songYtid(song) case final id? when isSongAlreadyOffline(id)) id,
+        ]);
     if (removed > 0 && context.mounted) {
       showToast(context, context.l10n!.songsRemoved(removed));
     }

@@ -398,6 +398,14 @@ class OfflinePlaylistService {
     return success;
   }
 
+  /// Removes every song in [songIds] from offline storage, checking the
+  /// offline playlist flags once for the lot. Returns how many were stored.
+  Future<int> removeSongsFromOfflineAndResync(Iterable<String> songIds) async {
+    final removed = await removeSongsFromOffline(songIds);
+    if (removed > 0) await validateStoredPlaylists();
+    return removed;
+  }
+
   Set<String> _songIds(Object? songs) => {
     if (songs is List)
       for (final song in songs.whereType<Map>())

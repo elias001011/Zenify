@@ -1373,36 +1373,53 @@ Future<void> removeUnneededPlaylistDownloads(
   ]);
 });
 
-Future<bool> _removeSongFromOffline(dynamic songId) async {
+/// Removes every song in [songIds] from offline storage in one exclusive
+/// pass: one registry write, then the files. Returns how many of them were
+/// stored.
+Future<int> removeSongsFromOffline(Iterable<String> songIds) => DownloadManager
+    .instance
+    .withExclusiveStorage(() => _removeSongsFromOffline(songIds));
+
+Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
+  final wanted = songIds.where((id) => id.isNotEmpty).toSet();
+  if (wanted.isEmpty) return 0;
   try {
-    final ytid = songId.toString();
+    final stored = {
+      for (final song in userOfflineSongs.value.whereType<Map>())
+        if (song['ytid']?.toString() case final id? when wanted.contains(id))
+          id,
+    };
 
-    // The paths come from the entry, so they are read before it goes.
-    final deletions = [
-      // An older entry may name no path: the file still sits where downloads
-      // have always gone for that song.
-      for (final (path, description) in [
-        (
-          _storedOfflinePath(ytid, 'audioPath', FilePaths.getAudioPath(ytid)),
-          'audio file',
-        ),
-        (
-          _storedOfflinePath(
-            ytid,
-            'artworkPath',
-            FilePaths.getArtworkPath(ytid),
+    // The paths come from the entries, so they are read before they go. An
+    // older entry may name no path: the file still sits where downloads
+    // have always gone for that song.
+    final deletions = <(String, String)>[];
+    await Future.wait([
+      for (final ytid in wanted)
+        for (final (path, description) in [
+          (
+            _storedOfflinePath(ytid, 'audioPath', FilePaths.getAudioPath(ytid)),
+            'audio file',
           ),
-          'artwork file',
-        ),
-      ])
-        if (await FilePaths.canDeleteDownload(path)) (path, description),
-    ];
+          (
+            _storedOfflinePath(
+              ytid,
+              'artworkPath',
+              FilePaths.getArtworkPath(ytid),
+            ),
+            'artwork file',
+          ),
+        ])
+          FilePaths.canDeleteDownload(path).then((can) {
+            if (can) deletions.add((path, description));
+          }),
+    ]);
 
-    // The entry is saved before its files go: an interruption in between
-    // leaves unlisted files, not listed songs without their audio.
+    // The entries are saved before their files go: an interruption in
+    // between leaves unlisted files, not listed songs without their audio.
     try {
       userOfflineSongs.value = List.from(userOfflineSongs.value)
-        ..removeWhere((song) => song['ytid'] == songId);
+        ..removeWhere((song) => wanted.contains(song['ytid']?.toString()));
       await addOrUpdateData<List>(
         'userNoBackup',
         'offlineSongs',
@@ -1414,8 +1431,8 @@ Future<bool> _removeSongFromOffline(dynamic songId) async {
         error: e,
         stackTrace: st,
       );
-      // Kept listed, the files must stay with it.
-      return false;
+      // Kept listed, the files must stay with them.
+      return 0;
     }
 
     await Future.wait([
@@ -1423,16 +1440,19 @@ Future<bool> _removeSongFromOffline(dynamic songId) async {
         _deleteFileIfExists(File(path), description),
     ]);
 
-    return true;
+    return stored.length;
   } catch (e, stackTrace) {
     logger.log(
-      'Error removing song from offline storage',
+      'Error removing songs from offline storage',
       error: e,
       stackTrace: stackTrace,
     );
-    return false;
+    return 0;
   }
 }
+
+Future<bool> _removeSongFromOffline(dynamic songId) async =>
+    await _removeSongsFromOffline([songId.toString()]) > 0;
 
 const _sponsorCallSpacing = Duration(seconds: 1);
 Future<void> _sponsorSerialChain = Future.value();
