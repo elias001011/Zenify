@@ -23,6 +23,19 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   static Duration nativePosition(Duration position, Duration? clipStart) =>
       clipStart == null ? position : position + clipStart;
 
+  /// The clip start a seek must add: the target clip's when the seek
+  /// names one, the current clip's otherwise. [Player.jump] only tells
+  /// mpv to move, and the playlist index in the player state catches up
+  /// through an event, so the current clip right after a jump can still
+  /// be the one being left.
+  @visibleForTesting
+  static Duration? seekClipStart(
+    List<Duration?> clipStarts,
+    int? index,
+    Duration? currentClipStart,
+  ) =>
+      index == null ? currentClipStart : clipStarts.elementAtOrNull(index);
+
   /// `package:media_kit`'s [Player]
   late final Player _player;
 
@@ -458,7 +471,14 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     if (position != null) {
       _position = position;
 
-      final target = nativePosition(position, _currentMedia?.start);
+      final target = nativePosition(
+        position,
+        seekClipStart(
+          [for (final media in _player.state.playlist.medias) media.start],
+          request.index,
+          _currentMedia?.start,
+        ),
+      );
       if (_player.state.duration.inSeconds > 0) {
         await _player.seek(target);
       } else {
