@@ -253,14 +253,21 @@ class MoodsService {
   /// or style choice makes the cached ones again.
   String get _tuning => '${mixDiscovery.name}|${mixStyle ?? ''}';
 
+  /// Bumped when the saved Mix configuration actually changes, so the Home
+  /// remakes its Zenify playlists with the new tuning instead of keeping
+  /// the covers made with the old one until the next slot or restart.
+  final mixConfigChanges = ValueNotifier<int>(0);
+
   Future<void> setMixConfig({
     required Discovery discovery,
     String? style,
   }) async {
     if (!Hive.isBoxOpen('settings')) return;
+    final before = _tuning;
     await Hive.box(
       'settings',
     ).putAll({_mixDiscoveryKey: discovery.name, _mixStyleKey: style?.trim()});
+    if (_tuning != before) mixConfigChanges.value++;
   }
 
   /// The artists of the style the user picked for the Mix (Indie, say), which

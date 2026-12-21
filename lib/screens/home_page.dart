@@ -60,7 +60,11 @@ class _HomePageState extends State<HomePage> {
   Stream<List<Map>>? _zenifyPlaylists;
   DateTime _zenifyLoadedAt = DateTime.now();
   late final AppLifecycleListener _lifecycle;
-  final _moodsInputs = Listenable.merge([moodsEnabled, offlineMode]);
+  final _moodsInputs = Listenable.merge([
+    moodsEnabled,
+    offlineMode,
+    moodsService.mixConfigChanges,
+  ]);
 
   @override
   void initState() {

@@ -10,6 +10,26 @@ import 'support/app_harness.dart';
 void main() {
   useAppSettings(inMemory: true);
 
+  test('saving a new Mix configuration notifies its listeners', () async {
+    await moodsService.setMixConfig(discovery: Discovery.balanced);
+    final before = moodsService.mixConfigChanges.value;
+
+    // The Home listens to this to remake "Made for you" with the new tuning.
+    await moodsService.setMixConfig(discovery: Discovery.familiar);
+    expect(moodsService.mixConfigChanges.value, before + 1);
+
+    // Saving the same configuration again changes nothing to remake.
+    await moodsService.setMixConfig(discovery: Discovery.familiar);
+    expect(moodsService.mixConfigChanges.value, before + 1);
+
+    await moodsService.setMixConfig(
+      discovery: Discovery.familiar,
+      style: 'Rock',
+    );
+    expect(moodsService.mixConfigChanges.value, before + 2);
+    await moodsService.setMixConfig(discovery: Discovery.balanced);
+  });
+
   testWidgets('the discovery choice is kept on Save and dropped on Cancel', (
     tester,
   ) async {
