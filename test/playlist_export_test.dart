@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/moods/moods_preferences.dart';
 import 'package:musify/services/playlist_export_service.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/services/settings_manager.dart';
 
 void main() {
   late Directory directory;
@@ -170,6 +172,26 @@ void main() {
       ]);
     },
   );
+
+  test('saved Zenify playlists are listed only with the Moods on', () async {
+    userLikedSongsList.value = [];
+    userCustomPlaylists.value = [];
+    userLikedPlaylists.value = [];
+    userPlaylists.value = [];
+    savedZenifyPlaylists.value = ['zenify:daily'];
+    addTearDown(() {
+      savedZenifyPlaylists.value = [];
+      moodsEnabled.value = false;
+    });
+
+    moodsEnabled.value = false;
+    expect(await exportableLibrary(likedSongsTitle: 'Liked songs'), isEmpty);
+
+    moodsEnabled.value = true;
+    final entries = await exportableLibrary(likedSongsTitle: 'Liked songs');
+    expect(entries.map((e) => e.id), ['zenify:daily']);
+    expect(entries.single.source, ExportSource.zenify);
+  });
 
   test('every untrusted CSV cell is escaped, including ids and URLs', () {
     final csv = playlistCsv([

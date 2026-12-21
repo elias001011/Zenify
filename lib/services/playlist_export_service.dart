@@ -4,6 +4,7 @@ import 'package:musify/services/common_services.dart';
 import 'package:musify/services/moods/moods_preferences.dart';
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/media_duration.dart';
 
 /// Where a playlist the user can export comes from.
@@ -64,9 +65,13 @@ Future<List<ExportEntry>> exportableLibrary({
       playlist['image'],
     );
   }
-  for (final id in savedZenifyPlaylists.value) {
-    final saved = moodsService.cachedPlaylist(id);
-    add(id, saved['title'], ExportSource.zenify, saved['image']);
+  // Off, the Moods do not show anywhere, export included: their cache is
+  // cleared then, so listing them would only count as failures.
+  if (moodsEnabled.value) {
+    for (final id in savedZenifyPlaylists.value) {
+      final saved = moodsService.cachedPlaylist(id);
+      add(id, saved['title'], ExportSource.zenify, saved['image']);
+    }
   }
   for (final playlist in await getUserPlaylists()) {
     add(
