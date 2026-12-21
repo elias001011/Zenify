@@ -45,6 +45,18 @@ class _TrackingAudioHandler extends MusifyAudioHandler {
   }
 }
 
+/// Local loads succeed except for the song titled "Second", whose local
+/// stream fails while the receiver plays it fine.
+class _LocalFailingHandler extends _TrackingAudioHandler {
+  @override
+  Future<bool> playSong(
+    Map song, {
+    String? mediaId,
+    int? transitionId,
+    bool playWhenReady = true,
+  }) async => song['title'] != 'Second';
+}
+
 /// A DLNA receiver that answers every action, reports itself playing at
 /// 0:05 of 0:30, and lets a test intercept actions before the reply.
 /// [onAction] returns true when it already answered the request.
@@ -823,6 +835,49 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(CastManager.hasActiveSession, isFalse);
     expect(handler.playRequests, 0);
+  });
+
+  test('a failed local load does not skip the song on the receiver',
+      () async {
+    offlineMode.value = false;
+    final handler = _LocalFailingHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_a4');
+    const trackId = 'dQw4w9WgXcQ';
+    await _downloadedTrack(directory, trackId);
+    Map song(String title) => {
+      'ytid': trackId,
+      'title': title,
+      'artist': 'Artist',
+      'duration': 30,
+    };
+    await handler.addPlaylistToQueue(
+      [song('First'), song('Second'), song('Third')],
+      replace: true,
+      startIndex: 0,
+      shuffle: false,
+    );
+    final fake = await _DlnaFake.start();
+    addTearDown(() async {
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    await handler.playbackState
+        .firstWhere((state) => state.playing)
+        .timeout(const Duration(seconds: 3));
+    await handler.skipToSong(1);
+    // The receiver loads "Second" while the local load of it fails. The
+    // error retry would skip to "Third" two seconds later.
+    await Future<void>.delayed(const Duration(milliseconds: 2600));
+    expect(handler.currentQueueIndex, 1);
+    expect(fake.loads, 2);
+    expect(CastManager.hasActiveSession, isTrue);
   });
 
   test('live media is refused before connecting to a receiver', () async {

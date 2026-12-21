@@ -1707,6 +1707,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _lastError = null;
       return;
     }
+    final cast = CastManager.activeSession;
+    if (cast != null && !cast.isZenifyConnect) {
+      // The receiver is the one playing; the local load is only a shadow
+      // of it. Its failure must not skip a song the TV is playing fine,
+      // nor count towards stopping. If the receiver fails too, the cast
+      // session is released and local playback takes over from there.
+      logger.log('Local load failed while casting', error: _lastError);
+      _lastError = null;
+      return;
+    }
     _consecutiveErrors++;
     logger.log(
       'Playback error occurred. Consecutive errors: $_consecutiveErrors',
