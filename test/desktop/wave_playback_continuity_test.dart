@@ -15,6 +15,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
 
 import '../support/audio_fixture.dart';
+import '../support/native_guard.dart';
 
 void main() {
   final library = Platform.environment['MUSIFY_TEST_LIBMPV'];
@@ -35,8 +36,8 @@ void main() {
       addTearDown(() => showPlayerVisualizer.value = false);
       AudioLevels.configureDesktop();
       addTearDown(() async {
-        await audioHandler.stop();
-        await audioHandler.audioPlayer.dispose();
+        await bounded('audioHandler.stop', audioHandler.stop);
+        await bounded('audioPlayer.dispose', audioHandler.audioPlayer.dispose);
         await listeningStatsService.flush();
         await Hive.close();
         await dir.delete(recursive: true);

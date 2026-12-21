@@ -6,6 +6,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:media_kit/media_kit.dart';
 
 import '../support/audio_fixture.dart';
+import '../support/native_guard.dart';
 
 void main() {
   final library = Platform.environment['MUSIFY_TEST_LIBMPV'];
@@ -19,7 +20,7 @@ void main() {
     addTearDown(() => NativePlayer.test = previousMode);
     MediaKit.ensureInitialized(libmpv: library);
     final player = MediaKitPlayer(id);
-    addTearDown(player.release);
+    addTearDown(() => bounded('player.release', player.release));
     await player.ready();
     return player;
   }

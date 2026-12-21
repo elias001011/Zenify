@@ -17,6 +17,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:rxdart/rxdart.dart';
 
 import '../support/audio_fixture.dart';
+import '../support/native_guard.dart';
 
 class _Playing extends MusifyAudioHandler {
   // The handler's own player stays idle; the levels only read while playing.
@@ -62,8 +63,14 @@ void main() {
       final platform = JustAudioPlatform.instance;
       final previousPitch = JustAudioMediaKit.pitch;
       addTearDown(() async {
-        await JustAudioMediaKit.setNamedAudioFilter('zviz', null);
-        await platform.disposeAllPlayers(DisposeAllPlayersRequest());
+        await bounded(
+          'setNamedAudioFilter',
+          () => JustAudioMediaKit.setNamedAudioFilter('zviz', null),
+        );
+        await bounded(
+          'disposeAllPlayers',
+          () => platform.disposeAllPlayers(DisposeAllPlayersRequest()),
+        );
         JustAudioPlatform.instance = previousPlatform;
         JustAudioMediaKit.pitch = previousPitch;
       });
@@ -199,8 +206,14 @@ void main() {
       final platform = JustAudioPlatform.instance;
       final previousPitch = JustAudioMediaKit.pitch;
       addTearDown(() async {
-        await JustAudioMediaKit.setNamedAudioFilter('zviz', null);
-        await platform.disposeAllPlayers(DisposeAllPlayersRequest());
+        await bounded(
+          'setNamedAudioFilter',
+          () => JustAudioMediaKit.setNamedAudioFilter('zviz', null),
+        );
+        await bounded(
+          'disposeAllPlayers',
+          () => platform.disposeAllPlayers(DisposeAllPlayersRequest()),
+        );
         JustAudioPlatform.instance = previousPlatform;
         JustAudioMediaKit.pitch = previousPitch;
       });

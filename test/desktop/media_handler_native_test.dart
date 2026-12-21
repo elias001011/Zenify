@@ -17,6 +17,7 @@ import 'package:musify/utilities/listening_stats_utils.dart';
 import 'package:musify/utilities/platform_utils.dart';
 
 import '../support/audio_fixture.dart';
+import '../support/native_guard.dart';
 
 void main() {
   final library = Platform.environment['MUSIFY_TEST_LIBMPV'];
@@ -95,7 +96,7 @@ void main() {
       });
       tearDownAll(() async {
         await Future<void>.delayed(const Duration(seconds: 2));
-        await Hive.close();
+        await bounded('Hive.close', Hive.close);
         await directory.delete(recursive: true);
       });
       setUp(() async {
@@ -143,15 +144,21 @@ void main() {
         await loadQueue();
       });
       tearDown(() async {
-        await controls?.dispose();
-        await observer?.close();
-        await bus?.close();
+        await bounded('MPRIS controls dispose', () async {
+          await controls?.dispose();
+        });
+        await bounded('D-Bus observer close', () async {
+          await observer?.close();
+        });
+        await bounded('D-Bus server close', () async {
+          await bus?.close();
+        });
         controls = null;
         observer = null;
         bus = null;
         remote = null;
-        await handler.stop();
-        await handler.audioPlayer.dispose();
+        await bounded('handler.stop', handler.stop);
+        await bounded('audioPlayer.dispose', handler.audioPlayer.dispose);
         debugDefaultTargetPlatformOverride = null;
         expect(errors, isEmpty);
       });

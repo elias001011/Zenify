@@ -9,6 +9,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:media_kit/media_kit.dart';
 
 import '../support/audio_fixture.dart';
+import '../support/native_guard.dart';
 
 void main() {
   final library = Platform.environment['MUSIFY_TEST_LIBMPV'];
@@ -59,7 +60,7 @@ void main() {
       await runZoned(
         () async {
           final player = MediaKitPlayer('native-regression');
-          addTearDown(player.release);
+          addTearDown(() => bounded('player.release', player.release));
           await player.ready();
           await player.setVolume(SetVolumeRequest(volume: 0));
           final events = <PlaybackEventMessage>[];
@@ -160,7 +161,7 @@ void main() {
         final player = MediaKitPlayer('native-load-interruption');
         var released = false;
         addTearDown(() async {
-          if (!released) await player.release();
+          if (!released) await bounded('player.release', player.release);
         });
         await player.ready();
 
