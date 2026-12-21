@@ -27,6 +27,7 @@ import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
+import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/song_replacement.dart';
@@ -287,6 +288,14 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
 final _retryingAll = ValueNotifier(false);
 
+/// A failed download again. Landing may complete a playlist it belongs
+/// to: a playlist download marks itself offline, a retry has to ask.
+Future<void> _retry(DownloadEntry entry) async {
+  if (await makeSongOffline(entry.song, fromPlaylist: entry.fromPlaylist)) {
+    offlinePlaylistService.checkPlaylistsContainingSong(entry.ytid);
+  }
+}
+
 /// Failed downloads again; the manager decides how many run at once.
 Future<void> _retryAll(BuildContext context, List<DownloadEntry> failed) async {
   if (_retryingAll.value) return;
@@ -299,7 +308,7 @@ Future<void> _retryAll(BuildContext context, List<DownloadEntry> failed) async {
         for (final entry in failed)
           // A song retried on its own meanwhile has a new entry.
           if (DownloadManager.instance.entries.value.contains(entry))
-            makeSongOffline(entry.song, fromPlaylist: entry.fromPlaylist),
+            _retry(entry),
       ]),
     );
   } finally {
@@ -340,12 +349,7 @@ class _DownloadStatus extends StatelessWidget {
           ),
           tooltip:
               '${_failureText(l10n, entry.failure)}\n${l10n.downloadsRetry}',
-          onPressed: offline
-              ? null
-              : () => makeSongOffline(
-                  entry.song,
-                  fromPlaylist: entry.fromPlaylist,
-                ),
+          onPressed: offline ? null : () => _retry(entry),
         ),
       ),
       DownloadStatus.done => Tooltip(

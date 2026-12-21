@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
+import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/song_replacement.dart';
@@ -143,6 +146,47 @@ void main() {
         expect(unavailableSongs.contains('b'), isTrue);
       },
     );
+
+    test('the last replacement arriving marks its playlist offline', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'zenify_replacement_offline',
+      );
+      addTearDown(() async {
+        offlinePlaylistService.offlinePlaylists.value = [];
+        await directory.delete(recursive: true);
+      });
+      Future<String> stored(String id) async {
+        final file = File('${directory.path}/$id.m4a');
+        await file.writeAsString('audio');
+        return file.path;
+      }
+
+      userCustomPlaylists.value = [
+        playlist('one', ['a', 'b']),
+      ];
+      userOfflineSongs.value = [
+        {'ytid': 'a', 'audioPath': await stored('a')},
+      ];
+      offlinePlaylistService.offlinePlaylists.value = [];
+      unavailableSongs.markUnavailable('b');
+      downloadReplacement = (song, {fromPlaylist = false, cancelled}) async {
+        final id = song['ytid'].toString();
+        userOfflineSongs.value = [
+          ...userOfflineSongs.value,
+          {'ytid': id, 'audioPath': await stored(id)},
+        ];
+        return true;
+      };
+
+      expect(await swap([song('b')]), 1);
+
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (!offlinePlaylistService.isPlaylistDownloaded('one') &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(offlinePlaylistService.isPlaylistDownloaded('one'), isTrue);
+    });
 
     test('a song nothing is found for, or no playlist holds, stays', () async {
       final one = playlist('one', ['a', 'b']);

@@ -27,6 +27,7 @@ import 'package:musify/main.dart' show logger;
 import 'package:musify/services/artist_service.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
+import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/proxy_manager.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -361,9 +362,15 @@ Future<int> applyReplacements(
             for (final id in applied)
               // A replacement is a playlist edit: its download belongs to
               // the playlist, so removing it offline takes the song too.
-              Future.sync(
-                () => downloadReplacement(live[id], fromPlaylist: true),
-              ),
+              // Landing may complete the playlist: a playlist download
+              // marks itself, this one has to ask.
+              Future.sync(() async {
+                if (await downloadReplacement(live[id], fromPlaylist: true)) {
+                  offlinePlaylistService.checkPlaylistsContainingSong(
+                    live[id]!['ytid'].toString(),
+                  );
+                }
+              }),
           ]),
         )
         .then<void>((_) {}, onError: (Object _) {}),
