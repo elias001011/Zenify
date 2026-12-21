@@ -349,8 +349,7 @@ class KeyboardShortcutsManager {
         }
         unawaited(_toggleCurrentSongOffline(song, ytid));
       case ShortcutAction.focusSearch:
-        NavigationManager.router.go(NavigationManager.searchPath);
-        requestSearchFocus();
+        _openSearchShortcut();
       case ShortcutAction.goBack:
         final navigator = NavigationManager.parentNavigatorKey.currentState;
         if (navigator != null) {
@@ -366,11 +365,23 @@ class KeyboardShortcutsManager {
       case ShortcutAction.goHome:
         NavigationManager.router.go(NavigationManager.homePath);
       case ShortcutAction.goSearch:
-        NavigationManager.router.go(NavigationManager.searchPath);
+        _openSearchShortcut();
       case ShortcutAction.goLibrary:
         NavigationManager.router.go(NavigationManager.libraryPath);
       case ShortcutAction.goSettings:
         NavigationManager.router.go(NavigationManager.settingsPath);
+    }
+  }
+
+  /// Search stacks on the current tab, as from the island, so it keeps
+  /// that tab marked and Back leaves it. Already on search, the shortcut
+  /// only puts the focus back in the field.
+  static void _openSearchShortcut() {
+    if (NavigationManager.router.state.uri.path ==
+        NavigationManager.searchPath) {
+      requestSearchFocus();
+    } else {
+      openSearch();
     }
   }
 

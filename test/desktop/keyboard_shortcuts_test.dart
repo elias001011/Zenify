@@ -1,13 +1,21 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio/just_audio.dart' show AudioPlayer;
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/screens/search_page.dart'
+    show SearchPage, searchHistoryNotifier;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/keyboard_shortcuts_manager.dart';
-import 'package:musify/services/settings_manager.dart' show repeatNotifier;
+import 'package:musify/services/router_service.dart';
+import 'package:musify/services/settings_manager.dart'
+    show offlineMode, repeatNotifier;
+import 'package:musify/widgets/floating_island.dart' show IslandScaffold;
 
 import '../support/app_harness.dart';
 
@@ -53,7 +61,7 @@ class _Handler extends BaseAudioHandler implements MusifyAudioHandler {
 }
 
 void main() {
-  useAppSettings(boxes: ['settings']);
+  useAppSettings();
 
   tearDown(KeyboardShortcutsManager.resetToDefaults);
 
@@ -177,4 +185,94 @@ void main() {
     );
     expect(Hive.box('settings').get('keyboardShortcuts'), isNull);
   });
+  testWidgets(
+    'search shortcuts stack search on the current tab, with Back and focus',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      offlineMode.value = false;
+      searchHistoryNotifier.value = [];
+      final router = GoRouter(
+        initialLocation: '/library',
+        routes: [
+          StatefulShellRoute.indexedStack(
+            pageBuilder: (context, state, shell) =>
+                NavigationManager.getPage(child: shell, state: state),
+            branches: [
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/library',
+                    pageBuilder: (context, state) => NavigationManager.getPage(
+                      state: state,
+                      child: const IslandScaffold(
+                        title: 'Library',
+                        body: Text('Library page'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(
+                    path: '/search',
+                    pageBuilder: (context, state) => NavigationManager.getPage(
+                      state: state,
+                      child: SearchPage(
+                        initialQuery: state.uri.queryParameters['q'],
+                        autofocus: state.uri.queryParameters['focus'] == '1',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      NavigationManager.router = router;
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerConfig: router,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Library page'), findsOneWidget);
+
+      bool searchFocused() =>
+          tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus;
+
+      for (final action in [
+        ShortcutAction.focusSearch,
+        ShortcutAction.goSearch,
+      ]) {
+        KeyboardShortcutsManager.invoke(action);
+        await tester.pumpAndSettle();
+        // Stacked on the library tab: Back leaves, and the field has focus.
+        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(router.canPop(), isTrue);
+        expect(searchFocused(), isTrue);
+
+        // Again while search is on top: refocus only, no second search.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        expect(searchFocused(), isFalse);
+        KeyboardShortcutsManager.invoke(action);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(searchFocused(), isTrue);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(find.text('Library page'), findsOneWidget);
+      }
+    },
+  );
 }

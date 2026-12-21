@@ -82,9 +82,10 @@ Iterable<String> matchingRecentSearches(Iterable history, String input) {
   );
 }
 
-/// Bumped by the search shortcut; the page focuses its field once visible.
+/// Bumped by the search shortcut while search is on top; the visible page
+/// focuses its field. A search opened by the shortcut focuses through the
+/// route's `focus` parameter instead.
 final searchFocusRequest = ValueNotifier<int>(0);
-int _handledSearchFocusRequest = 0;
 
 void requestSearchFocus() => searchFocusRequest.value++;
 
@@ -141,11 +142,6 @@ class _SearchPageState extends State<SearchPage> {
       searchFocusRequest.addListener(_focusOnRequest);
     }
     _runInitialQuery();
-    // A request made from another tab arrives before this page mounts.
-    if (isDesktopPlatform &&
-        searchFocusRequest.value != _handledSearchFocusRequest) {
-      _focusOnRequest();
-    }
   }
 
   @override
@@ -163,9 +159,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _focusOnRequest() {
-    _handledSearchFocusRequest = searchFocusRequest.value;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _inputNode.requestFocus();
+      // Another search page can still be mounted under this one, or in
+      // another tab's stack; only the one on top takes the focus.
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _inputNode.requestFocus();
+      }
     });
   }
 
