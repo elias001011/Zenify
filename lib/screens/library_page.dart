@@ -80,6 +80,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<List<dynamic>>? _addedPlaylists;
+  DateTime? _addedPlaylistsFailedAt;
   late final _emptyStateInputs = Listenable.merge([
     userPlaylistFolders,
     userPlaylists,
@@ -133,17 +134,35 @@ class _LibraryPageState extends State<LibraryPage> {
 
   void _invalidateAddedPlaylists() {
     _addedPlaylists = null;
+    _addedPlaylistsFailedAt = null;
   }
 
-  /// The added playlists, kept so a rebuild does not ask the network again,
-  /// unless one failed to load: that answer must not stay once the network is
-  /// back, so the next rebuild asks again.
-  Future<List<dynamic>> _loadAddedPlaylists() async {
-    final playlists = await getUserPlaylistsNotInFolders();
-    if (playlists.any((p) => p is Map && p['title'] == failedPlaylistTitle)) {
-      _addedPlaylists = null;
+  /// The added playlists, kept so a rebuild does not ask the network again.
+  /// A failed load is retried only after a minute, not on every rebuild:
+  /// one deleted playlist must not refetch all the others each time
+  /// anything in the Library changes.
+  Future<List<dynamic>> _addedPlaylistsFuture() {
+    final failedAt = _addedPlaylistsFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) >= const Duration(minutes: 1)) {
+      _invalidateAddedPlaylists();
     }
-    return playlists;
+    return _addedPlaylists ??= _loadAddedPlaylists();
+  }
+
+  Future<List<dynamic>> _loadAddedPlaylists() {
+    late final Future<List<dynamic>> self;
+    self = () async {
+      final playlists = await getUserPlaylistsNotInFolders();
+      if (identical(_addedPlaylists, self) &&
+          playlists.any(
+            (p) => p is Map && p['title'] == failedPlaylistTitle,
+          )) {
+        _addedPlaylistsFailedAt = DateTime.now();
+      }
+      return playlists;
+    }();
+    return self;
   }
 
   @override
@@ -590,7 +609,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ),
               AsyncLoader<List<dynamic>>(
-                future: _addedPlaylists ??= _loadAddedPlaylists(),
+                future: _addedPlaylistsFuture(),
                 emptyWidget: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Text(
