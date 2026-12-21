@@ -36,8 +36,7 @@ jobs:
     name: Native audio tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Becomes blocking after three green runs.
-    continue-on-error: true
+    # Blocking since 2026-12-21, after three consecutive green runs.
     steps:
       - uses: actions/checkout@v5
       - name: Install Linux dependencies
