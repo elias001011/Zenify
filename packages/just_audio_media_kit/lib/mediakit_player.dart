@@ -42,14 +42,6 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       'cache-pause-wait',
       '${JustAudioMediaKit.rebufferWait.inMilliseconds / 1000}',
     );
-    for (final filter in JustAudioMediaKit.audioFilters) {
-      try {
-        await command(_player, ['af', 'add', filter]);
-      } catch (error) {
-        // Optional metadata must not prevent the audio engine from starting.
-        _logger.warning('Audio analysis filter unavailable', error);
-      }
-    }
     for (final label in JustAudioMediaKit.namedAudioFilters.keys) {
       await syncNamedAudioFilter(label);
     }
@@ -113,9 +105,6 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   /// Reads an mpv property of this player as a string ('' when unset).
   Future<String> getMpvProperty(String key) => getProperty(_player, key);
-
-  /// Runs an mpv input command on this player, e.g. `['af', 'add', ...]`.
-  Future<void> mpvCommand(List<String> args) => command(_player, args);
 
   MediaKitPlayer(super.id) {
     latest = this;

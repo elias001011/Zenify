@@ -38,7 +38,6 @@ class PlaylistUrlImportException implements Exception {
 /// Public playlist metadata and track list extracted from a share URL.
 class ImportedUrlPlaylist {
   const ImportedUrlPlaylist({
-    required this.platform,
     required this.title,
     required this.rows,
     this.artwork,
@@ -46,7 +45,6 @@ class ImportedUrlPlaylist {
     this.songsById = const {},
   });
 
-  final PlaylistImportPlatform platform;
   final String title;
   final List<PlaylistCsvRow> rows;
   final String? artwork;
@@ -269,7 +267,6 @@ ImportedUrlPlaylist _youtubeTracks({
     );
   }
   return ImportedUrlPlaylist(
-    platform: PlaylistImportPlatform.youtube,
     title: title.trim(),
     artwork: artwork,
     rows: rows,
@@ -390,7 +387,7 @@ Future<ImportedUrlPlaylist> _importSpotify(Uri uri, http.Client client) async {
     );
   }
   final decoded = jsonDecode(scriptMatch.group(1)!);
-  final entity = _nestedMap(decoded, const [
+  final entity = _nested<Map>(decoded, const [
     'props',
     'pageProps',
     'state',
@@ -435,7 +432,6 @@ Future<ImportedUrlPlaylist> _importSpotify(Uri uri, http.Client client) async {
     );
   }
   return ImportedUrlPlaylist(
-    platform: platform,
     title: title,
     artwork: artwork,
     rows: rows.take(_maxTracks).toList(),
@@ -451,8 +447,8 @@ String? _spotifyCover(Map entity) {
   String? best;
   var bestWidth = -1;
   final sources = [
-    ...?_nestedList(entity, const ['coverArt', 'sources']),
-    ...?_nestedList(entity, const ['visualIdentity', 'image']),
+    ...?_nested<List>(entity, const ['coverArt', 'sources']),
+    ...?_nested<List>(entity, const ['visualIdentity', 'image']),
   ];
   for (final source in sources.whereType<Map>()) {
     final url = _cleanString(source['url']);
@@ -569,7 +565,6 @@ Future<ImportedUrlPlaylist> _importDeezer(Uri uri, http.Client client) async {
   }
   final expectedTracks = int.tryParse('${decoded['nb_tracks']}');
   return ImportedUrlPlaylist(
-    platform: platform,
     title: title,
     artwork: artwork,
     rows: rows.take(_maxTracks).toList(),
@@ -641,7 +636,6 @@ Future<ImportedUrlPlaylist> _importAppleMusic(
       if (rows.isEmpty) continue;
       final expectedTracks = int.tryParse('${node['numTracks']}');
       return ImportedUrlPlaylist(
-        platform: platform,
         title: _cleanString(node['name']) ?? '',
         artwork: _cleanString(node['image']) ?? _appleShareCover(html),
         rows: rows,
@@ -671,17 +665,17 @@ Map<String, String> _appleTrackArtists(String html) {
   } on FormatException {
     return const {};
   }
-  final pages = _nestedList(parsed, const ['data']) ?? const [];
+  final pages = _nested<List>(parsed, const ['data']) ?? const [];
   final artists = <String, String>{};
   for (final page in pages) {
-    final sections = _nestedList(page, const ['data', 'sections']) ?? const [];
+    final sections = _nested<List>(page, const ['data', 'sections']) ?? const [];
     for (final section in sections.whereType<Map>()) {
       final items = section['items'];
       if (items is! List) continue;
       for (final item in items.whereType<Map>()) {
         final descriptor = item['contentDescriptor'];
         if (descriptor is! Map || descriptor['kind'] != 'song') continue;
-        final identifier = _nestedMap(descriptor, const ['identifiers']);
+        final identifier = _nested<Map>(descriptor, const ['identifiers']);
         final id = _cleanString(identifier?['storeAdamID']);
         final artist = _cleanString(item['artistName']);
         if (id != null && artist != null) {
@@ -799,7 +793,6 @@ Future<ImportedUrlPlaylist> _importSoundCloud(
   }
   final expectedTracks = int.tryParse('${playlistData['track_count']}');
   return ImportedUrlPlaylist(
-    platform: platform,
     title: title,
     artwork: artwork,
     rows: rows,
@@ -900,22 +893,13 @@ String? _extractLdArtist(Object? node) {
   return null;
 }
 
-Map? _nestedMap(Object? root, List<String> path) {
+T? _nested<T>(Object? root, List<String> path) {
   var current = root;
   for (final key in path) {
     if (current is! Map) return null;
     current = current[key];
   }
-  return current is Map ? current : null;
-}
-
-List? _nestedList(Object? root, List<String> path) {
-  var current = root;
-  for (final key in path) {
-    if (current is! Map) return null;
-    current = current[key];
-  }
-  return current is List ? current : null;
+  return current is T ? current : null;
 }
 
 String? _cleanString(Object? value) {

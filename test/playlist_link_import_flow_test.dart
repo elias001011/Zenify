@@ -11,7 +11,6 @@ import 'package:musify/services/settings_manager.dart';
 import 'support/app_harness.dart';
 
 const _source = ImportedUrlPlaylist(
-  platform: PlaylistImportPlatform.youtube,
   title: 'Source playlist',
   artwork: 'https://example.org/cover.jpg',
   rows: [

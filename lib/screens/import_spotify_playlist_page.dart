@@ -506,6 +506,21 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    InputDecoration fieldDecoration(
+      String label,
+      String hint, {
+      bool alignLabelWithHint = false,
+    }) => InputDecoration(
+      labelText: label,
+      hintText: hint,
+      alignLabelWithHint: alignLabelWithHint,
+      filled: true,
+      fillColor: colorScheme.surfaceContainerHigh,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+    );
     return IslandScaffold(
       title: context.l10n!.importSpotifyPlaylistTitle,
       body: SingleChildScrollView(
@@ -542,31 +557,13 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
                 controller: _urlController,
                 enabled: !_isImporting,
                 keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: '${context.l10n!.importUrlLabel} *',
-                  hintText: context.l10n!.importUrlHint,
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+                decoration: fieldDecoration('${context.l10n!.importUrlLabel} *', context.l10n!.importUrlHint),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _playlistNameController,
                 enabled: !_isImporting,
-                decoration: InputDecoration(
-                  labelText: context.l10n!.playlistName,
-                  hintText: context.l10n!.importUrlNameOptionalHint,
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+                decoration: fieldDecoration(context.l10n!.playlistName, context.l10n!.importUrlNameOptionalHint),
               ),
             ] else ...[
               Text(context.l10n!.importSpotifyPlaylistInstructions),
@@ -590,16 +587,7 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
               TextField(
                 controller: _playlistNameController,
                 enabled: !_isImporting,
-                decoration: InputDecoration(
-                  labelText: '${context.l10n!.playlistName} *',
-                  hintText: context.l10n!.spotifyPlaylistNameHint,
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+                decoration: fieldDecoration('${context.l10n!.playlistName} *', context.l10n!.spotifyPlaylistNameHint),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -607,17 +595,7 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
                 enabled: !_isImporting,
                 minLines: 10,
                 maxLines: 18,
-                decoration: InputDecoration(
-                  labelText: context.l10n!.pasteCsv,
-                  hintText: context.l10n!.spotifyCsvHint,
-                  alignLabelWithHint: true,
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+                decoration: fieldDecoration(context.l10n!.pasteCsv, context.l10n!.spotifyCsvHint, alignLabelWithHint: true),
               ),
             ],
             const SizedBox(height: 16),

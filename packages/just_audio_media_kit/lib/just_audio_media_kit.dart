@@ -26,10 +26,6 @@ class JustAudioMediaKit extends JustAudioPlatform {
   /// dry (mpv's `cache-pause-wait`, 1 s by default).
   static Duration rebufferWait = const Duration(seconds: 8);
 
-  /// Filters prepared once before the first source opens. UI listeners can
-  /// read their metadata without rebuilding the output during playback.
-  static List<String> audioFilters = const [];
-
   static final Map<String, String> _namedAudioFilters = {};
 
   /// Currently active named audio filters applied to new and existing players.

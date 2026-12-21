@@ -19,18 +19,15 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
-import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
-import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/widgets/listening_recap_card.dart';
 import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/recap_artist_avatar.dart';
-import 'package:musify/widgets/song_artwork.dart';
 
 /// The most listened artists of a period, ranked.
 class TopArtistsCard extends StatelessWidget {
@@ -75,13 +72,10 @@ class TopArtistsCard extends StatelessWidget {
 
 /// One listened artist: round artwork from their top song, name and time.
 class TopArtistTile extends StatelessWidget {
-  const TopArtistTile(this.artist, {this.rank, this.onTap, super.key});
+  const TopArtistTile(this.artist, {this.rank, super.key});
 
   final ListeningArtist artist;
   final int? rank;
-
-  /// Opens the credited profile or searches for an older unverified credit.
-  final VoidCallback? onTap;
 
   void _openArtist(BuildContext context) {
     final destination = NavigationManager.artistDestination(
@@ -102,7 +96,7 @@ class TopArtistTile extends StatelessWidget {
       builder: (context, isOffline, _) => ArtistTile(
         rank: rank,
         // Artist pages need YouTube.
-        onTap: onTap ?? (isOffline ? null : () => _openArtist(context)),
+        onTap: isOffline ? null : () => _openArtist(context),
         artwork: RecapArtistAvatar(
           artist: artist,
           size: ArtistTile.artworkSize,
@@ -118,55 +112,15 @@ class TopArtistTile extends StatelessWidget {
   }
 }
 
-/// An artist's round picture: the cover of [song], one of theirs, drawn as the
-/// app draws any song's, so it is the same wherever artists are listed. A
-/// circle with a person without a song.
-class ArtistAvatar extends StatelessWidget {
-  const ArtistAvatar(this.song, {super.key});
-
-  final Map? song;
-
-  @override
-  Widget build(BuildContext context) {
-    const size = ArtistTile.artworkSize;
-    final song = this.song;
-    if (song != null) {
-      return SongArtworkWidget(
-        size: size,
-        borderRadius: size / 2,
-        metadata: mapToMediaItem(song),
-        errorWidgetIconSize: size * 0.5,
-      );
-    }
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: colors.surfaceContainerHighest,
-      ),
-      child: Icon(
-        FluentIcons.person_24_regular,
-        size: size * 0.5,
-        color: colors.onSurfaceVariant,
-      ),
-    );
-  }
-}
-
 /// A row for an artist: [artwork], name and an optional line under it, with
-/// the rank before and a [trailing] widget after. Shared by the recap and the
-/// Moods tuning, so artists look the same wherever they are listed.
+/// the rank before it.
 class ArtistTile extends StatelessWidget {
   const ArtistTile({
     required this.artwork,
     required this.name,
     this.subtitle,
     this.rank,
-    this.trailing,
     this.onTap,
-    this.struck = false,
     super.key,
   });
 
@@ -174,11 +128,7 @@ class ArtistTile extends StatelessWidget {
   final String name;
   final String? subtitle;
   final int? rank;
-  final Widget? trailing;
   final VoidCallback? onTap;
-
-  /// Muted and struck through, for an artist that is left out.
-  final bool struck;
 
   /// The size [artwork] is drawn at.
   static const double artworkSize = 52;
@@ -225,10 +175,7 @@ class ArtistTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: struck
-                          ? colorScheme.onSurfaceVariant
-                          : colorScheme.onSurface,
-                      decoration: struck ? TextDecoration.lineThrough : null,
+                      color: colorScheme.onSurface,
                     ),
                   ),
                   if (subtitle != null) ...[
@@ -246,7 +193,6 @@ class ArtistTile extends StatelessWidget {
                 ],
               ),
             ),
-            ?trailing,
           ],
         ),
       ),

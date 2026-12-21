@@ -128,7 +128,6 @@ void main() {
       'https://open.spotify.com/intl-pt/playlist/abc123XYZ?si=foo',
       client: client,
     );
-    expect(result.platform, PlaylistImportPlatform.spotify);
     expect(result.title, 'Late Night Drive');
     expect(result.artwork, 'https://i.scdn.co/image/cover123');
     expect(result.rows.length, 2);
@@ -249,7 +248,6 @@ void main() {
       'https://www.deezer.com/br/playlist/999',
       client: client,
     );
-    expect(result.platform, PlaylistImportPlatform.deezer);
     expect(result.title, 'Deezer Mix');
     expect(result.rows.map((r) => '${r.title} - ${r.artist}').toList(), [
       'Song One - Artist A',
@@ -290,7 +288,6 @@ void main() {
       'https://music.apple.com/br/playlist/apple-chill/pl.u-1234',
       client: client,
     );
-    expect(result.platform, PlaylistImportPlatform.appleMusic);
     expect(result.title, 'Apple Chill');
     expect(result.rows.map((r) => '${r.title} - ${r.artist}').toList(), [
       'Nangs - Tame Impala',
@@ -447,7 +444,6 @@ void main() {
       'https://soundcloud.com/dj/sets/sc-vibes',
       client: client,
     );
-    expect(result.platform, PlaylistImportPlatform.soundCloud);
     expect(result.title, 'SC Vibes');
     expect(result.rows.map((r) => '${r.title} - ${r.artist}').toList(), [
       'Track Alpha - DJ One',
@@ -462,7 +458,6 @@ void main() {
       fetchYoutube: (listId) async {
         receivedListId = listId;
         return const ImportedUrlPlaylist(
-          platform: PlaylistImportPlatform.youtube,
           title: 'YT Mix',
           rows: [
             (index: 0, title: 'Song', artist: 'Artist', ytid: 'dQw4w9WgXcQ'),
@@ -493,8 +488,6 @@ void main() {
         );
       },
     );
-
-    expect(result.platform, PlaylistImportPlatform.youtube);
     expect(result.title, 'Album');
     expect(result.artwork, artwork);
     expect(result.rows.map((row) => row.ytid), ['video000002', 'video000001']);
