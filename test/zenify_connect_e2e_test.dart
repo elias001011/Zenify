@@ -200,7 +200,6 @@ void main() {
 
       await session.connect();
       closeDiscovery();
-      expect(session.usesWebSocket, isTrue);
 
       // 1. Offline song on phone sends clean https highResImage instead of file://
       final offlineItem = MediaItem(

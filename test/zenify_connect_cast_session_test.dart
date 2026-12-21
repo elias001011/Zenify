@@ -9,10 +9,70 @@ import 'package:musify/utilities/mediaitem.dart';
 
 import 'support/app_harness.dart';
 
+/// In-memory stand-in for the receiver end of the WebSocket link.
+class _FakeLink implements ZenifyConnectLink {
+  _FakeLink(this._transport);
+
+  final _Transport _transport;
+  final _states = StreamController<ZenifyConnectState>.broadcast();
+  final _ended = StreamController<String>.broadcast();
+  bool _closed = false;
+  int closes = 0;
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  bool get endedByPeer => false;
+
+  @override
+  String? get endReason => null;
+
+  @override
+  Stream<ZenifyConnectState> get states => _states.stream;
+
+  @override
+  Stream<String> get ended => _ended.stream;
+
+  void push(ZenifyConnectState state) => _states.add(state);
+
+  @override
+  Future<Map<String, dynamic>> request(
+    Map<String, dynamic> payload, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    if (_closed) throw const ZenifyConnectException('disconnected');
+    return {'state': _stateMap(await _transport.handle(payload))};
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    closes++;
+    _transport.linkClosed();
+    await _ended.close();
+    await _states.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Map<String, dynamic> _stateMap(ZenifyConnectState state) => {
+  'index': state.index,
+  'position': state.position.inMilliseconds,
+  'duration': state.duration.inMilliseconds,
+  'playing': state.playing,
+  'ytid': state.ytid,
+  if (state.volume != null) 'volume': state.volume,
+  if (state.queue != null) 'queue': state.queue,
+  if (state.queueVersion != null) 'queueVersion': state.queueVersion,
+};
+
 class _Transport implements ZenifyConnectService {
   List<Map<String, dynamic>> tracks = [];
   bool handoffPaused = false;
-  int cancelled = 0;
   int swaps = 0;
   bool failSwap = false;
   double? initialVolume;
@@ -26,77 +86,89 @@ class _Transport implements ZenifyConnectService {
     duration: Duration(minutes: 1),
     playing: false,
   );
+  late final link = _FakeLink(this);
 
-  @override
-  Future<ZenifyConnectState> play(
-    ZenifyConnectPeer requested, {
-    required List<Map<String, dynamic>> queue,
-    required int index,
-    required Duration position,
-    required bool playing,
-    ZenifyConnectPlaybackOptions? options,
-  }) async {
-    tracks = queue;
-    handoffPaused = !playing;
-    if (!handoffStarted.isCompleted) handoffStarted.complete();
+  void pushState(ZenifyConnectState state) {
+    snapshot = state;
+    link.push(state);
+  }
+
+  void linkClosed() {
     final pending = pendingHandoff;
-    if (pending != null) return pending.future;
-    return snapshot = ZenifyConnectState(
-      index: index,
-      position: position,
-      duration: const Duration(minutes: 1),
-      playing: playing,
-      ytid: queue[index]['ytid'] as String,
-      volume: initialVolume,
-    );
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(const ZenifyConnectException('disconnected'));
+    }
+  }
+
+  Future<ZenifyConnectState> handle(Map<String, dynamic> payload) async {
+    switch (payload['type']) {
+      case 'play':
+        final queue = (payload['queue'] as List)
+            .cast<Map<String, dynamic>>();
+        final index = payload['index'] as int;
+        tracks = queue;
+        handoffPaused = payload['playing'] != true;
+        if (!handoffStarted.isCompleted) handoffStarted.complete();
+        final pending = pendingHandoff;
+        if (pending != null) return pending.future;
+        return snapshot = ZenifyConnectState(
+          index: index,
+          position: Duration(milliseconds: payload['position'] as int),
+          duration: const Duration(minutes: 1),
+          playing: payload['playing'] == true,
+          ytid: queue[index]['ytid'] as String,
+          volume: initialVolume,
+        );
+      case 'control':
+        final command = switch (payload['command']) {
+          'togglePlay' => ZenifyConnectCommand.togglePlay,
+          'play' => ZenifyConnectCommand.play,
+          'pause' => ZenifyConnectCommand.pause,
+          'seek' => ZenifyConnectCommand.seek,
+          'next' => ZenifyConnectCommand.skipNext,
+          'previous' => ZenifyConnectCommand.skipPrevious,
+          _ => ZenifyConnectCommand.stop,
+        };
+        commands.add(command);
+        return snapshot = ZenifyConnectState(
+          index: snapshot.index,
+          position: payload['position'] is int
+              ? Duration(milliseconds: payload['position'] as int)
+              : snapshot.position,
+          duration: snapshot.duration,
+          playing: command == ZenifyConnectCommand.play,
+          ytid: snapshot.ytid,
+          volume: snapshot.volume,
+        );
+      case 'setVolume':
+        final volume = (payload['volume'] as num).toDouble();
+        volumes.add(volume);
+        return snapshot = ZenifyConnectState(
+          index: snapshot.index,
+          position: snapshot.position,
+          duration: snapshot.duration,
+          playing: snapshot.playing,
+          ytid: snapshot.ytid,
+          volume: volume,
+        );
+      default:
+        return snapshot;
+    }
   }
 
   @override
-  Future<ZenifyConnectState> state(ZenifyConnectPeer requested) async =>
-      snapshot;
+  Future<ZenifyConnectLink> connectLink(
+    ZenifyConnectPeer requested, {
+    bool resume = false,
+  }) async => link;
 
   @override
-  Future<ZenifyConnectState> control(
-    ZenifyConnectPeer requested,
-    ZenifyConnectCommand command, {
-    Duration? position,
-  }) async {
-    commands.add(command);
-    return snapshot = ZenifyConnectState(
-      index: snapshot.index,
-      position: position ?? snapshot.position,
-      duration: snapshot.duration,
-      playing: command == ZenifyConnectCommand.play,
-      ytid: snapshot.ytid,
-    );
-  }
-
-  @override
-  Future<ZenifyConnectState> setVolume(
-    ZenifyConnectPeer requested,
-    double volume,
+  Future<void> swapOverLink(
+    ZenifyConnectPeer peer,
+    ZenifyConnectLink link,
   ) async {
-    volumes.add(volume);
-    return snapshot = ZenifyConnectState(
-      index: snapshot.index,
-      position: snapshot.position,
-      duration: snapshot.duration,
-      playing: snapshot.playing,
-      ytid: snapshot.ytid,
-      volume: volume,
-    );
-  }
-
-  @override
-  Future<void> swap(ZenifyConnectPeer requested) async {
     swaps++;
     if (failSwap) throw const ZenifyConnectException('invalid_command');
-  }
-
-  @override
-  Future<void> cancelHandoff(ZenifyConnectPeer peer) async {
-    cancelled++;
-    pendingHandoff?.complete(snapshot);
   }
 
   @override
@@ -160,14 +232,16 @@ void main() {
     await session.play();
     await session.seek(const Duration(seconds: 20));
     expect(session.position, const Duration(seconds: 20));
-    transport.snapshot = const ZenifyConnectState(
-      index: 0,
-      position: Duration(seconds: 1),
-      duration: Duration(minutes: 1),
-      playing: true,
-      ytid: 'abcdefghijk',
+    transport.pushState(
+      const ZenifyConnectState(
+        index: 0,
+        position: Duration(seconds: 1),
+        duration: Duration(minutes: 1),
+        playing: true,
+        ytid: 'abcdefghijk',
+      ),
     );
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(mirroredEntries, ['entry-3', 'entry-1']);
     await session.disconnect();
     expect(transport.commands, [
@@ -195,14 +269,16 @@ void main() {
       playing: false,
     );
     expect(session.duration, const Duration(minutes: 1));
-    transport.snapshot = const ZenifyConnectState(
-      index: 0,
-      position: Duration(seconds: 50),
-      duration: Duration(minutes: 9),
-      playing: true,
-      ytid: 'zyxwvutsrqp',
+    transport.pushState(
+      const ZenifyConnectState(
+        index: 0,
+        position: Duration(seconds: 50),
+        duration: Duration(minutes: 9),
+        playing: true,
+        ytid: 'zyxwvutsrqp',
+      ),
     );
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(session.duration, const Duration(minutes: 1));
     expect(session.position, const Duration(seconds: 17));
     await session.disconnect();
@@ -222,7 +298,7 @@ void main() {
     addTearDown(session.dispose);
     await session.connect();
     await session.loadQueue([first], first, from: Duration.zero, playing: true);
-    transport.snapshot = const ZenifyConnectState(
+    const pushed = ZenifyConnectState(
       index: 0,
       position: Duration.zero,
       duration: Duration(minutes: 1),
@@ -233,9 +309,11 @@ void main() {
       ],
       queueVersion: 7,
     );
-    await tester.pump(const Duration(seconds: 1));
+    transport.pushState(pushed);
+    await tester.pump();
     expect(syncCalls, 1);
-    await tester.pump(const Duration(seconds: 1));
+    transport.pushState(pushed);
+    await tester.pump();
     expect(syncCalls, 2);
     await session.disconnect();
   });
@@ -296,9 +374,13 @@ void main() {
       playing: true,
     );
     await transport.handoffStarted.future;
+    final failed = expectLater(
+      handoff,
+      throwsA(isA<ZenifyConnectException>()),
+    );
     await session.disconnect();
-    await handoff;
-    expect(transport.cancelled, 1);
+    await failed;
+    expect(transport.link.closes, 1);
     expect(session.state, SessionState.disconnected);
     expect(entries, isEmpty);
   });
@@ -350,7 +432,7 @@ void main() {
   );
 
   test(
-    'legacy receiver without volume ignores setVolume and failed swap keeps session alive',
+    'receiver without volume ignores setVolume and failed swap keeps session alive',
     () async {
       final transport = _Transport()..failSwap = true;
       final reportedVolumes = <double>[];

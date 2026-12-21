@@ -9,7 +9,6 @@ const _maxPairings = 32;
 const _maxIntMilliseconds = 7 * 24 * 60 * 60 * 1000;
 const _ioTimeout = Duration(seconds: 5);
 const _approvalTimeout = Duration(seconds: 25);
-const _handoffTimeout = Duration(seconds: 30);
 const _receiverHandoffTimeout = Duration(seconds: 24);
 
 /// A load that never answers must not hold the receiver's serial queue.
@@ -19,8 +18,8 @@ const _peerLifetime = Duration(seconds: 10);
 
 // Doubles as the tolerated clock skew between paired devices: at
 // 2 minutes a PC with an unsynced clock could pair but never connect.
-// The nonce cap covers HTTP v1 polling (1 request/s) retained for the
-// whole window even when the sender clock runs ahead.
+// The nonce cap covers an older controller polling state over HTTP
+// (1 request/s) for the whole window even when its clock runs ahead.
 const _replayLifetime = Duration(minutes: 10);
 const _maxNoncesPerPeer = 2048;
 final _random = Random.secure();

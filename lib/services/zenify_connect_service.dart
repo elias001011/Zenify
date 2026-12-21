@@ -190,13 +190,6 @@ double? _volumeLevel(Object? value) =>
     ? value.toDouble()
     : null;
 
-Map<String, dynamic> _encodePlaybackOptions(
-  ZenifyConnectPlaybackOptions options,
-) => {
-  if (options.speed case final speed?) 'speed': speed,
-  if (options.repeat case final repeat?) 'repeat': repeat.name,
-};
-
 ZenifyConnectPlaybackOptions? _decodePlaybackOptions(Object? value) {
   if (value == null) return null;
   final options = _jsonObject(value);
@@ -438,8 +431,6 @@ class ZenifyConnectService {
   int _incomingGeneration = 0;
   String? _outgoingOwner;
   ZenifyConnectPeer? _pinnedOutgoingPeer;
-  ({ZenifyConnectPeer peer, String requestId})? _outgoingHandoff;
-  int _outgoingGeneration = 0;
   ZenifyConnectLink? _incomingLink;
   String? _incomingLinkOwner;
   ZenifyConnectPeer? _incomingPeer;
@@ -708,7 +699,6 @@ class ZenifyConnectService {
     final server = _server;
     final client = _client;
     final proof = _outgoingProof;
-    final handoff = _outgoingHandoff;
     _server = null;
     _epoch = null;
     _receiverSocket?.close();
@@ -728,18 +718,19 @@ class ZenifyConnectService {
     releaseReceiverSession(endedReason: 'stopped');
     _outgoingOwner = null;
     _pinnedOutgoingPeer = null;
-    _outgoingHandoff = null;
-    _outgoingGeneration++;
     await _multicastWork;
     final multicast = _multicast;
     _multicast = null;
     final closingServer = server?.close(force: true);
     if (client != null) {
       try {
-        await Future.wait([
-          if (proof != null) _postPairProof(proof, 'cancel', client: client),
-          if (handoff != null) _notifyHandoffCancelled(handoff, client: client),
-        ]).timeout(const Duration(seconds: 3));
+        if (proof != null) {
+          await _postPairProof(
+            proof,
+            'cancel',
+            client: client,
+          ).timeout(const Duration(seconds: 3));
+        }
       } on Object {
         // No network request may keep Zenify online after it is disabled.
       } finally {
@@ -923,12 +914,7 @@ class ZenifyConnectService {
     _addressProbes[candidate.id] = now;
     unawaited(() async {
       try {
-        await _sendSigned(
-          candidate,
-          '/remote/state',
-          const {'probe': true},
-          requireOwner: false,
-        );
+        await _sendSigned(candidate, '/remote/state', const {'probe': true});
       } on Object {
         return;
       }
@@ -1037,8 +1023,6 @@ class ZenifyConnectService {
       if (_outgoingOwner == id) {
         _outgoingOwner = null;
         _pinnedOutgoingPeer = null;
-        _outgoingHandoff = null;
-        _outgoingGeneration++;
       }
       _challenges.removeWhere((_, challenge) => challenge.deviceId == id);
       _approvedChallenges.removeWhere(
@@ -1289,8 +1273,6 @@ class ZenifyConnectService {
       if (_outgoingOwner == message['sender']) {
         _outgoingOwner = null;
         _pinnedOutgoingPeer = null;
-        _outgoingHandoff = null;
-        _outgoingGeneration++;
         _syncDiscoveryPolling();
       }
     }
@@ -1524,8 +1506,6 @@ class ZenifyConnectService {
     if (_outgoingOwner != peer.id) return;
     _outgoingOwner = null;
     _pinnedOutgoingPeer = null;
-    _outgoingHandoff = null;
-    _outgoingGeneration++;
     _syncDiscoveryPolling();
   }
 
@@ -1634,9 +1614,10 @@ class ZenifyConnectService {
   static const _wsMagicGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
   /// Opens an authenticated, encrypted bidirectional WebSocket link to [requested].
-  /// Performs a manual HTTP upgrade so non-101 JSON errors (e.g. `unknown_route`
-  /// on v0.4.0 receivers, `not_paired`, `busy`, `not_controlling`) are surfaced
-  /// as exact [ZenifyConnectException] codes instead of opaque [WebSocketException].
+  /// Performs a manual HTTP upgrade so non-101 JSON errors (e.g.
+  /// `unknown_route` from a receiver too old to offer the link, `not_paired`,
+  /// `busy`, `not_controlling`) are surfaced as exact [ZenifyConnectException]
+  /// codes instead of opaque [WebSocketException].
   Future<ZenifyConnectLink> connectLink(
     ZenifyConnectPeer requested, {
     bool resume = false,
@@ -1756,7 +1737,6 @@ class ZenifyConnectService {
     }
     _outgoingOwner = peer.id;
     _pinnedOutgoingPeer = peer;
-    _outgoingGeneration++;
     _syncDiscoveryPolling();
     return ZenifyConnectLink._(
       socket: ws,
@@ -1780,151 +1760,6 @@ class ZenifyConnectService {
     releaseOutgoingSession(peer);
   }
 
-  Future<ZenifyConnectState> play(
-    ZenifyConnectPeer requested, {
-    required List<Map<String, dynamic>> queue,
-    required int index,
-    required Duration position,
-    required bool playing,
-    ZenifyConnectPlaybackOptions? options,
-  }) async {
-    final peer = _currentPeer(requested);
-    final tracks = _queue(queue);
-    if (index < 0 || index >= tracks.length) {
-      throw const ZenifyConnectException('invalid_queue');
-    }
-    if (hasIncomingSession ||
-        _incomingApproval != null ||
-        _outgoingApproval != null ||
-        (_outgoingOwner != null && _outgoingOwner != peer.id)) {
-      throw const ZenifyConnectException('busy');
-    }
-    final updating = _outgoingOwner == peer.id;
-    _outgoingOwner = peer.id;
-    _pinnedOutgoingPeer = peer;
-    _syncDiscoveryPolling();
-    final commandGeneration = ++_outgoingGeneration;
-    final requestId = _newId();
-    _outgoingHandoff = (peer: peer, requestId: requestId);
-    try {
-      return await _sendCommand(peer, '/remote/play', {
-        'queue': tracks,
-        'index': index,
-        'position': _milliseconds(position.inMilliseconds),
-        'playing': playing,
-        'updating': updating,
-        if (options != null) 'options': _encodePlaybackOptions(options),
-      }, id: requestId);
-    } on Object {
-      if (commandGeneration == _outgoingGeneration) await cancelHandoff(peer);
-      rethrow;
-    }
-  }
-
-  Future<void> cancelHandoff(ZenifyConnectPeer peer) async {
-    final handoff = _outgoingHandoff;
-    if (handoff == null || handoff.peer.id != peer.id) return;
-    releaseOutgoingSession(peer);
-    try {
-      await _notifyHandoffCancelled(handoff);
-    } on Object {
-      // The receiver's independent deadline still bounds a disconnected load.
-    }
-  }
-
-  Future<Map<String, dynamic>> _notifyHandoffCancelled(
-    ({ZenifyConnectPeer peer, String requestId}) handoff, {
-    HttpClient? client,
-  }) => _sendSigned(
-    handoff.peer,
-    '/remote/control',
-    {'command': 'cancelHandoff', 'handoff': handoff.requestId},
-    requireOwner: false,
-    client: client,
-  );
-
-  Future<ZenifyConnectState> control(
-    ZenifyConnectPeer requested,
-    ZenifyConnectCommand command, {
-    Duration? position,
-  }) async {
-    final peer = _ownedPeer(requested);
-    try {
-      return await _sendCommand(peer, '/remote/control', {
-        'command': command._wireName,
-        if (position != null)
-          'position': _milliseconds(position.inMilliseconds),
-      });
-    } finally {
-      if (command == ZenifyConnectCommand.stop) releaseOutgoingSession(peer);
-    }
-  }
-
-  Future<ZenifyConnectState> setPlaybackOptions(
-    ZenifyConnectPeer requested,
-    ZenifyConnectPlaybackOptions options,
-  ) => _sendCommand(_ownedPeer(requested), '/remote/control', {
-    'command': 'playbackOptions',
-    'options': _encodePlaybackOptions(options),
-  });
-
-  Future<ZenifyConnectState> setSleepAtTrackEnd(
-    ZenifyConnectPeer requested,
-    bool enabled,
-  ) => _sendCommand(_ownedPeer(requested), '/remote/control', {
-    'command': 'sleepAtTrackEnd',
-    'enabled': enabled,
-  });
-
-  Future<ZenifyConnectState> setVolume(
-    ZenifyConnectPeer requested,
-    double volume,
-  ) {
-    final clamped = _volumeLevel(volume);
-    if (clamped == null) {
-      throw const FormatException('Invalid Zenify Connect volume');
-    }
-    return _sendCommand(_ownedPeer(requested), '/remote/control', {
-      'command': 'setVolume',
-      'volume': clamped,
-    });
-  }
-
-  /// Asks the active receiver to take over as controller and cast back to this
-  /// device. Leaves outgoing ownership intact on error so the caller can keep
-  /// the current session alive.
-  Future<void> swap(ZenifyConnectPeer requested) async {
-    final peer = _ownedPeer(requested);
-    await _sendSigned(peer, '/remote/control', {
-      'command': 'swap',
-      if (_server?.port case final port?) 'port': port,
-      if (_epoch case final epoch?) 'epoch': epoch,
-    }, requireOwner: false);
-    releaseOutgoingSession(peer);
-  }
-
-  Future<ZenifyConnectState> syncQueue(
-    ZenifyConnectPeer requested, {
-    required List<Map<String, dynamic>> queue,
-    required int index,
-    required int previousIndex,
-  }) => _sendCommand(_ownedPeer(requested), '/remote/control', {
-    'command': 'syncQueue',
-    'queue': _queue(queue),
-    'index': index,
-    'previousIndex': previousIndex,
-  });
-
-  Future<ZenifyConnectState> state(ZenifyConnectPeer requested) =>
-      _sendCommand(_ownedPeer(requested), '/remote/state', const {});
-
-  ZenifyConnectPeer _ownedPeer(ZenifyConnectPeer peer) {
-    if (_outgoingOwner != peer.id) {
-      throw const ZenifyConnectException('not_controlling');
-    }
-    return _currentPeer(peer);
-  }
-
   String _requestContext(
     String path,
     String sender,
@@ -1932,29 +1767,18 @@ class ZenifyConnectService {
     String epoch,
   ) => '$_protocol|$path|$sender|$receiver|$epoch';
 
-  Future<ZenifyConnectState> _sendCommand(
-    ZenifyConnectPeer peer,
-    String path,
-    Map<String, dynamic> payload, {
-    String? id,
-  }) async {
-    final clear = await _sendSigned(peer, path, payload, id: id);
-    return ZenifyConnectState.fromMap(_jsonObject(clear['state']));
-  }
-
+  /// Sends one signed HTTP request and verifies the signed reply. Only the
+  /// discovery address probe still speaks HTTP as a controller; playback
+  /// control goes over the WebSocket link.
   Future<Map<String, dynamic>> _sendSigned(
     ZenifyConnectPeer peer,
     String path,
-    Map<String, dynamic> payload, {
-    String? id,
-    bool requireOwner = true,
-    HttpClient? client,
-  }) async {
+    Map<String, dynamic> payload,
+  ) async {
     final key = _keys[peer.id]?.outgoing;
     if (key == null) throw const ZenifyConnectException('not_paired');
     final generation = _generation;
-    final ownerGeneration = _outgoingGeneration;
-    final nonce = id ?? _newId();
+    final nonce = _newId();
     final sender = _localId!;
     final context = _requestContext(path, sender, peer.id, peer.epoch);
     final payloadBox = await _seal(key, {
@@ -1962,31 +1786,19 @@ class ZenifyConnectService {
       'issued': DateTime.now().millisecondsSinceEpoch,
       'payload': payload,
     }, '$context|request');
-    if (generation != _generation ||
-        (requireOwner && ownerGeneration != _outgoingGeneration)) {
+    if (generation != _generation) {
       throw const ZenifyConnectException('disabled');
     }
-    final reply = await _request(
-      peer,
-      path,
-      {
-        'sender': sender,
-        'receiver': peer.id,
-        'epoch': peer.epoch,
-        'payload': payloadBox,
-      },
-      timeout: switch (path) {
-        '/remote/play' => _handoffTimeout,
-        '/remote/control' when requireOwner => const Duration(seconds: 15),
-        _ => _ioTimeout,
-      },
-      client: client,
-    );
+    final reply = await _request(peer, path, {
+      'sender': sender,
+      'receiver': peer.id,
+      'epoch': peer.epoch,
+      'payload': payloadBox,
+    });
     final clear = await _open(key, reply['payload'], '$context|response');
     if (clear['id'] != nonce)
       throw const ZenifyConnectException('invalid_reply');
-    if (generation != _generation ||
-        (requireOwner && ownerGeneration != _outgoingGeneration)) {
+    if (generation != _generation) {
       throw const ZenifyConnectException('disabled');
     }
     return clear;
@@ -2369,8 +2181,6 @@ class ZenifyConnectService {
         if (_outgoingOwner == sender) {
           _outgoingOwner = null;
           _pinnedOutgoingPeer = null;
-          _outgoingHandoff = null;
-          _outgoingGeneration++;
           _syncDiscoveryPolling();
         }
       }
@@ -2607,8 +2417,6 @@ class ZenifyConnectService {
       if (_outgoingOwner == id) {
         _outgoingOwner = null;
         _pinnedOutgoingPeer = null;
-        _outgoingHandoff = null;
-        _outgoingGeneration++;
         _syncDiscoveryPolling();
       }
     }

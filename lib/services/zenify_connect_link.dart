@@ -2,9 +2,9 @@ part of 'zenify_connect_service.dart';
 
 /// Encrypted, authenticated bidirectional WebSocket transport for Zenify Connect.
 ///
-/// Uses the same X25519/HKDF-derived AES-256-GCM pairing key as the HTTP
-/// transport, binding every frame to a monotonic per-direction sequence number
-/// and the upgrade handshake nonce so replays and reordering are rejected.
+/// Uses the X25519/HKDF-derived AES-256-GCM pairing key, binding every frame
+/// to a monotonic per-direction sequence number and the upgrade handshake
+/// nonce so replays and reordering are rejected.
 class ZenifyConnectLink {
   ZenifyConnectLink._({
     required this._socket,

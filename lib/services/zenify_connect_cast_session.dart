@@ -9,9 +9,10 @@ import 'package:flutter/widgets.dart'
 import 'package:musify/services/zenify_connect_service.dart';
 
 /// Adapts Zenify Connect's synchronized session to the common cast transport
-/// controls. Uses an encrypted bidirectional WebSocket link (zero 1s HTTP
-/// polling, resilient across mobile backgrounding/Doze, and live bidirectional
-/// queue/track updates), with automatic fallback to HTTP v1 for older peers.
+/// controls over an encrypted bidirectional WebSocket link (resilient across
+/// mobile backgrounding/Doze, with live bidirectional queue/track updates).
+/// Receivers too old to offer the link (0.4.0 and earlier) cannot be
+/// controlled.
 class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   ZenifyConnectCastSession(
     this.peer,
@@ -116,14 +117,12 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   Future<ZenifyConnectLink>? _connectingLink;
   StreamSubscription<ZenifyConnectState>? _linkStatesSub;
   StreamSubscription<String>? _linkEndedSub;
-  bool _useWebSocket = false;
   bool _observingLifecycle = false;
   bool _appForeground = true;
   Timer? _reconnectTimer;
   DateTime? _disconnectedSince;
   int _reconnectAttempt = 0;
 
-  Timer? _polling;
   Timer? _positionTicker;
   DateTime _positionAnchorTime = DateTime.now();
   Duration _positionAnchor = Duration.zero;
@@ -131,10 +130,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   bool _hasLoaded = false;
   bool _handoffInFlight = false;
   bool _pairing = false;
-  bool _pollInFlight = false;
   int _pendingCommands = 0;
-  int _revision = 0;
-  int _failedPolls = 0;
   List<MediaItem> _queue = [];
   List<MediaItem> _sourceQueue = const [];
   String? _lastEntryId;
@@ -150,7 +146,6 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
 
   double get playbackSpeed => _receiverSpeed ?? 1.0;
   double? get remoteVolume => _receiverVolume;
-  bool get usesWebSocket => _useWebSocket;
 
   Future<void> _commandTail = Future.value();
 
@@ -159,7 +154,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     stateMachine.transitionTo(SessionState.connecting);
     if (!peer.paired) await _pair();
     if (_closed) return;
-    await _tryOpenWebSocket(allowReplacePair: true);
+    await _openWebSocket(allowReplacePair: true);
     if (_closed) return;
     _attachLifecycleObserver();
     stateMachine.transitionTo(SessionState.connected);
@@ -190,7 +185,6 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     if (_closed) return;
     _appForeground = zenifyConnectAppInView(state);
     _syncPositionTicker();
-    if (!_useWebSocket) return;
     if (_appForeground) {
       if (_link == null || _link!.isClosed) {
         // Give Wi-Fi a short fresh grace window after waking from Doze.
@@ -212,29 +206,16 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _tryOpenWebSocket({required bool allowReplacePair}) async {
-    try {
-      final link = await _openLink(allowReplacePair: allowReplacePair);
-      if (_closed) {
-        // The handshake claimed the outgoing owner after disconnect()
-        // already released it; release again or it stays stuck.
-        _service.releaseOutgoingSession(peer);
-        unawaited(link.close());
-        return;
-      }
-      _useWebSocket = true;
-      _attachLink(link);
-    } on ZenifyConnectException catch (error) {
-      if (error.code == 'unknown_route') {
-        // Older v0.4.0 receiver without /remote/ws: fall back to HTTP v1.
-        _useWebSocket = false;
-        return;
-      }
-      rethrow;
-    } on NoSuchMethodError {
-      // Fake test transport without connectLink: use HTTP v1 path.
-      _useWebSocket = false;
+  Future<void> _openWebSocket({required bool allowReplacePair}) async {
+    final link = await _openLink(allowReplacePair: allowReplacePair);
+    if (_closed) {
+      // The handshake claimed the outgoing owner after disconnect()
+      // already released it; release again or it stays stuck.
+      _service.releaseOutgoingSession(peer);
+      unawaited(link.close());
+      return;
     }
+    _attachLink(link);
   }
 
   Future<ZenifyConnectLink> _openLink({required bool allowReplacePair}) async {
@@ -316,7 +297,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   void _scheduleReconnect() {
-    if (_closed || !_useWebSocket) return;
+    if (_closed) return;
     _disconnectedSince ??= DateTime.now();
     if (DateTime.now().difference(_disconnectedSince!) >=
         const Duration(seconds: 90)) {
@@ -382,7 +363,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   Future<void> _attemptReconnect() async {
-    if (_closed || !_useWebSocket) return;
+    if (_closed) return;
     if (_link != null && !_link!.isClosed) return;
     try {
       await _connectOrJoinLink();
@@ -451,27 +432,17 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       final queue = encodeQueueItems(tracks);
       final updating = _hasLoaded;
       Future<ZenifyConnectState> send() async {
-        if (_useWebSocket) {
-          final link = await _ensureLink();
-          final reply = await link.request({
-            'type': 'play',
-            'queue': queue,
-            'index': index,
-            'position': from.inMilliseconds,
-            'playing': playing,
-            'updating': updating,
-            'options': {'speed': _speed, 'repeat': _repeat.name},
-          }, timeout: const Duration(seconds: 30));
-          return _stateFromReply(reply);
-        }
-        return _service.play(
-          peer,
-          queue: queue,
-          index: index,
-          position: from,
-          playing: playing,
-          options: (speed: _speed, repeat: _repeat),
-        );
+        final link = await _ensureLink();
+        final reply = await link.request({
+          'type': 'play',
+          'queue': queue,
+          'index': index,
+          'position': from.inMilliseconds,
+          'playing': playing,
+          'updating': updating,
+          'options': {'speed': _speed, 'repeat': _repeat.name},
+        }, timeout: const Duration(seconds: 30));
+        return _stateFromReply(reply);
       }
 
       _handoffInFlight = true;
@@ -488,13 +459,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       } catch (_) {
         // A timed-out reply does not tell us whether the receiver got the
         // request. Revoke the handoff so it cannot start playback later.
-        if (!_closed) {
-          if (_useWebSocket) {
-            _detachLink(closeSocket: true);
-          } else {
-            await _service.cancelHandoff(peer);
-          }
-        }
+        if (!_closed) _detachLink(closeSocket: true);
         rethrow;
       } finally {
         _handoffInFlight = false;
@@ -502,15 +467,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       _hasLoaded = true;
       _queue = tracks;
       _sourceQueue = source;
-      if (!_closed) {
-        _apply(reply, forceDurationEmit: true);
-        if (!_useWebSocket) {
-          _polling ??= Timer.periodic(
-            const Duration(seconds: 1),
-            (_) => unawaited(_poll()),
-          );
-        }
-      }
+      if (!_closed) _apply(reply, forceDurationEmit: true);
     });
   }
 
@@ -532,24 +489,14 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
       final previousIndex = _queue.indexWhere((item) => item.id == current.id);
       if (previousIndex < 0) return;
       try {
-        final ZenifyConnectState reply;
-        if (_useWebSocket) {
-          final link = await _ensureLink();
-          final raw = await link.request({
-            'type': 'syncQueue',
-            'queue': encodeQueueItems(tracks),
-            'index': index,
-            'previousIndex': previousIndex,
-          });
-          reply = _stateFromReply(raw);
-        } else {
-          reply = await _service.syncQueue(
-            peer,
-            queue: encodeQueueItems(tracks),
-            index: index,
-            previousIndex: previousIndex,
-          );
-        }
+        final link = await _ensureLink();
+        final raw = await link.request({
+          'type': 'syncQueue',
+          'queue': encodeQueueItems(tracks),
+          'index': index,
+          'previousIndex': previousIndex,
+        });
+        final reply = _stateFromReply(raw);
         if (!_closed) {
           _queue = tracks;
           _sourceQueue = source;
@@ -576,7 +523,6 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
 
   Future<void> _run(Future<void> Function() operation) {
     _pendingCommands++;
-    _revision++;
     final result = _commandTail
         .then((_) async {
           if (!_closed) await operation();
@@ -589,31 +535,8 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     return result;
   }
 
-  Future<void> _poll() async {
-    if (_closed || _pollInFlight || _pendingCommands > 0) return;
-    _pollInFlight = true;
-    final revision = _revision;
-    try {
-      final reply = await _service.state(peer);
-      if (!_closed && revision == _revision) {
-        _failedPolls = 0;
-        _apply(reply);
-      }
-    } catch (_) {
-      if (!_closed && revision == _revision && ++_failedPolls >= 2) {
-        _polling?.cancel();
-        stateMachine.transitionTo(SessionState.disconnected);
-      }
-    } finally {
-      _pollInFlight = false;
-    }
-  }
-
   void _syncPositionTicker() {
-    if (!_useWebSocket ||
-        _closed ||
-        !_appForeground ||
-        state != SessionState.playing) {
+    if (_closed || !_appForeground || state != SessionState.playing) {
       _positionTicker?.cancel();
       _positionTicker = null;
       return;
@@ -637,8 +560,6 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   void _stopTimers() {
-    _polling?.cancel();
-    _polling = null;
     _positionTicker?.cancel();
     _positionTicker = null;
     _reconnectTimer?.cancel();
@@ -730,27 +651,22 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   Future<void> _control(ZenifyConnectCommand command, {Duration? position}) =>
       _run(() async {
         try {
-          final ZenifyConnectState reply;
-          if (_useWebSocket) {
-            final link = await _ensureLink();
-            final wire = switch (command) {
-              ZenifyConnectCommand.togglePlay => 'togglePlay',
-              ZenifyConnectCommand.play => 'play',
-              ZenifyConnectCommand.pause => 'pause',
-              ZenifyConnectCommand.seek => 'seek',
-              ZenifyConnectCommand.skipNext => 'next',
-              ZenifyConnectCommand.skipPrevious => 'previous',
-              ZenifyConnectCommand.stop => 'stop',
-            };
-            final raw = await link.request({
-              'type': 'control',
-              'command': wire,
-              if (position != null) 'position': position.inMilliseconds,
-            }, timeout: const Duration(seconds: 15));
-            reply = _stateFromReply(raw);
-          } else {
-            reply = await _service.control(peer, command, position: position);
-          }
+          final link = await _ensureLink();
+          final wire = switch (command) {
+            ZenifyConnectCommand.togglePlay => 'togglePlay',
+            ZenifyConnectCommand.play => 'play',
+            ZenifyConnectCommand.pause => 'pause',
+            ZenifyConnectCommand.seek => 'seek',
+            ZenifyConnectCommand.skipNext => 'next',
+            ZenifyConnectCommand.skipPrevious => 'previous',
+            ZenifyConnectCommand.stop => 'stop',
+          };
+          final raw = await link.request({
+            'type': 'control',
+            'command': wire,
+            if (position != null) 'position': position.inMilliseconds,
+          }, timeout: const Duration(seconds: 15));
+          final reply = _stateFromReply(raw);
           if (!_closed) _apply(reply);
         } on ZenifyConnectException catch (error) {
           if (error.code == 'not_controlling') {
@@ -781,44 +697,29 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     if (speed != null) _speed = speed;
     if (repeat != null) _repeat = repeat;
     return _run(() async {
-      // Older v1 receivers omit speed from their state.
+      // Nothing to update until the receiver has reported its state.
       if (_receiverSpeed == null) return;
-      final ZenifyConnectState reply;
-      if (_useWebSocket) {
-        final link = await _ensureLink();
-        final raw = await link.request({
-          'type': 'playbackOptions',
-          'options': {
-            if (speed != null) 'speed': speed,
-            if (repeat != null) 'repeat': repeat.name,
-          },
-        });
-        reply = _stateFromReply(raw);
-      } else {
-        reply = await _service.setPlaybackOptions(peer, (
-          speed: speed,
-          repeat: repeat,
-        ));
-      }
-      if (!_closed) _apply(reply);
+      final link = await _ensureLink();
+      final raw = await link.request({
+        'type': 'playbackOptions',
+        'options': {
+          if (speed != null) 'speed': speed,
+          if (repeat != null) 'repeat': repeat.name,
+        },
+      });
+      if (!_closed) _apply(_stateFromReply(raw));
     });
   }
 
   Future<void> setSleepAtTrackEnd(bool enabled) {
     if (_completedTracks == null) return Future.value();
     return _run(() async {
-      final ZenifyConnectState reply;
-      if (_useWebSocket) {
-        final link = await _ensureLink();
-        final raw = await link.request({
-          'type': 'sleepAtTrackEnd',
-          'enabled': enabled,
-        });
-        reply = _stateFromReply(raw);
-      } else {
-        reply = await _service.setSleepAtTrackEnd(peer, enabled);
-      }
-      if (!_closed) _apply(reply);
+      final link = await _ensureLink();
+      final raw = await link.request({
+        'type': 'sleepAtTrackEnd',
+        'enabled': enabled,
+      });
+      if (!_closed) _apply(_stateFromReply(raw));
     });
   }
 
@@ -828,19 +729,16 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
     _stopTimers();
     _detachLifecycleObserver();
     try {
-      if (_pairing || _handoffInFlight) {
-        await Future.wait([
-          if (_pairing) _service.cancelPairing(peer),
-          if (_handoffInFlight && !_useWebSocket) _service.cancelHandoff(peer),
-        ]);
-      } else if (_hasLoaded) {
+      if (_pairing) {
+        await _service.cancelPairing(peer);
+      } else if (_hasLoaded && !_handoffInFlight) {
         await _commandTail;
-        if (_useWebSocket && _link != null && !_link!.isClosed) {
+        if (_link != null && !_link!.isClosed) {
           await _link!.request({'type': 'control', 'command': 'stop'});
-        } else {
-          await _service.control(peer, ZenifyConnectCommand.stop);
         }
       }
+      // A handoff still in flight is revoked by closing the link below:
+      // the receiver treats a dropped link as a cancelled load.
     } finally {
       _detachLink(closeSocket: true);
       _service.releaseOutgoingSession(peer);
@@ -849,34 +747,18 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   /// Asks the receiver to take over as controller and cast back here.
-  /// Keeps this session alive if the receiver rejects the swap (e.g. older
-  /// receiver or transient error).
+  /// Keeps this session alive if the receiver rejects the swap.
   Future<void> swap() async {
-    _polling?.cancel();
-    _polling = null;
-    try {
-      await _commandTail;
-      if (_closed) return;
-      if (_useWebSocket && _link != null && !_link!.isClosed) {
-        await _service.swapOverLink(peer, _link!);
-      } else {
-        await _service.swap(peer);
-      }
-      _closed = true;
-      _stopTimers();
-      _detachLifecycleObserver();
-      _detachLink(closeSocket: true);
-      _service.releaseOutgoingSession(peer);
-      stateMachine.transitionTo(SessionState.disconnected);
-    } catch (_) {
-      if (!_closed && _hasLoaded && !_useWebSocket) {
-        _polling ??= Timer.periodic(
-          const Duration(seconds: 1),
-          (_) => unawaited(_poll()),
-        );
-      }
-      rethrow;
-    }
+    await _commandTail;
+    if (_closed) return;
+    final link = await _ensureLink();
+    await _service.swapOverLink(peer, link);
+    _closed = true;
+    _stopTimers();
+    _detachLifecycleObserver();
+    _detachLink(closeSocket: true);
+    _service.releaseOutgoingSession(peer);
+    stateMachine.transitionTo(SessionState.disconnected);
   }
 
   /// Releases this session locally without sending Stop to the receiver.
@@ -904,7 +786,7 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
 
   @override
   Future<void> setVolume(double volume) {
-    // Older receivers omit volume from their state and reject setVolume.
+    // A receiver that reports no volume does not accept setVolume.
     if (_receiverVolume == null) return Future.value();
     final clamped = volume.clamp(0.0, 1.0);
     _receiverVolume = clamped;
@@ -918,17 +800,12 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
           final target = _pendingVolume;
           _pendingVolume = null;
           if (target == null) break;
-          final ZenifyConnectState reply;
-          if (_useWebSocket) {
-            final link = await _ensureLink();
-            final raw = await link.request({
-              'type': 'setVolume',
-              'volume': target,
-            });
-            reply = _stateFromReply(raw);
-          } else {
-            reply = await _service.setVolume(peer, target);
-          }
+          final link = await _ensureLink();
+          final raw = await link.request({
+            'type': 'setVolume',
+            'volume': target,
+          });
+          final reply = _stateFromReply(raw);
           if (!_closed && _pendingVolume == null) _apply(reply);
         }
       } on ZenifyConnectException catch (error) {

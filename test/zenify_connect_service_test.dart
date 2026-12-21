@@ -126,16 +126,117 @@ Future<ZenifyConnectPeer> _discover(ZenifyConnectService sender) async {
 Future<void> _disable(ZenifyConnectService service) =>
     service.configure(discover: false, receive: false, name: 'Test');
 
+/// The link each sender holds open, mirroring how the cast session keeps
+/// one link for the whole outgoing session.
+class _HeldLink {
+  ZenifyConnectLink? link;
+  String? peerId;
+  bool loaded = false;
+}
+
+final _heldLinks = Expando<_HeldLink>();
+
+Future<ZenifyConnectLink> _link(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+) async {
+  final held = _heldLinks[sender] ??= _HeldLink();
+  final existing = held.link;
+  if (existing != null && !existing.isClosed && held.peerId == peer.id) {
+    return existing;
+  }
+  final link = await sender.connectLink(peer);
+  held
+    ..link = link
+    ..peerId = peer.id
+    ..loaded = false;
+  return link;
+}
+
+Future<ZenifyConnectState> _request(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+  Map<String, dynamic> payload, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final link = await _link(sender, peer);
+  final reply = await link.request(payload, timeout: timeout);
+  return ZenifyConnectState.fromMap(reply['state'] as Map<String, dynamic>);
+}
+
 Future<ZenifyConnectState> _play(
   ZenifyConnectService sender,
   ZenifyConnectPeer peer,
-) => sender.play(
-  peer,
-  queue: _queue,
-  index: 0,
-  position: const Duration(seconds: 21),
-  playing: true,
-);
+) async {
+  final held = _heldLinks[sender] ??= _HeldLink();
+  await _link(sender, peer);
+  Future<ZenifyConnectState> send() => _request(sender, peer, {
+    'type': 'play',
+    'queue': _queue,
+    'index': 0,
+    'position': const Duration(seconds: 21).inMilliseconds,
+    'playing': true,
+    'updating': held.loaded,
+  }, timeout: const Duration(seconds: 30));
+  try {
+    final state = await send();
+    held.loaded = true;
+    return state;
+  } on ZenifyConnectException catch (error) {
+    // A receiver that released the session closes the link; like the cast
+    // session, reconnect once and let the receiver answer the update.
+    if (!held.loaded || error.code != 'disconnected') rethrow;
+    await _closeLink(sender, peer);
+    await _link(sender, peer);
+    held.loaded = true;
+    return send();
+  }
+}
+
+Future<void> _closeLink(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+) async {
+  final held = _heldLinks[sender];
+  final link = held?.link;
+  held
+    ?..link = null
+    ..peerId = null
+    ..loaded = false;
+  await link?.close();
+  sender.releaseOutgoingSession(peer);
+}
+
+Future<ZenifyConnectState> _control(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+  ZenifyConnectCommand command,
+) async {
+  final wire = switch (command) {
+    ZenifyConnectCommand.togglePlay => 'togglePlay',
+    ZenifyConnectCommand.play => 'play',
+    ZenifyConnectCommand.pause => 'pause',
+    ZenifyConnectCommand.seek => 'seek',
+    ZenifyConnectCommand.skipNext => 'next',
+    ZenifyConnectCommand.skipPrevious => 'previous',
+    ZenifyConnectCommand.stop => 'stop',
+  };
+  final state = await _request(sender, peer, {
+    'type': 'control',
+    'command': wire,
+  });
+  if (command == ZenifyConnectCommand.stop) {
+    await _closeLink(sender, peer);
+    // The receiver releases the session just after replying to Stop.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  return state;
+}
+
+Future<ZenifyConnectState> _state(
+  ZenifyConnectService sender,
+  ZenifyConnectPeer peer,
+) => _request(sender, peer, {'type': 'state'});
 
 void main() {
   late Directory temp;
@@ -252,14 +353,14 @@ void main() {
       'https://lh3.googleusercontent.com/cover=w544',
     );
     expect(
-      (await sender.control(peer, ZenifyConnectCommand.togglePlay)).playing,
+      (await _control(sender, peer, ZenifyConnectCommand.togglePlay)).playing,
       isFalse,
     );
     expect(
-      (await sender.control(peer, ZenifyConnectCommand.skipNext)).ytid,
+      (await _control(sender, peer, ZenifyConnectCommand.skipNext)).ytid,
       'video000002',
     );
-    expect((await sender.state(peer)).index, 1);
+    expect((await _state(sender, peer)).index, 1);
     final stateUrl = Uri.http('${peer.host}:${peer.port}', '/remote/state');
     final wrongMethod = await http.post(stateUrl, body: '{}');
     expect(wrongMethod.statusCode, HttpStatus.methodNotAllowed);
@@ -269,7 +370,7 @@ void main() {
     expect(noAuthorization.statusCode, HttpStatus.badRequest);
     expect(noAuthorization.headers[HttpHeaders.cacheControlHeader], 'no-store');
     expect(
-      (await sender.control(peer, ZenifyConnectCommand.stop)).playing,
+      (await _control(sender, peer, ZenifyConnectCommand.stop)).playing,
       isFalse,
     );
     expect(sender.hasOutgoingSession, isFalse);
@@ -296,13 +397,13 @@ void main() {
     expect(receiver.hasIncomingSession, isFalse);
     expect(receiver.incomingController.value, isNull);
     await expectLater(
-      sender.state(restarted),
+      _state(sender, restarted),
       throwsA(isA<ZenifyConnectException>()),
     );
     await receiver.forgetPairing(receiver.pairedDevices.value.single.id);
     expect(receiver.hasIncomingSession, isFalse);
     await expectLater(
-      sender.state(restarted),
+      _state(sender, restarted),
       throwsA(isA<ZenifyConnectException>()),
     );
   });
@@ -329,7 +430,7 @@ void main() {
     },
   );
 
-  test('sender cancellation stops a handoff during media loading', () async {
+  test('closing the link stops a handoff during media loading', () async {
     await startReceiver();
     final peer = await startSender(sender);
     await sender.pair(peer);
@@ -343,17 +444,19 @@ void main() {
     final failed = expectLater(_play(sender, peer), throwsA(isA<Exception>()));
     await entered.future.timeout(const Duration(seconds: 5));
     expect(receiver.hasIncomingSession, isTrue);
-    await sender.cancelHandoff(peer);
+    await _closeLink(sender, peer);
     expect(sender.hasOutgoingSession, isFalse);
-    expect(receiver.hasIncomingSession, isFalse);
+    // Let the receiver see the dropped link before the load finishes.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
     allowPlayback.complete();
     await failed;
+    expect(receiver.hasIncomingSession, isFalse);
     expect(playback.queue, isEmpty);
     expect(playback.playing, isFalse);
   });
 
   test(
-    'disabling the sender revokes a pending handoff before closing its client',
+    'disabling the sender and closing the link revokes a pending handoff',
     () async {
       await startReceiver();
       final peer = await startSender(sender);
@@ -370,10 +473,12 @@ void main() {
       );
       await entered.future.timeout(const Duration(seconds: 5));
       await _disable(sender);
+      await _closeLink(sender, peer);
       expect(sender.peers.value, isEmpty);
-      expect(receiver.hasIncomingSession, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       allowPlayback.complete();
       await failed;
+      expect(receiver.hasIncomingSession, isFalse);
       expect(playback.queue, isEmpty);
     },
   );
@@ -514,7 +619,10 @@ void main() {
     final initial = await _play(sender, peer);
     expect(initial.volume, closeTo(0.8, 0.001));
 
-    final updated = await sender.setVolume(peer, 0.35);
+    final updated = await _request(sender, peer, {
+      'type': 'setVolume',
+      'volume': 0.35,
+    });
     expect(playback.volume, closeTo(0.35, 0.001));
     expect(updated.volume, closeTo(0.35, 0.001));
   });
@@ -584,7 +692,11 @@ void main() {
 
       // Controller -> Receiver swap (unpaired in reverse direction, desktop
       // has no open discovery view).
-      await phone.swap(peer);
+      await phone.swapOverLink(peer, await _link(phone, peer));
+      _heldLinks[phone]
+        ?..link = null
+        ..peerId = null
+        ..loaded = false;
       final reversePeer = await swappedTo.future.timeout(
         const Duration(seconds: 5),
       );
