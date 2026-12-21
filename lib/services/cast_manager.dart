@@ -323,7 +323,7 @@ class CastManager {
   String? _loadedItemId;
   Duration? _lastProgress;
 
-  /// When the DLNA receiver last answered a position poll.
+  /// When the DLNA receiver last answered, a position poll or a load.
   DateTime? _lastDlnaPollAt;
   Timer? _receiverSilenceCheck;
   bool _endedNaturally = false;
@@ -705,6 +705,10 @@ class CastManager {
         if (!identical(session, _session) || loadGen != _loadGeneration) {
           return false;
         }
+        // The receiver just answered the load, so it is there even if no
+        // position poll has answered yet: a command failing right after
+        // this gets the same silence grace as one after a poll.
+        if (session is DlnaSession) _lastDlnaPollAt = DateTime.now();
         _loadedItemId = item.id;
         if (connect != null && audioHandler.sleepTimerEndOfSong) {
           await setConnectSleepAtTrackEnd(true);

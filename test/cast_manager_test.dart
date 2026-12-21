@@ -854,6 +854,46 @@ void main() {
     },
   );
 
+  test(
+    'a DLNA command failing before the first poll keeps the session',
+    () async {
+      // The receiver just answered the load, so it is there: a Wi-Fi
+      // failure on the first command after it, before any position poll
+      // has answered, is a blip until the polls stay silent, not a
+      // vanished TV to hand the song back from at once.
+      offlineMode.value = false;
+      final handler = _TrackingAudioHandler()..continuePlayback = true;
+      audioHandler = handler;
+      final cast = CastManager.instance;
+      final directory = await Directory.systemTemp.createTemp('zenify_cast_c2');
+      const trackId = 'dQw4w9WgXcQ';
+      await _downloadedTrack(directory, trackId);
+      handler.mediaItem.add(
+        const MediaItem(
+          id: 'entry',
+          title: 'Track',
+          duration: Duration(seconds: 30),
+          extras: {'ytid': trackId},
+        ),
+      );
+      final fake = await _DlnaFake.start();
+      addTearDown(() async {
+        await cast.disconnect();
+        await fake.close();
+        await handler.audioPlayer.dispose();
+        userOfflineSongs.value = [];
+        await directory.delete(recursive: true);
+      });
+
+      expect(await cast.connect(fake.device), CastConnectResult.connected);
+      // The Wi-Fi drops right after the load, before the first poll.
+      await fake.close();
+      await handler.pause().timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(CastManager.hasActiveSession, isTrue);
+    },
+  );
+
   test('casting a restored SponsorBlock song starts the receiver at the '
       'whole-song position', () async {
     // The queue was saved at 2:30 of a song whose 1:00-1:30 segment
