@@ -44,5 +44,10 @@ int getExceptionCost(Exception e) {
   if (e is VideoUnplayableException) {
     return 5;
   }
+  // A request that already waited out its deadline is not repeated:
+  // repeating it multiplies the deadline the caller set.
+  if (e is TimeoutException) {
+    return 5;
+  }
   return 1;
 }

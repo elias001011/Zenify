@@ -13,6 +13,8 @@ import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/moods/moods_worker.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart'
+    show YoutubeHttpClient;
 
 import 'support/app_harness.dart';
 
@@ -341,10 +343,10 @@ void main() {
   );
 
   test('a reading as a whole has a deadline, the weekly genres apart', () {
-    // One stuck request is retried by the client under it, so the
-    // per-request deadline alone lets a pool hold for minutes. The
-    // reading gets its own, except the weekly genre reading: about a
-    // hundred requests, and it runs behind a stale cache.
+    // A pool is several requests in batches, so the per-request
+    // deadline alone lets it hold for minutes on a stuck network.
+    // The reading gets its own, except the weekly genre reading:
+    // about a hundred requests, and it runs behind a stale cache.
     expect(MoodsService.readingTimeout(), const Duration(seconds: 90));
     expect(MoodsService.readingTimeout(weeklyGenres: true), isNull);
   });
@@ -389,6 +391,29 @@ void main() {
     final reply = await client.get(Uri.parse('http://example.test/fast'));
     expect(reply.body, 'ok');
     expect(requests, 3);
+  });
+
+  test('a catalog request that times out is not retried', () async {
+    // The client under a catalog request retries failures several
+    // times: a timed-out request repeated five times holds a pool
+    // for minutes, and the reading's own deadline then discards what
+    // the pool already got. A request that used up its deadline gets
+    // one attempt, and the reading moves on with what it has.
+    var requests = 0;
+    final inner = _FakeHttpClient((request) {
+      requests++;
+      return Completer<http.StreamedResponse>().future;
+    });
+    final client = YoutubeHttpClient(
+      MoodsRequestDeadlineClient(inner, const Duration(milliseconds: 50)),
+    );
+    addTearDown(client.close);
+
+    await expectLater(
+      client.sendPost('browse', const {}),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(requests, 1);
   });
 
   test(

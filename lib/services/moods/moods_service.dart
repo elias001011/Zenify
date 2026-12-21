@@ -109,12 +109,12 @@ class MoodsService {
   }
 
   /// How long a reading as a whole may take. Each request also has its
-  /// own deadline (see [_musicTask]), but the client under a request
-  /// retries a timed-out one several times, so on a stuck network one
-  /// call holds for over a minute and a pool's batches for several:
-  /// the reading needs a deadline of its own. The weekly genre reading
-  /// is the exception, at about a hundred requests behind a stale
-  /// cache; its requests keep their own deadlines either way.
+  /// own deadline (see [_musicTask]) and a timed-out one is not
+  /// retried, but a reading is several requests in batches, so on a
+  /// stuck network the batches still add up: the reading needs a
+  /// deadline of its own. The weekly genre reading is the exception,
+  /// at about a hundred requests behind a stale cache; its requests
+  /// keep their own deadlines either way.
   @visibleForTesting
   static Duration? readingTimeout({bool weeklyGenres = false}) =>
       weeklyGenres ? null : const Duration(seconds: 90);
