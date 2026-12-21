@@ -1324,7 +1324,7 @@ class CastManager {
           session is! ZenifyConnectCastSession &&
           left > Duration.zero) {
         restoredLocally = true;
-        await audioHandler.seek(left);
+        await audioHandler.seekWholeSong(left);
       }
       // Wait only for the remainder of the already bounded load before Stop.
       // The UI can detach immediately, but a new receiver must not be affected
@@ -1339,7 +1339,7 @@ class CastManager {
         if (session is ZenifyConnectCastSession) {
           await audioHandler.saveZenifyConnectPosition(itemId!, left);
         } else if (!restoredLocally && left > Duration.zero) {
-          await audioHandler.seek(left);
+          await audioHandler.seekWholeSong(left);
         }
       }
     }();

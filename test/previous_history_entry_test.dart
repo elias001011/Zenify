@@ -32,6 +32,10 @@ class _Platform extends JustAudioPlatform {
   /// Every load the handler asked for, in order.
   final loads = <LoadRequest>[];
 
+  /// Every seek and shuffle-mode change the handler asked for, in order.
+  final seeks = <SeekRequest>[];
+  final shuffleModes = <ShuffleModeMessage>[];
+
   List<double> get volumes => log.whereType<double>().toList();
   double get lastVolume => volumes.last;
 
@@ -112,6 +116,7 @@ class _Player extends AudioPlayerPlatform {
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
+    platform.seeks.add(request);
     emit(
       request.position ?? Duration.zero,
       ProcessingStateMessage.ready,
@@ -137,7 +142,10 @@ class _Player extends AudioPlayerPlatform {
   @override
   Future<SetShuffleModeResponse> setShuffleMode(
     SetShuffleModeRequest request,
-  ) async => SetShuffleModeResponse();
+  ) async {
+    platform.shuffleModes.add(request.shuffleMode);
+    return SetShuffleModeResponse();
+  }
 
   @override
   Future<DisposeResponse> dispose(DisposeRequest request) async {
@@ -377,14 +385,76 @@ void main() {
       sponsorBlockSupport.value = true;
 
       await restoreQueue(position: const Duration(seconds: 150), duration: 300);
+
+      // Before Play the bar already shows where Play lands: 1:00 into the
+      // second clip (which runs 1:30-5:00, so 3:30 long), not 2:30 of 5:00.
+      expect(handler.currentPositionData.position, const Duration(seconds: 60));
+      expect(
+        handler.currentPositionData.duration,
+        const Duration(seconds: 210),
+      );
+
+      // Dragging the bar before Play seeks inside that clip: 0:30 on the
+      // bar is 2:00 into the whole song, which is what gets saved.
+      await handler.seek(const Duration(seconds: 30));
+      await settle();
+      expect(handler.currentPositionData.position, const Duration(seconds: 30));
+      final saved = Hive.box('userNoBackup').get('playbackQueuePosition');
+      expect(saved['ms'], 120000);
+
       platform.songLength = const Duration(seconds: 300);
       platform.loads.clear();
       await handler.play();
       await settle();
 
-      // 2:30 is 1:00 into the second clip, not 2:30 into the first.
+      // The bar's 0:30 is 0:30 into the second clip, not into the first.
       expect(platform.loads.last.initialIndex, 1);
-      expect(platform.loads.last.initialPosition, const Duration(seconds: 60));
+      expect(platform.loads.last.initialPosition, const Duration(seconds: 30));
+    });
+  });
+
+  group('shuffle and repeating a clipped song', () {
+    test(
+      'shuffle is the queue order alone, never the player shuffle mode',
+      () async {
+        await startSong(0);
+        platform.shuffleModes.clear();
+
+        await handler.setShuffleMode(AudioServiceShuffleMode.all);
+        await settle();
+
+        // The queue itself is shuffled by hand, current song first...
+        expect(
+          handler.queue.value.map((item) => item.extras?['ytid']).toSet(),
+          {'aaa', 'bbb', 'ccc'},
+        );
+        expect(handler.currentSong?['ytid'], 'aaa');
+        expect(shuffleNotifier.value, isTrue);
+        // ...and the player's own shuffle stays off: with SponsorBlock it
+        // shuffled the clips of one song, so resuming in a later clip
+        // played the beginning again after the end.
+        expect(platform.shuffleModes, isNot(contains(ShuffleModeMessage.all)));
+        expect(handler.audioPlayer.shuffleModeEnabled, isFalse);
+
+        await handler.setShuffleMode(AudioServiceShuffleMode.none);
+        await settle();
+        expect(handler.currentSong?['ytid'], 'aaa');
+      },
+    );
+
+    test('playing a clipped song again starts at its first clip', () async {
+      await startSong(0);
+      // The player is in the second SponsorBlock clip of the song.
+      platform.emit(_s(30), currentIndex: 1);
+      await settle();
+      platform.seeks.clear();
+
+      await handler.playAgain();
+      await settle();
+
+      // A seek without an index stays in the current clip.
+      expect(platform.seeks.last.position, Duration.zero);
+      expect(platform.seeks.last.index, 0);
     });
   });
 

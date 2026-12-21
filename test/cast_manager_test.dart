@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
@@ -28,6 +29,12 @@ class _TrackingAudioHandler extends MusifyAudioHandler {
   Future<void> seek(Duration position) async {
     seeks.add(position);
     await super.seek(position);
+  }
+
+  @override
+  Future<void> seekWholeSong(Duration position) async {
+    seeks.add(position);
+    await super.seekWholeSong(position);
   }
 
   @override
@@ -992,6 +999,17 @@ void main() {
     expect(handler.currentQueueIndex, 1);
     expect(fake.loads, 2);
     expect(CastManager.hasActiveSession, isTrue);
+
+    // The receiver was at 0:05 (its position reports say so). Letting the
+    // session go leaves the song there, not back at 0:00, even though the
+    // local load of it never succeeded.
+    await cast.disconnect();
+    expect(handler.currentPositionData.position, const Duration(seconds: 5));
+    // And it is saved against this entry, so Play reloads it from there
+    // instead of starting the song over.
+    final saved = Hive.box('userNoBackup').get('playbackQueuePosition');
+    expect(saved['entry'], handler.currentSong?['queueEntryId']);
+    expect(saved['ms'], 5000);
   });
 
   test('live media is refused before connecting to a receiver', () async {

@@ -263,6 +263,66 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     );
   }
 
+  /// The SponsorBlock clip a saved position will land in, when the segments
+  /// are already known on this device (a downloaded song stores them).
+  /// Play reports positions inside the clip alone, so before it the bar
+  /// shows the same scale instead of jumping when the song loads. A saved
+  /// position inside a cut segment lands at the next clip's start.
+  ({Duration start, Duration? end})? get _resumeClip {
+    final resume = _resumePosition;
+    final song = currentSong;
+    if (resume == null ||
+        song == null ||
+        !sponsorBlockSupport.value ||
+        (_resumeEntryId != null && _resumeEntryId != song['queueEntryId'])) {
+      return null;
+    }
+    final ytid = song['ytid']?.toString();
+    if (ytid == null || ytid.isEmpty || isLocalSongId(ytid)) return null;
+    final segments = getCachedSponsorBlockSegments(ytid);
+    if (segments == null || segments.isEmpty) return null;
+    final sorted = [...segments]
+      ..sort((a, b) => (a['start'] ?? 0).compareTo(b['start'] ?? 0));
+    var lastEnd = 0;
+    for (final segment in sorted) {
+      final start = segment['start'] ?? 0;
+      final end = segment['end'] ?? 0;
+      if (start > lastEnd) {
+        final clip = (
+          start: Duration(seconds: lastEnd),
+          end: Duration(seconds: start),
+        );
+        if (resume < clip.end) return clip;
+      }
+      if (end > lastEnd) lastEnd = end;
+    }
+    return (start: Duration(seconds: lastEnd), end: null);
+  }
+
+  /// A saved position as the bar shows it: inside its clip when the clips
+  /// are known, in the whole song otherwise.
+  Duration get _displayedResumePosition {
+    final resume = _resumePosition!;
+    final clip = _resumeClip;
+    if (clip == null) return resume;
+    final relative = resume - clip.start;
+    return relative.isNegative ? Duration.zero : relative;
+  }
+
+  /// The total the bar shows beside [_displayedResumePosition]: the clip's
+  /// own length while a saved position waits in a known clip.
+  Duration _displayedDuration(Duration? player) {
+    final clip = _resumePosition == null ? null : _resumeClip;
+    if (clip != null) {
+      final end =
+          clip.end ??
+          mediaItem.valueOrNull?.duration ??
+          readMediaDuration(currentSong?['duration']);
+      if (end != null && end > clip.start) return end - clip.start;
+    }
+    return _knownDuration(player);
+  }
+
   Future<void> persistPlaybackState() async {
     if (_currentLoadingIndex < 0 &&
         audioPlayer.processingState != ProcessingState.idle &&
@@ -323,9 +383,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           (position, bufferedPosition, duration) =>
               _castPositionData ??
               PositionData(
-                _resumePosition ?? position,
+                _resumePosition == null ? position : _displayedResumePosition,
                 bufferedPosition,
-                _knownDuration(duration),
+                _displayedDuration(duration),
               ),
         ),
         // A seek in a restored song that has not loaded moves no player stream.
@@ -426,8 +486,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// player's position otherwise.
   Duration get _position =>
       CastManager.activeSession?.position.value ??
-      _resumePosition ??
-      audioPlayer.position;
+      (_resumePosition == null
+          ? audioPlayer.position
+          : _displayedResumePosition);
 
   PositionData? get _castPositionData {
     final cast = CastManager.activeSession;
@@ -446,7 +507,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       PositionData(
         _position,
         audioPlayer.bufferedPosition,
-        _knownDuration(audioPlayer.duration),
+        _displayedDuration(audioPlayer.duration),
       );
 
   // libmpv reports zero while a song opens, which put a restored position past the end.
@@ -1184,8 +1245,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // This ensures ProcessingState.completed is always fired for song transitions
       await audioPlayer.setLoopMode(LoopMode.off);
 
-      // Apply stored shuffle mode to audio player
-      await audioPlayer.setShuffleModeEnabled(shuffleNotifier.value);
+      // The queue is shuffled by hand; the player's own shuffle would
+      // shuffle the SponsorBlock clips of a single song instead.
+      await audioPlayer.setShuffleModeEnabled(false);
 
       // Initialize equalizer once at startup
       unawaited(_ensureEqualizerConfigured());
@@ -1753,6 +1815,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // session is released and local playback takes over from there.
       logger.log('Local load failed while casting', error: _lastError);
       _lastError = null;
+      // Play after the session lets go must reload this entry at the
+      // receiver's position: point the saved spot at it, or the release
+      // seeks a player that never loaded the song and Play starts over.
+      final index = failedIndex ?? _currentQueueIndex;
+      if (index >= 0 && index < _queueList.length) {
+        final entryId = _queueEntryIds.ensureId(_queueList[index]);
+        if (_resumeEntryId != entryId) {
+          _resumeEntryId = entryId;
+          _resumePosition = cast.position.value;
+        }
+      }
       return;
     }
     _consecutiveErrors++;
@@ -2276,9 +2349,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }) async {
     try {
       final shuffleAfterReplace = shuffle ?? shuffleNotifier.value;
-      if (replace && shuffleNotifier.value != shuffleAfterReplace) {
-        await audioPlayer.setShuffleModeEnabled(shuffleAfterReplace);
-      }
       if (playbackRequest != null && !isCurrentPlaybackRequest(playbackRequest))
         return;
 
@@ -3305,8 +3375,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _updateSongFade();
   }
 
+  /// Seeks to [position] as the bar shows it.
   @override
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration position) => _seek(position, wholeSong: false);
+
+  /// Seeks to [position] in the whole song, for the cast release handing
+  /// back the receiver's time even while the bar shows a clip's scale.
+  Future<void> seekWholeSong(Duration position) =>
+      _seek(position, wholeSong: true);
+
+  Future<void> _seek(Duration position, {required bool wholeSong}) async {
     if (CastManager.activeSession case final cast?) {
       await cast.seek(position);
       return;
@@ -3316,7 +3394,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         wasPlaying: audioPlayer.playing,
       );
       if (_resumeEntryId != null) {
-        _resumePosition = position < Duration.zero ? Duration.zero : position;
+        var whole = position;
+        final clip = wholeSong ? null : _resumeClip;
+        if (clip != null) {
+          whole = clip.start + position;
+          if (clip.end != null && whole > clip.end!) whole = clip.end!;
+        }
+        _resumePosition = whole < Duration.zero ? Duration.zero : whole;
         _queueMemory.savePosition(_resumeEntryId!, _resumePosition!);
         _resumeSeeks.add(null);
         _updatePlaybackState(force: true);
@@ -4246,7 +4330,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         countCurrentTick: true,
         wasPlaying: audioPlayer.playing,
       );
-      await audioPlayer.seek(Duration.zero);
+      await audioPlayer.seek(Duration.zero, index: 0);
       if (transition != _songTransitionCounter) return;
       final song = currentSong;
       if (song != null) {
@@ -4357,7 +4441,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
       shuffleNotifier.value = shuffleEnabled;
       unawaited(Hive.box('settings').put('shuffleEnabled', shuffleEnabled));
-      await audioPlayer.setShuffleModeEnabled(shuffleEnabled);
+      // Never the player's shuffle: it would shuffle one song's clips.
+      await audioPlayer.setShuffleModeEnabled(false);
 
       if (_queueList.isEmpty) return;
 
