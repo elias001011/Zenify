@@ -400,8 +400,20 @@ List<ListeningArtist> topListeningArtists(
   for (final entry in byArtist.entries) {
     final songs = entry.value..sort(_compareSongStats);
     final top = songs.first;
+    // A credited group is one artist, but a collaboration's artist field
+    // is the whole credit line ('A & B'); the shortest credit in the
+    // group is the solo one. Artwork still comes from the top song.
+    var name = _readString(top['artist']).trim();
+    if (entry.key.$1 != null) {
+      for (final song in songs) {
+        final credit = _readString(song['artist']).trim();
+        if (credit.isNotEmpty && credit.length < name.length) {
+          name = credit;
+        }
+      }
+    }
     artists.add((
-      name: _readString(top['artist']).trim(),
+      name: name,
       id: entry.key.$1,
       seconds: songs.fold<int>(
         0,

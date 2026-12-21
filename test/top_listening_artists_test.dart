@@ -39,6 +39,20 @@ void main() {
     expect(artists.map((artist) => artist.seconds), [240, 75, 50]);
   });
 
+  test('names a credited artist by the shortest credit in the group', () {
+    // The most played song is a collaboration whose artist field is the
+    // whole credit line; the group is the first credited artist, so the
+    // solo credit names it while artwork still comes from the top song.
+    final artists = topListeningArtists([
+      {...song('a', 'A & B', 600), 'creditedArtistId': 'UC1'},
+      {...song('b', 'A', 120), 'creditedArtistId': 'UC1'},
+    ]);
+
+    expect(artists.single.name, 'A');
+    expect(artists.single.songCount, 2);
+    expect(artists.single.topSong['artist'], 'A & B');
+  });
+
   test('skips songs without an artist or time, and keeps the top five', () {
     final artists = topListeningArtists([
       song('x', '', 500),
