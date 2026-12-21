@@ -84,9 +84,20 @@ class DownloadsLocation {
     }
 
     // No transfer can be running yet, so staging folders are leftovers of
-    // a download the system killed, in whichever folder it wrote to.
+    // a download the system killed, in whichever folder it wrote to. A
+    // folder that cannot be listed (a custom one without permission) must
+    // not stop startup: the directories and the offline check after this
+    // still have to run, and the other folder is still swept.
     for (final root in {applicationDirPath, downloadsDirPath}) {
-      await FilePaths.sweepStaging(root);
+      try {
+        await FilePaths.sweepStaging(root);
+      } catch (e, stackTrace) {
+        logger.log(
+          'Could not sweep staging folders in $root',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
     }
   }
 

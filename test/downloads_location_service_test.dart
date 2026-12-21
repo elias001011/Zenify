@@ -210,6 +210,25 @@ void main() {
     expect(Directory(customRoot).existsSync(), isFalse);
   });
 
+  test('an unreadable custom folder does not stop startup cleanup', () async {
+    // The custom folder is in use, but its tracks folder cannot be
+    // listed: sweeping staging folders there fails, and startup must
+    // still resolve the folder and sweep the default one.
+    await DownloadsLocation.change(customRoot);
+    final staging = Directory('$defaultRoot/tracks/.zenify-download-old')
+      ..createSync(recursive: true);
+    File('${staging.path}/partial').writeAsStringSync('x');
+    final locked = Directory('$customRoot/tracks');
+    await Process.run('chmod', ['000', locked.path]);
+    addTearDown(() => Process.run('chmod', ['755', locked.path]));
+
+    await DownloadsLocation.initialise();
+
+    expect(downloadsDirPath, customRoot);
+    expect(DownloadsLocation.unavailable, isFalse);
+    expect(staging.existsSync(), isFalse);
+  }, skip: Platform.isWindows);
+
   test('an unwritable folder changes nothing', () async {
     final blocker = File('${tempDir.path}/not-a-folder');
     await blocker.writeAsString('x');
