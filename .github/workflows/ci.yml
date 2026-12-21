@@ -35,16 +35,18 @@ jobs:
   native-audio:
     name: Native audio tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Non-blocking until the process-not-exiting hang is fixed;
-    # three green runs alone were not enough (hung again on 2026-12-21).
+    # 8 files at the script's 180s per-file limit need up to 24 minutes
+    # in the worst case; the job timeout must not cut the later files off.
+    timeout-minutes: 30
+    # Non-blocking until the hang is proven gone; three green runs alone
+    # were not enough (hung again on 2026-12-21).
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmpv-dev pulseaudio
+          sudo apt-get install -y libmpv-dev pulseaudio gdb
       - name: Resolve Flutter version
         run: |
           echo "FLUTTER_VERSION=$(sed -n 's/^  flutter: \^*//p' pubspec.yaml)" >> "$GITHUB_ENV"
@@ -61,16 +63,9 @@ jobs:
         env:
           MUSIFY_TEST_LIBMPV: /usr/lib/x86_64-linux-gnu/libmpv.so.2
         # Only the files that use the real player; the rest of test/desktop
-        # already runs in the blocking job. Serial, because parallel files
-        # open native players on the same audio output and a load
-        # occasionally hangs until its 30s timeout.
-        run: >-
-          flutter test --concurrency=1
-          test/desktop/audio_levels_native_test.dart
-          test/desktop/audio_native_test.dart
-          test/desktop/media_handler_native_test.dart
-          test/desktop/playback_buffer_native_test.dart
-          test/desktop/queue_failed_track_native_test.dart
-          test/desktop/queue_restore_native_test.dart
-          test/desktop/radio_stations_native_test.dart
-          test/desktop/wave_playback_continuity_test.dart
+        # already runs in the blocking job. The script runs them serially
+        # (parallel files open native players on the same audio output and
+        # a load occasionally hangs until its 30s timeout), one file at a
+        # time with a 180s limit each: a stuck file is reported with its
+        # native thread stacks, killed, and the next file still runs.
+        run: bash tool/ci/native_audio_tests.sh
