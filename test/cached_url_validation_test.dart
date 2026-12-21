@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:musify/constants/clients.dart' show streamPlaybackHeaders;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/settings_manager.dart';
 
@@ -46,13 +47,16 @@ void main() {
   );
 
   test(
-    'a fresh cached URL is checked with its minting client headers',
+    'an old cached URL is checked with its minting client headers',
     () async {
       const songId = 'cachedHeadersSong';
       final key = 'song_${songId}_${audioQualitySetting.value}_url';
       final cache = Hive.box('cache');
       await cache.put(key, 'https://example.com/stream');
-      await cache.put('${key}_date', DateTime.now());
+      await cache.put(
+        '${key}_date',
+        DateTime.now().subtract(const Duration(hours: 2)),
+      );
       await cache.put(
         '${key}_headers',
         jsonEncode({'user-agent': 'MintingClient/1.0'}),
@@ -71,4 +75,29 @@ void main() {
       expect(seenUserAgent, 'MintingClient/1.0');
     },
   );
+
+  test('a fresh cached URL restores its headers without a check', () async {
+    const songId = 'freshCachedHeadersSong';
+    final key = 'song_${songId}_${audioQualitySetting.value}_url';
+    final cache = Hive.box('cache');
+    await cache.put(key, 'https://example.com/stream');
+    await cache.put('${key}_date', DateTime.now());
+    await cache.put(
+      '${key}_headers',
+      jsonEncode({'user-agent': 'MintingClient/1.0'}),
+    );
+
+    var asked = 0;
+    final url = await http.runWithClient(
+      () => fetchSongStreamUrl(songId, false),
+      () => MockClient((_) async {
+        asked++;
+        return http.Response('', 200);
+      }),
+    );
+
+    expect(url, 'https://example.com/stream');
+    expect(asked, 0);
+    expect(streamPlaybackHeaders(songId)['user-agent'], 'MintingClient/1.0');
+  });
 }

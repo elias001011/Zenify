@@ -671,7 +671,21 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       ? AudioServiceShuffleMode.all
       : AudioServiceShuffleMode.none;
 
-  void _publishPlaybackModes() => _updatePlaybackState(force: true);
+  void _publishPlaybackModes() {
+    final state = playbackState.valueOrNull;
+    if (state == null) {
+      _updatePlaybackState(force: true);
+      return;
+    }
+    // Only the modes and their buttons change; position and queue stay.
+    playbackState.add(
+      state.copyWith(
+        controls: _controls(state.playing),
+        repeatMode: repeatNotifier.value,
+        shuffleMode: _shuffleMode,
+      ),
+    );
+  }
 
   AppLocalizations get _l10n {
     try {

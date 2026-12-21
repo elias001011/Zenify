@@ -172,11 +172,8 @@ Future<StreamManifest?> _fetchStreamManifest(String songId) async {
   }
 }
 
-/// Returns a cached song URL if present and still valid.
-///
-/// The URL is checked with a HEAD request on every call, not only when it is
-/// old: a URL that has been throttled or refused since it was cached would
-/// otherwise be played, and the load would stall instead of failing fast.
+/// Returns a cached song URL if present and still valid. A fresh one is
+/// trusted as is; an old one is checked with a HEAD request first.
 Future<String?> _getCachedSongUrl(
   String songId,
   String cacheKey,
@@ -197,11 +194,16 @@ Future<String?> _getCachedSongUrl(
     return null;
   }
 
-  // Load the headers of the client that minted this URL before the check, so
-  // the check and playback send the same headers.
+  // Load the headers of the client that minted this URL before any check,
+  // so the check and playback send the same headers.
   await _restoreStreamHeaders(songId, cacheKey);
 
-  if (await _validateCachedUrl(songId, cachedUrl)) {
+  final cacheBox = await Hive.openBox('cache');
+  final cacheDate = cacheBox.get('${cacheKey}_date') as DateTime?;
+  final isOld =
+      cacheDate != null &&
+      DateTime.now().difference(cacheDate) > _cacheValidationDuration;
+  if (!isOld || await _validateCachedUrl(songId, cachedUrl)) {
     return cachedUrl;
   }
 
