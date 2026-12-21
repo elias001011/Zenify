@@ -55,6 +55,22 @@ void main() {
     expect(liked.map((item) => item.title), ['Nada por aqui ainda']);
   });
 
+  test('downloaded cover goes through the artwork provider in the car', () {
+    expect(
+      carArtUri(
+        Uri.parse('file:///data/app_flutter/artworks/video-1.jpg'),
+        packageName: 'io.github.elias001011.zenify',
+      ).toString(),
+      'content://io.github.elias001011.zenify.artwork/video-1.jpg',
+    );
+    // Web covers and other local files pass through untouched.
+    final web = Uri.parse('https://example.com/song.jpg');
+    expect(carArtUri(web, packageName: 'pkg'), web);
+    final other = Uri.parse('file:///data/app_flutter/tracks/video-1.m4a');
+    expect(carArtUri(other, packageName: 'pkg'), other);
+    expect(carArtUri(null, packageName: 'pkg'), isNull);
+  });
+
   test('queue item media IDs resolve back to their song', () async {
     host.queue.add(_song());
 
