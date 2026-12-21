@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
-import 'package:just_audio/just_audio.dart' show ProcessingState;
+import 'package:just_audio/just_audio.dart'
+    show AudioSource, ClippingAudioSource, ProcessingState;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/common_services.dart' show userOfflineSongs;
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 
@@ -26,6 +29,9 @@ class _Platform extends JustAudioPlatform {
   bool holdNextLoad = false;
   Completer<void>? heldLoad;
 
+  /// Every load the handler asked for, in order.
+  final loads = <LoadRequest>[];
+
   List<double> get volumes => log.whereType<double>().toList();
   double get lastVolume => volumes.last;
 
@@ -42,7 +48,8 @@ class _Platform extends JustAudioPlatform {
   void emit(
     Duration position, {
     ProcessingStateMessage state = ProcessingStateMessage.ready,
-  }) => current!.emit(position, state);
+    int currentIndex = 0,
+  }) => current!.emit(position, state, currentIndex: currentIndex);
 }
 
 class _Player extends AudioPlayerPlatform {
@@ -55,7 +62,11 @@ class _Player extends AudioPlayerPlatform {
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
 
-  void emit(Duration position, ProcessingStateMessage state) {
+  void emit(
+    Duration position,
+    ProcessingStateMessage state, {
+    int currentIndex = 0,
+  }) {
     _events.add(
       PlaybackEventMessage(
         processingState: state,
@@ -64,7 +75,7 @@ class _Player extends AudioPlayerPlatform {
         bufferedPosition: platform.songLength,
         duration: platform.songLength,
         icyMetadata: null,
-        currentIndex: 0,
+        currentIndex: currentIndex,
         androidAudioSessionId: null,
       ),
     );
@@ -72,6 +83,7 @@ class _Player extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    platform.loads.add(request);
     if (platform.holdNextLoad) {
       platform.holdNextLoad = false;
       await (platform.heldLoad = Completer<void>()).future;
@@ -79,6 +91,7 @@ class _Player extends AudioPlayerPlatform {
     emit(
       request.initialPosition ?? Duration.zero,
       ProcessingStateMessage.ready,
+      currentIndex: request.initialIndex ?? 0,
     );
     return LoadResponse(duration: platform.songLength);
   }
@@ -99,7 +112,11 @@ class _Player extends AudioPlayerPlatform {
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
-    emit(request.position ?? Duration.zero, ProcessingStateMessage.ready);
+    emit(
+      request.position ?? Duration.zero,
+      ProcessingStateMessage.ready,
+      currentIndex: request.index ?? 0,
+    );
     return SeekResponse();
   }
 
@@ -298,6 +315,78 @@ void main() {
       );
     },
   );
+
+  group('SponsorBlock clips', () {
+    test('the saved position is the time in the whole song', () async {
+      // SponsorBlock cut 1:00-1:30 out: the second clip starts at 1:30,
+      // and the player reports positions inside the clip alone.
+      platform.songLength = const Duration(seconds: 300);
+      const item = MediaItem(
+        id: 'entry-aaa',
+        title: 'Song aaa',
+        extras: {'ytid': 'aaa'},
+      );
+      final child = AudioSource.uri(
+        Uri.parse('http://127.0.0.1/aaa.mp3'),
+        tag: item,
+      );
+      await handler.audioPlayer.setAudioSources(
+        [
+          ClippingAudioSource(
+            child: child,
+            start: Duration.zero,
+            end: const Duration(seconds: 60),
+            tag: item,
+          ),
+          ClippingAudioSource(
+            child: child,
+            start: const Duration(seconds: 90),
+            tag: item,
+          ),
+        ],
+        initialIndex: 1,
+        initialPosition: const Duration(seconds: 60),
+      );
+      platform.emit(const Duration(seconds: 60), currentIndex: 1);
+      await settle();
+
+      await handler.persistPlaybackState();
+
+      // 1:00 into the clip that starts at 1:30 is 2:30 into the song.
+      final saved = Hive.box('userNoBackup').get('playbackQueuePosition');
+      expect(saved['ms'], inInclusiveRange(149000, 151000));
+    });
+
+    test('a restored position lands in its clip', () async {
+      final directory = await Directory.systemTemp.createTemp('zenify_p3');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/bbb.mp3');
+      await file.writeAsBytes([0]);
+      userOfflineSongs.value = [
+        {
+          'ytid': 'bbb',
+          'title': 'Song bbb',
+          'artist': 'Artist',
+          'audioPath': file.path,
+          'sponsorSegments': [
+            {'start': 60, 'end': 90},
+          ],
+        },
+      ];
+      addTearDown(() => userOfflineSongs.value = []);
+      sponsorBlockSupport.value = true;
+
+      await restoreQueue(position: const Duration(seconds: 150), duration: 300);
+      platform.songLength = const Duration(seconds: 300);
+      platform.loads.clear();
+      await handler.play();
+      await settle();
+
+      // 2:30 is 1:00 into the second clip, not 2:30 into the first.
+      expect(platform.loads.last.initialIndex, 1);
+      expect(platform.loads.last.initialPosition, const Duration(seconds: 60));
+    });
+  });
 
   group('a song that fails to load', () {
     // Offline mode with no local copy is a load that cannot succeed.

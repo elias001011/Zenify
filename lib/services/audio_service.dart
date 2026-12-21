@@ -223,6 +223,48 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   String? _resumeEntryId;
   final _resumeSeeks = PublishSubject<void>();
 
+  /// [position] as a time in the whole song. SponsorBlock cuts a song into
+  /// clips and the player reports positions inside the current clip alone,
+  /// so a saved position needs the clip's start added back.
+  Duration _wholeSongPosition(Duration position) {
+    final source = audioPlayer.sequenceState.currentSource;
+    return source is ClippingAudioSource
+        ? (source.start ?? Duration.zero) + position
+        : position;
+  }
+
+  /// Where a saved whole-song position starts in [source]: the clip that
+  /// holds it and the position inside that clip. A position inside a cut
+  /// segment starts the next clip; a source without clips keeps the
+  /// position as it is.
+  ({int? index, Duration? position}) _resumeSeek(AudioSource source) {
+    final resume = _resumePosition;
+    if (resume == null) return (index: null, position: null);
+    final sequence = source.sequence;
+    if (sequence.isEmpty ||
+        (sequence.length == 1 && sequence.first is! ClippingAudioSource)) {
+      return (index: null, position: resume);
+    }
+    for (var i = 0; i < sequence.length; i++) {
+      final clip = sequence[i];
+      if (clip is! ClippingAudioSource) {
+        return (index: null, position: resume);
+      }
+      final start = clip.start ?? Duration.zero;
+      if (clip.end == null || resume < clip.end!) {
+        return (
+          index: i,
+          position: resume > start ? resume - start : Duration.zero,
+        );
+      }
+    }
+    final start = (sequence.last as ClippingAudioSource).start ?? Duration.zero;
+    return (
+      index: sequence.length - 1,
+      position: resume > start ? resume - start : Duration.zero,
+    );
+  }
+
   Future<void> persistPlaybackState() async {
     if (_currentLoadingIndex < 0 &&
         audioPlayer.processingState != ProcessingState.idle &&
@@ -230,7 +272,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         currentSong != null) {
       _queueMemory.savePosition(
         _queueEntryIds.ensureId(currentSong!),
-        audioPlayer.position,
+        _wholeSongPosition(audioPlayer.position),
       );
     }
     await _queueMemory.flush();
@@ -831,7 +873,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             if (song != null)
               _queueMemory.savePosition(
                 _queueEntryIds.ensureId(song),
-                position,
+                _wholeSongPosition(position),
               );
           },
           onError: (Object error, StackTrace stack) =>
@@ -3606,12 +3648,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // source, not whatever session we're about to finish.
       final wasPlayingBeforeSwap = audioPlayer.playing;
 
+      final resumeSeek = _resumeEntryId == song['queueEntryId']
+          ? _resumeSeek(audioSource)
+          : (index: null, position: null);
       final loadedDuration = await audioPlayer
           .setAudioSource(
             audioSource,
-            initialPosition: _resumeEntryId == song['queueEntryId']
-                ? _resumePosition
-                : null,
+            initialIndex: resumeSeek.index,
+            initialPosition: resumeSeek.position,
           )
           .timeout(_songTransitionTimeout);
 
