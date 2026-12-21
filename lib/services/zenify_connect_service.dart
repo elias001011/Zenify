@@ -1613,6 +1613,45 @@ class ZenifyConnectService {
 
   static const _wsMagicGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
+  /// Whether [peer] runs a version too old to offer the link (0.4.0 and
+  /// older have no `/remote/ws` route and answer 404, where a current
+  /// receiver answers 400 to the unauthenticated probe). Asked before
+  /// pairing, so an old receiver is refused with a clear message instead
+  /// of pairing first and failing after. The probe carries no credential
+  /// and changes nothing on the other device; anything but a 404 means
+  /// "not proven old" and the normal flow reports its own error.
+  Future<bool> peerTooOld(ZenifyConnectPeer peer) async {
+    final client = _client;
+    if (!_discover || client == null) return false;
+    final address = InternetAddress.tryParse(peer.host);
+    if (address == null ||
+        !_isLan(address) ||
+        peer.port < 1024 ||
+        peer.port > 65535) {
+      return false;
+    }
+    try {
+      final request = await client
+          .getUrl(
+            Uri(
+              scheme: 'http',
+              host: peer.host,
+              port: peer.port,
+              path: '/remote/ws',
+            ),
+          )
+          .timeout(_ioTimeout);
+      request.followRedirects = false;
+      final response = await request.close().timeout(_ioTimeout);
+      final tooOld = response.statusCode == HttpStatus.notFound;
+      // The body says nothing more; do not wait on it.
+      unawaited(response.drain<void>().catchError((Object _) {}));
+      return tooOld;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens an authenticated, encrypted bidirectional WebSocket link to [requested].
   /// Performs a manual HTTP upgrade so non-101 JSON errors (e.g.
   /// `unknown_route` from a receiver too old to offer the link, `not_paired`,

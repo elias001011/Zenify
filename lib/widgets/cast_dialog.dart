@@ -122,6 +122,7 @@ class _CastDialogState extends State<_CastDialog> {
             connect.peers,
             connect.outgoingPairing,
             connect.incomingController,
+            connect.incomingLinkActive,
           ]),
           builder: (context, _) => SingleChildScrollView(
             child: Column(
@@ -243,8 +244,11 @@ class _ZenifyDeviceTile extends StatelessWidget {
           ? null
           : () async {
               final result = await cast.connectZenify(peer);
-              if (result == CastConnectResult.failed && context.mounted) {
+              if (!context.mounted) return;
+              if (result == CastConnectResult.failed) {
                 showToast(context, l10n.castFailed);
+              } else if (result == CastConnectResult.peerTooOld) {
+                showToast(context, l10n.castPeerTooOld);
               }
             },
     );
@@ -398,14 +402,21 @@ class _IncomingController extends StatelessWidget {
                   alignment: WrapAlignment.end,
                   spacing: 4,
                   children: [
-                    if (peer != null)
+                    // Swap connects back over the link, so only offer it
+                    // when the controller came in over one; an older
+                    // controller entered over plain HTTP and cannot be
+                    // connected back to.
+                    if (peer != null &&
+                        ZenifyConnectService.instance.hasLiveIncomingLink)
                       TextButton.icon(
                         onPressed: () async {
                           final result = await CastManager.instance
                               .swapFromReceiver(peer);
-                          if (result == CastConnectResult.failed &&
-                              context.mounted) {
+                          if (!context.mounted) return;
+                          if (result == CastConnectResult.failed) {
                             showToast(context, l10n.castFailed);
+                          } else if (result == CastConnectResult.peerTooOld) {
+                            showToast(context, l10n.castPeerTooOld);
                           }
                         },
                         icon: const Icon(FluentIcons.arrow_swap_24_regular),

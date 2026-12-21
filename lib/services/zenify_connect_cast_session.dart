@@ -152,7 +152,14 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   @override
   Future<void> connect() async {
     stateMachine.transitionTo(SessionState.connecting);
-    if (!peer.paired) await _pair();
+    if (!peer.paired) {
+      // Pairing with a receiver too old for the link would succeed and
+      // only fail on the link afterwards; refuse it up front instead.
+      if (await _service.peerTooOld(peer)) {
+        throw const ZenifyConnectException('unknown_route');
+      }
+      await _pair();
+    }
     if (_closed) return;
     await _openWebSocket(allowReplacePair: true);
     if (_closed) return;

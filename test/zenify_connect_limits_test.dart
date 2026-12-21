@@ -19,6 +19,9 @@ const _senderId = 'CCCCCCCCCCCCCCCCCCCCCC';
 final _pairKey = base64UrlEncode(List.filled(32, 7));
 
 class _Receiver implements ZenifyConnectReceiver {
+  final commands = <ZenifyConnectCommand>[];
+  var plays = 0;
+
   @override
   Future<ZenifyConnectState> play({
     required List<Map<String, dynamic>> queue,
@@ -27,14 +30,20 @@ class _Receiver implements ZenifyConnectReceiver {
     required bool playing,
     required bool updating,
     required bool Function() stillValid,
-  }) async => state();
+  }) async {
+    plays++;
+    return state();
+  }
 
   @override
   Future<ZenifyConnectState> control(
     ZenifyConnectCommand command, {
     Duration? position,
     required bool Function() stillValid,
-  }) async => state();
+  }) async {
+    commands.add(command);
+    return state();
+  }
 
   @override
   ZenifyConnectState state() => const ZenifyConnectState(
@@ -118,6 +127,8 @@ void main() {
   Future<void> start({
     bool approve = true,
     Future<bool> Function(ZenifyConnectPairingRequest)? approver,
+    _Receiver? receiver,
+    Future<void> Function(ZenifyConnectPeer)? onSwapRequested,
   }) async {
     await box.put('zenifyConnectV1Identity', _receiverId);
     await box.put('zenifyConnectV1Pairings', {
@@ -127,8 +138,9 @@ void main() {
       discover: false,
       receive: true,
       name: 'Receiver',
-      receiver: _Receiver(),
+      receiver: receiver ?? _Receiver(),
       approvePairing: approver ?? (_) async => approve,
+      onSwapRequested: onSwapRequested,
     );
   }
 
@@ -172,6 +184,54 @@ void main() {
     final response = await request.close();
     final text = await utf8.decoder.bind(response).join();
     return (response.statusCode, jsonDecode(text) as Map<String, dynamic>);
+  }
+
+  /// One signed HTTP command from the paired sender, as an older
+  /// controller still sends them; returns the status and the opened reply.
+  Future<(int, Map<String, dynamic>)> signed(
+    String path,
+    Map<String, dynamic> payload,
+    String nonce, {
+    String key = '',
+    String sender = _senderId,
+  }) async {
+    final epoch = service.receiverEpoch!;
+    final context = 'zenify-connect-v1|$path|$sender|$_receiverId|$epoch';
+    final envelope = {
+      'sender': sender,
+      'receiver': _receiverId,
+      'epoch': epoch,
+      'payload': await _seal(key.isEmpty ? _pairKey : key, {
+        'id': nonce,
+        'issued': DateTime.now().millisecondsSinceEpoch,
+        'payload': payload,
+      }, '$context|request'),
+    };
+    final (int, Map<String, dynamic>) result;
+    if (path == '/remote/state') {
+      final request = await client.getUrl(uri(path));
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'ZenifyConnect ${base64UrlEncode(utf8.encode(jsonEncode(envelope)))}',
+      );
+      final response = await request.close();
+      final text = await utf8.decoder.bind(response).join();
+      result = (
+        response.statusCode,
+        jsonDecode(text) as Map<String, dynamic>,
+      );
+    } else {
+      result = await post(path, envelope);
+    }
+    final (status, reply) = result;
+    if (status != HttpStatus.ok) return (status, reply);
+    final clear = await _open(
+      key.isEmpty ? _pairKey : key,
+      reply['payload'] as Map<String, dynamic>,
+      '$context|response',
+    );
+    expect(clear['id'], nonce);
+    return (status, clear);
   }
 
   setUp(() async {
@@ -551,6 +611,196 @@ void main() {
     await relinked.close();
     service.releaseOutgoingSession(peer);
   });
+
+  test(
+    'pairing over HTTP stores the key the signed state probe then uses',
+    () async {
+      await start();
+      final epoch = service.receiverEpoch!;
+      const sender = 'EEEEEEEEEEEEEEEEEEEEEE';
+      final exchange = X25519();
+      final local = await exchange.newKeyPair();
+      final clientKey = base64UrlEncode(
+        (await local.extractPublicKey()).bytes,
+      );
+      final (status, challenge) = await post('/remote/pair', {
+        'step': 'begin',
+        'sender': sender,
+        'name': 'Sender',
+        'receiver': _receiverId,
+        'epoch': epoch,
+        'publicKey': clientKey,
+        'replace': false,
+      });
+      expect(status, HttpStatus.ok, reason: '$challenge');
+      final nonce = challenge['challenge'] as String;
+      final context =
+          'zenify-connect-v1|pair|$sender|$_receiverId|$epoch|$nonce'
+          '|$clientKey|${challenge['publicKey']}';
+      final shared = await exchange.sharedSecretKey(
+        keyPair: local,
+        remotePublicKey: SimplePublicKey(
+          base64Url.decode(
+            base64Url.normalize(challenge['publicKey'] as String),
+          ),
+          type: KeyPairType.x25519,
+        ),
+      );
+      final derived = await Hkdf(hmac: Hmac.sha256(), outputLength: 36)
+          .deriveKey(
+            secretKey: SecretKey(await shared.extractBytes()),
+            info: utf8.encode(context),
+          );
+      final key = base64UrlEncode(
+        Uint8List.fromList(await derived.extractBytes()).sublist(0, 32),
+      );
+
+      final (confirmStatus, confirmBody) = await post('/remote/pair', {
+        'step': 'confirm',
+        'challenge': nonce,
+        'proof': await _seal(key, {'challenge': nonce}, '$context|confirm'),
+      });
+      expect(confirmStatus, HttpStatus.ok, reason: '$confirmBody');
+      final accepted = await _open(
+        key,
+        confirmBody['proof'] as Map<String, dynamic>,
+        '$context|accepted',
+      );
+      expect(accepted['challenge'], nonce);
+
+      final (finalizeStatus, finalizeBody) = await post('/remote/pair', {
+        'step': 'finalize',
+        'challenge': nonce,
+        'proof': await _seal(key, {'challenge': nonce}, '$context|finalize'),
+      });
+      expect(finalizeStatus, HttpStatus.ok, reason: '$finalizeBody');
+      final approved = await _open(
+        key,
+        finalizeBody['proof'] as Map<String, dynamic>,
+        '$context|approved',
+      );
+      expect(approved['challenge'], nonce);
+
+      // The stored key now answers the signed address probe.
+      final (probeStatus, probe) = await signed(
+        '/remote/state',
+        {'probe': true},
+        'GGGGGGGGGGGGGGGGGGGGGG',
+        key: key,
+        sender: sender,
+      );
+      expect(probeStatus, HttpStatus.ok, reason: '$probe');
+      expect((probe['state'] as Map)['index'], -1);
+    },
+  );
+
+  test('HTTP control stop ends the incoming session', () async {
+    final receiver = _Receiver();
+    await start(receiver: receiver);
+    final (playStatus, _) = await signed('/remote/play', {
+      'queue': [
+        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
+      ],
+      'index': 0,
+      'position': 0,
+      'playing': true,
+      'updating': false,
+    }, 'HHHHHHHHHHHHHHHHHHHHHH');
+    expect(playStatus, HttpStatus.ok);
+    expect(receiver.plays, 1);
+    expect(service.hasIncomingSession, isTrue);
+
+    final (status, reply) = await signed('/remote/control', {
+      'command': 'stop',
+    }, 'IIIIIIIIIIIIIIIIIIIIII');
+    expect(status, HttpStatus.ok, reason: '$reply');
+    expect(receiver.commands, [ZenifyConnectCommand.stop]);
+    expect(service.hasIncomingSession, isFalse);
+  });
+
+  test('HTTP control swap hands over to the controller endpoint', () async {
+    final receiver = _Receiver();
+    final swappedTo = Completer<ZenifyConnectPeer>();
+    await start(
+      receiver: receiver,
+      onSwapRequested: (peer) async {
+        if (!swappedTo.isCompleted) swappedTo.complete(peer);
+      },
+    );
+    final (playStatus, _) = await signed('/remote/play', {
+      'queue': [
+        {'ytid': 'video000001', 'title': 'Song', 'artist': 'Artist'},
+      ],
+      'index': 0,
+      'position': 0,
+      'playing': true,
+      'updating': false,
+    }, 'JJJJJJJJJJJJJJJJJJJJJJ');
+    expect(playStatus, HttpStatus.ok);
+    expect(service.hasIncomingSession, isTrue);
+
+    final (status, reply) = await signed('/remote/control', {
+      'command': 'swap',
+      'port': 45678,
+      'epoch': 'AAAAAAAAAAAAAAAAAAAAAA',
+    }, 'KKKKKKKKKKKKKKKKKKKKKK');
+    expect(status, HttpStatus.ok, reason: '$reply');
+    final peer = await swappedTo.future.timeout(const Duration(seconds: 5));
+    expect(peer.id, _senderId);
+    expect(peer.port, 45678);
+    expect(service.hasIncomingSession, isFalse);
+  });
+
+  test(
+    'a receiver too old for the link is refused before pairing',
+    () async {
+      // A 0.4.0 receiver has no /remote/ws route: it answers the probe
+      // 404 unknown_route, where a current one answers 400. Pairing with
+      // it first would only fail afterwards, so nothing may pair.
+      final requests = <String>[];
+      final old = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => old.close(force: true));
+      old.listen((request) async {
+        requests.add('${request.method} ${request.uri.path}');
+        await request.drain<void>();
+        request.response.statusCode = HttpStatus.notFound;
+        request.response.write(jsonEncode({'error': 'unknown_route'}));
+        await request.response.close();
+      });
+      await box.put('zenifyConnectV1Identity', _senderId);
+      await service.configure(
+        discover: true,
+        receive: false,
+        discoverOnDemand: true,
+        name: 'Controller',
+      );
+      final peer = ZenifyConnectPeer(
+        id: _receiverId,
+        name: 'Old receiver',
+        host: '127.0.0.1',
+        port: old.port,
+        epoch: 'AAAAAAAAAAAAAAAAAAAAAA',
+      );
+      final session = ZenifyConnectCastSession(
+        peer,
+        service,
+        onEntryChanged: (_, _) {},
+      );
+      addTearDown(session.dispose);
+
+      await expectLater(
+        session.connect(),
+        throwsA(
+          isA<ZenifyConnectException>().having(
+            (error) => error.code,
+            'code',
+            'unknown_route',
+          ),
+        ),
+      );
+      expect(requests, ['GET /remote/ws']);
+    },
+  );
 
   test('K5: a sender clock a few minutes off still connects', () async {
     await start();

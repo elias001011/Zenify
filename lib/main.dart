@@ -183,10 +183,11 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
   Future<void> _takeOverFrom(ZenifyConnectPeer peer) async {
     final result = await CastManager.instance.connectZenify(peer);
     final context = NavigationManager.parentNavigatorKey.currentContext;
-    if (result == CastConnectResult.failed &&
-        context != null &&
-        context.mounted) {
+    if (context == null || !context.mounted) return;
+    if (result == CastConnectResult.failed) {
       showToast(context, context.l10n!.castFailed);
+    } else if (result == CastConnectResult.peerTooOld) {
+      showToast(context, context.l10n!.castPeerTooOld);
     }
   }
 

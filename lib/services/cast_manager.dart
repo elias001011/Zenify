@@ -41,7 +41,14 @@ import 'package:musify/utilities/platform_utils.dart';
 bool get supportsCasting => isAndroidPlatform || isDesktopPlatform;
 
 /// Result of trying to connect to a cast device.
-enum CastConnectResult { connected, failed, cancelled }
+enum CastConnectResult {
+  connected,
+  failed,
+  cancelled,
+
+  /// The other device runs a Zenify too old for Zenify Connect.
+  peerTooOld,
+}
 
 /// A pending DLNA load can send Play after its SetAVTransportURI completes.
 /// Keep that command from reaching the receiver after the session is detached.
@@ -547,7 +554,9 @@ class CastManager {
       );
       await _release(resume: true, stopPlayback: true);
       await _resumeLocalAfterFailure();
-      return CastConnectResult.failed;
+      return e is ZenifyConnectException && e.code == 'unknown_route'
+          ? CastConnectResult.peerTooOld
+          : CastConnectResult.failed;
     } finally {
       if (pendingSession case final session?) {
         if (session is ZenifyConnectCastSession) {
@@ -1062,6 +1071,11 @@ class CastManager {
     }
     final item = audioHandler.mediaItem.value;
     if (item == null || !ZenifyConnectCastSession.supports(item)) {
+      return Future.value(CastConnectResult.failed);
+    }
+    // A controller that entered over plain HTTP (0.4.0) has no link to
+    // connect back to: releasing its session would only strand it.
+    if (!ZenifyConnectService.instance.hasLiveIncomingLink) {
       return Future.value(CastConnectResult.failed);
     }
     ZenifyConnectService.instance.releaseReceiverSession(endedReason: 'swap');

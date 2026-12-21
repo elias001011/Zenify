@@ -896,6 +896,7 @@
     }
   },
   "castFailed": "Couldn't cast this song",
+  "castPeerTooOld": "Update Zenify on the other device",
   "castNothingPlaying": "Play a song first, then cast it",
   "castLiveNotSupported": "Live streams can't be cast yet",
   "madeForYou": "Made for you",

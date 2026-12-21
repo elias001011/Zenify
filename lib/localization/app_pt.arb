@@ -692,6 +692,7 @@
     }
   },
   "castFailed": "Não deu para transmitir esta música",
+  "castPeerTooOld": "Atualize o Zenify no outro aparelho",
   "castNothingPlaying": "Toque uma música primeiro, depois transmita",
   "castLiveNotSupported": "Transmissões ao vivo ainda não podem ser transmitidas",
   "madeForYou": "Feito para você",

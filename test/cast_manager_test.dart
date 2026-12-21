@@ -10,7 +10,10 @@ import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart' show userOfflineSongs;
-import 'package:musify/services/settings_manager.dart' show offlineMode;
+import 'package:musify/services/settings_manager.dart'
+    show offlineMode, remoteControlEnabled;
+import 'package:musify/services/zenify_connect_service.dart'
+    show ZenifyConnectPeer;
 
 import 'support/app_harness.dart';
 
@@ -1052,6 +1055,58 @@ void main() {
     expect(result, CastConnectResult.failed);
     expect(requests, 0);
     expect(CastManager.hasActiveSession, isFalse);
+  });
+
+  test('swapping from the receiver needs a controller that came in over '
+      'the WebSocket link', () async {
+    // An older controller entered over plain HTTP: it has no link to
+    // connect back to, so swapping would only release its session and
+    // fail. Nothing may be released or even contacted.
+    offlineMode.value = false;
+    remoteControlEnabled.value = true;
+    addTearDown(() => remoteControlEnabled.value = false);
+    final handler = audioHandler = MusifyAudioHandler();
+    addTearDown(handler.audioPlayer.dispose);
+    handler.mediaItem.add(
+      const MediaItem(
+        id: 'entry',
+        title: 'Track',
+        extras: {'ytid': 'dQw4w9WgXcQ'},
+      ),
+    );
+    var requests = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      requests++;
+      await request.drain<void>();
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    });
+
+    final connecting = <Object?>[];
+    void recordConnecting() =>
+        connecting.add(CastManager.instance.connecting.value?.id);
+    CastManager.instance.connecting.addListener(recordConnecting);
+    addTearDown(
+      () => CastManager.instance.connecting.removeListener(recordConnecting),
+    );
+
+    final result = await CastManager.instance.swapFromReceiver(
+      ZenifyConnectPeer(
+        id: 'BBBBBBBBBBBBBBBBBBBBBB',
+        name: 'Old phone',
+        host: '127.0.0.1',
+        port: server.port,
+        paired: true,
+        epoch: 'AAAAAAAAAAAAAAAAAAAAAA',
+      ),
+    );
+
+    expect(result, CastConnectResult.failed);
+    expect(requests, 0);
+    // It never even started connecting back.
+    expect(connecting.whereType<String>(), isEmpty);
   });
 
   test('unknown receiver duration clears the previous total', () async {

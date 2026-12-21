@@ -522,5 +522,6 @@
       }
     }
   },
-  "removeLocalFile": "Remove from this list"
+  "removeLocalFile": "Remove from this list",
+  "castPeerTooOld": "Actualiza Zenify en el otro dispositivo"
 }
