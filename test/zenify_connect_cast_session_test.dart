@@ -164,6 +164,7 @@ class _Transport implements ZenifyConnectService {
     ZenifyConnectPeer requested, {
     bool resume = false,
     bool stopOnly = false,
+    bool Function()? stillWanted,
   }) async {
     connectResumes.add(resume);
     connectStopOnly.add(stopOnly);

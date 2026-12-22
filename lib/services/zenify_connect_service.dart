@@ -1661,13 +1661,18 @@ class ZenifyConnectService {
   /// session link dropped: it claims no outgoing owner here and
   /// displaces no live link there, so a handshake that finishes after
   /// a new session to the same peer started cannot take that
-  /// session's place.
+  /// session's place. [stillWanted] is asked before the handshake and
+  /// again before the outgoing owner is recorded: a session stopped
+  /// while its reconnect was still opening on a weak network must not
+  /// claim the owner a new session to the same peer already holds,
+  /// nor leave it for the stopped session to release.
   Future<ZenifyConnectLink> connectLink(
     ZenifyConnectPeer requested, {
     bool resume = false,
     bool stopOnly = false,
+    bool Function()? stillWanted,
   }) async {
-    if (!_discover || _client == null) {
+    if (!_discover || _client == null || stillWanted?.call() == false) {
       throw const ZenifyConnectException('disabled');
     }
     final discovered = _discovered[requested.id];
@@ -1777,7 +1782,8 @@ class ZenifyConnectService {
     final ws = WebSocket.fromUpgradedSocket(socket, serverSide: false);
     if (generation != _generation ||
         _keys[peer.id]?.outgoing != key ||
-        _revoked.contains(peer.id)) {
+        _revoked.contains(peer.id) ||
+        stillWanted?.call() == false) {
       await ws.close();
       throw const ZenifyConnectException('disabled');
     }

@@ -233,12 +233,12 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
 
   Future<ZenifyConnectLink> _openLink({required bool allowReplacePair}) async {
     try {
-      return await _service.connectLink(peer);
+      return await _service.connectLink(peer, stillWanted: () => !_closed);
     } on ZenifyConnectException catch (error) {
       if (!allowReplacePair || error.code != 'not_paired' || _closed) rethrow;
       await _pair(replace: true);
       if (_closed) throw const ZenifyConnectException('disabled');
-      return _service.connectLink(peer);
+      return _service.connectLink(peer, stillWanted: () => !_closed);
     }
   }
 
@@ -341,7 +341,11 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
 
     final future = () async {
       try {
-        final link = await _service.connectLink(peer, resume: _hasLoaded);
+        final link = await _service.connectLink(
+          peer,
+          resume: _hasLoaded,
+          stillWanted: () => !_closed,
+        );
         if (_closed) {
           _service.releaseOutgoingSession(peer);
           unawaited(link.close());

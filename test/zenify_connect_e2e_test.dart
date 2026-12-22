@@ -455,4 +455,75 @@ void main() {
     final reply = await link.request({'type': 'state'});
     expect(reply['state'], isA<Map<String, dynamic>>());
   });
+
+  test('a reconnect nobody wants anymore claims no owner', () async {
+    // Seeded pairing and a hand-built peer: no UDP discovery needed.
+    const phoneId = 'CCCCCCCCCCCCCCCCCCCCCC';
+    const desktopId = 'BBBBBBBBBBBBBBBBBBBBBB';
+    final pairKey = base64UrlEncode(List.filled(32, 7));
+    await phoneBox.put('zenifyConnectV1Identity', phoneId);
+    await phoneBox.put('zenifyConnectV1Pairings', {
+      desktopId: {'name': 'Desktop', 'outgoing': pairKey},
+    });
+    await desktopBox.put('zenifyConnectV1Identity', desktopId);
+    await desktopBox.put('zenifyConnectV1Pairings', {
+      phoneId: {'name': 'Phone', 'incoming': pairKey},
+    });
+    await desktop.configure(
+      discover: false,
+      receive: true,
+      name: 'Desktop',
+      receiver: desktopReceiver,
+    );
+    await phone.configure(
+      discover: true,
+      receive: false,
+      discoverOnDemand: true,
+      name: 'Phone',
+    );
+    final peer = ZenifyConnectPeer(
+      id: desktopId,
+      name: 'Desktop',
+      host: '127.0.0.1',
+      port: desktop.receiverPort!,
+      paired: true,
+      epoch: desktop.receiverEpoch!,
+    );
+
+    // The new session to the same peer is live on both sides.
+    final link = await phone.connectLink(peer);
+    addTearDown(link.close);
+    await link.request({
+      'type': 'play',
+      'queue': [
+        {'ytid': 'abcdefghijk', 'title': 'Song', 'artist': 'A'},
+      ],
+      'index': 0,
+      'position': 0,
+      'playing': true,
+      'updating': false,
+    });
+    expect(phone.hasOutgoingSession, isTrue);
+    expect(desktop.hasLiveIncomingLink, isTrue);
+
+    // The previous session was stopped while its automatic reconnect
+    // was still opening on a weak network: the late link must not
+    // claim the owner, displace the live link at the receiver, or
+    // leave the owner for the stopped session to release.
+    await expectLater(
+      phone.connectLink(peer, resume: true, stillWanted: () => false),
+      throwsA(
+        isA<ZenifyConnectException>().having(
+          (error) => error.code,
+          'code',
+          'disabled',
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(phone.hasOutgoingSession, isTrue);
+    expect(desktop.hasLiveIncomingLink, isTrue);
+    final reply = await link.request({'type': 'state'});
+    expect(reply['state'], isA<Map<String, dynamic>>());
+  });
 }
