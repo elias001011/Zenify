@@ -35,6 +35,7 @@ import 'package:musify/services/settings_manager.dart'
     show offlineMode, remoteControlEnabled, repeatNotifier;
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/services/zenify_connect_service.dart';
+import 'package:musify/utilities/app_utils.dart' show skipBackRestartThreshold;
 import 'package:musify/utilities/platform_utils.dart';
 
 /// Whether this platform can find and cast to devices on the network.
@@ -66,6 +67,52 @@ class _DlnaCastHttpClient extends DlnaHttpClient {
       throw StateError('The DLNA session is stopping');
     }
     return super.sendAction(controlUrl, serviceType, action, body);
+  }
+}
+
+/// Where playing the loaded Connect song started, in whole-song time,
+/// so how much has played can be measured from there. SponsorBlock cuts
+/// on the receiver's side, so a song with a cut at its start first
+/// reports past the cut: that report is where playing started. A load
+/// that takes over mid-song is the opposite: its first report is where
+/// the takeover happened, and playing started long before it.
+@visibleForTesting
+class ConnectSongStart {
+  String? _itemId;
+  Duration? _baseline;
+
+  /// The baseline for [itemId], or null while the receiver has not
+  /// reported a position for it yet.
+  Duration? baselineFor(String? itemId) =>
+      itemId != null && itemId == _itemId ? _baseline : null;
+
+  /// The controller loaded [itemId] at [start]; [firstReport] is the
+  /// position the load's reply carried.
+  void loaded(
+    String itemId, {
+    required Duration start,
+    required Duration firstReport,
+  }) {
+    _itemId = itemId;
+    // Well into the song, previous restarts it: measure from zero, not
+    // from the takeover. Near the start, the first report is past any
+    // cut at the beginning, which is where playing started.
+    _baseline = start >= skipBackRestartThreshold ? Duration.zero : firstReport;
+  }
+
+  /// A position the receiver reported for [itemId]. A track it moved to
+  /// itself starts at its first report.
+  void report(String? itemId, Duration value) {
+    if (itemId == null) return;
+    if (itemId != _itemId) {
+      _itemId = itemId;
+      _baseline = value;
+    }
+  }
+
+  void clear() {
+    _itemId = null;
+    _baseline = null;
   }
 }
 
@@ -179,15 +226,9 @@ class CastManager {
   /// before it.
   bool isPositionFor(String itemId) => _loadedItemId == itemId;
 
-  /// The first position the Connect receiver reported for the loaded
-  /// song, or null before it reports one. SponsorBlock cuts on the
-  /// receiver's side, so a song with a cut at its start first reports
-  /// past the cut: that is where playing it started, and how much has
-  /// played is measured from there.
-  Duration? get connectSongStart =>
-      _loadedItemId != null && _connectStartItemId == _loadedItemId
-      ? _connectStartPosition
-      : null;
+  /// Where playing the loaded Connect song started, or null before the
+  /// receiver reports a position for it. See [ConnectSongStart].
+  Duration? get connectSongStart => _connectStart.baselineFor(_loadedItemId);
   AudioProcessingState get processingState => switch (state.value) {
     SessionState.buffering => AudioProcessingState.buffering,
     SessionState.connecting ||
@@ -336,8 +377,7 @@ class CastManager {
   SessionState? _previousState;
   String? _requestedItemId;
   String? _loadedItemId;
-  String? _connectStartItemId;
-  Duration? _connectStartPosition;
+  final _connectStart = ConnectSongStart();
   Duration? _lastProgress;
 
   /// When the DLNA receiver last answered, a position poll or a load.
@@ -730,8 +770,11 @@ class CastManager {
         if (connect != null) {
           // The load's reply already carried the receiver's position:
           // the first one it reported for this song.
-          _connectStartItemId = item.id;
-          _connectStartPosition = session.position;
+          _connectStart.loaded(
+            item.id,
+            start: start,
+            firstReport: session.position,
+          );
         }
         if (connect != null && audioHandler.sleepTimerEndOfSong) {
           await setConnectSleepAtTrackEnd(true);
@@ -889,12 +932,8 @@ class CastManager {
         if (_loadingMedia && session is! ZenifyConnectCastSession) return;
         // A track the receiver moved to itself: its first reported
         // position is where playing it started.
-        if (session is ZenifyConnectCastSession &&
-            !_loadingMedia &&
-            _loadedItemId != null &&
-            _connectStartItemId != _loadedItemId) {
-          _connectStartItemId = _loadedItemId;
-          _connectStartPosition = value;
+        if (session is ZenifyConnectCastSession && !_loadingMedia) {
+          _connectStart.report(_loadedItemId, value);
         }
         // Receivers may reset their position to zero on stopping or ending.
         if (value > Duration.zero && !_loadingMedia) _lastProgress = value;
@@ -1071,8 +1110,7 @@ class CastManager {
       _loadMediaTail = null;
       _requestedItemId = null;
       _loadedItemId = null;
-      _connectStartItemId = null;
-      _connectStartPosition = null;
+      _connectStart.clear();
       _pendingSeek = null;
       _lastProgress = null;
       _endedNaturally = false;
@@ -1135,8 +1173,7 @@ class CastManager {
     _loadMediaTail = null;
     _requestedItemId = null;
     _loadedItemId = null;
-    _connectStartItemId = null;
-    _connectStartPosition = null;
+    _connectStart.clear();
     _pendingSeek = null;
     _lastProgress = null;
     _endedNaturally = false;
@@ -1351,8 +1388,7 @@ class CastManager {
     _loadMediaTail = null;
     _requestedItemId = null;
     _loadedItemId = null;
-    _connectStartItemId = null;
-    _connectStartPosition = null;
+    _connectStart.clear();
     _pendingSeek = null;
     _lastProgress = null;
     _endedNaturally = false;

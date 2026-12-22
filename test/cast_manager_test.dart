@@ -160,6 +160,35 @@ void main() {
     });
   });
 
+  group('ConnectSongStart', () {
+    test('a Connect load mid-song measures played time from zero', () {
+      // Connect takes over two minutes into the song: the receiver's
+      // first report is where it took over, not where playing started,
+      // so previous must restart the song instead of stepping back.
+      final start = ConnectSongStart()
+        ..loaded(
+          'song',
+          start: const Duration(minutes: 2),
+          firstReport: const Duration(minutes: 2),
+        );
+      expect(start.baselineFor('song'), Duration.zero);
+    });
+
+    test('a Connect load from the start keeps the first report', () {
+      // SponsorBlock cut the first ten seconds on the receiver, so its
+      // first report is already past the cut: that is where playing
+      // started, and previous steps back just after it.
+      final start = ConnectSongStart()
+        ..loaded(
+          'song',
+          start: Duration.zero,
+          firstReport: const Duration(seconds: 10),
+        );
+      expect(start.baselineFor('song'), const Duration(seconds: 10));
+      expect(start.baselineFor('other'), isNull);
+    });
+  });
+
   group('CastManager.receiverGone', () {
     test('a DLNA command timeout counts as the receiver being gone', () {
       expect(
