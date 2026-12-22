@@ -103,10 +103,14 @@ WrappedSummary buildWrappedSummary(
   int year, {
   int limit = wrappedTopLimit,
 
-  /// Artist names in the annual recap's order. When given, the Wrapped
-  /// follows it instead of ranking by plays, so the two never disagree
-  /// on the most listened artist; plays shown stay the Wrapped's own.
-  List<String> artistOrder = const [],
+  /// Artists in the annual recap's order, each with the credited id
+  /// behind it when it has one. When given, the Wrapped follows it
+  /// instead of ranking by plays, so the two never disagree on the
+  /// most listened artist; plays shown stay the Wrapped's own. The
+  /// id tells two credited artists who share a name apart: by name
+  /// alone both would take the first one's rank, ahead of whoever
+  /// the recap lists between them.
+  List<({String name, String? id})> artistOrder = const [],
 }) {
   final artists = <String, WrappedArtistStat>{};
   // Each credited group's credit lines and its most played one, to name
@@ -196,24 +200,32 @@ WrappedSummary buildWrappedSummary(
 
   final order = <String, int>{};
   for (var i = 0; i < artistOrder.length; i++) {
-    // A name the recap lists twice keeps its first, best rank.
-    order.putIfAbsent(artistOrder[i].trim().toLowerCase(), () => i);
+    final artist = artistOrder[i];
+    final id = artist.id?.trim() ?? '';
+    // The same key the songs above grouped by, so a credited group
+    // matches its own recap entry and no namesake's.
+    final key = id.isEmpty
+        ? 'name:${artist.name.trim().toLowerCase()}'
+        : 'credited:$id';
+    order.putIfAbsent(key, () => i);
   }
-  final rankedArtists = artists.values.toList()
+  final rankedArtists = artists.entries.toList()
     ..sort((a, b) {
-      final byOrder = (order[a.name.toLowerCase()] ?? order.length).compareTo(
-        order[b.name.toLowerCase()] ?? order.length,
+      final byOrder = (order[a.key] ?? order.length).compareTo(
+        order[b.key] ?? order.length,
       );
       if (byOrder != 0) return byOrder;
-      final byPlays = b.plays.compareTo(a.plays);
-      return byPlays != 0 ? byPlays : b.seconds.compareTo(a.seconds);
+      final byPlays = b.value.plays.compareTo(a.value.plays);
+      return byPlays != 0
+          ? byPlays
+          : b.value.seconds.compareTo(a.value.seconds);
     });
 
   return WrappedSummary(
     year: year,
     totalSeconds: totalSeconds,
     topSongs: annualSongs.take(limit).map(WrappedSongStat.new).toList(),
-    topArtists: rankedArtists.take(limit).toList(),
+    topArtists: rankedArtists.take(limit).map((e) => e.value).toList(),
     topSongByMonth: topSongByMonth,
     topMonth: topMonth,
   );

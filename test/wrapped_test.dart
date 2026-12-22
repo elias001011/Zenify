@@ -63,7 +63,7 @@ void main() {
         ]),
       },
       2026,
-      artistOrder: ['beta', 'Alpha'],
+      artistOrder: [(name: 'beta', id: null), (name: 'Alpha', id: null)],
     );
 
     expect(summary.topArtists.map((a) => a.name), ['Beta', 'Alpha', 'Gamma']);
@@ -82,7 +82,7 @@ void main() {
         ]),
       },
       2026,
-      artistOrder: ['Beta', 'Alpha'],
+      artistOrder: [(name: 'Beta', id: null), (name: 'Alpha', id: null)],
     );
 
     expect(summary.topArtists.map((a) => a.name), ['Beta', 'Alpha']);
@@ -107,7 +107,7 @@ void main() {
         ]),
       },
       2026,
-      artistOrder: ['Anitta', 'Beta'],
+      artistOrder: [(name: 'Anitta', id: 'anitta'), (name: 'Beta', id: 'beta')],
     );
 
     expect(summary.topArtists.map((a) => a.name), ['Anitta', 'Beta']);
@@ -189,10 +189,43 @@ void main() {
         ]),
       },
       2026,
-      artistOrder: ['Alpha', 'Beta', 'Alpha'],
+      artistOrder: [
+        (name: 'Alpha', id: null),
+        (name: 'Beta', id: null),
+        (name: 'Alpha', id: null),
+      ],
     );
 
     expect(summary.topArtists.map((a) => a.name), ['Alpha', 'Beta']);
+  });
+
+  test('two credited artists sharing a name keep the recap order', () {
+    // The recap lists the first Same name, then Beta, then the second
+    // Same name, although the second has the most plays here. The
+    // Wrapped top must follow the recap entry each group is, not
+    // pull both Same names ahead of Beta for sharing a name.
+    final summary = buildWrappedSummary(
+      {
+        '2026-12': month(20000, [
+          song('a', 'Same name', plays: 20, creditedArtistId: 'first'),
+          song('b', 'Beta', plays: 25, creditedArtistId: 'beta'),
+          song('c', 'Same name', plays: 30, creditedArtistId: 'second'),
+        ]),
+      },
+      2026,
+      artistOrder: [
+        (name: 'Same name', id: 'first'),
+        (name: 'Beta', id: 'beta'),
+        (name: 'Same name', id: 'second'),
+      ],
+    );
+
+    expect(summary.topArtists.map((a) => a.name), [
+      'Same name',
+      'Beta',
+      'Same name',
+    ]);
+    expect(summary.topArtists.map((a) => a.plays), [20, 25, 30]);
   });
 
   test('is empty without ranked songs', () {

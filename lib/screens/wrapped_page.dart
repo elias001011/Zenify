@@ -74,7 +74,7 @@ class _WrappedPageState extends State<WrappedPage> {
     listeningStatsService.year,
     artistOrder: [
       for (final artist in listeningStatsService.yearTopArtists())
-        artist.name,
+        (name: artist.name, id: artist.id),
     ],
   );
   final _pageController = PageController();
