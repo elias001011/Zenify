@@ -255,7 +255,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(RadioStationsPage), findsOneWidget);
 
+    // The settings toggle flips the mode and refreshes the router.
     offlineMode.value = true;
+    NavigationManager.refreshRouter();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(router.routeInformationProvider.value.uri.path, '/library');

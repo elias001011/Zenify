@@ -81,10 +81,8 @@ class NavigationManager {
       restorationScopeId: 'router',
       debugLogDiagnostics: kDebugMode,
       routerNeglect: true,
-      refreshListenable: offlineMode,
       redirect: (context, state) => _offlineFallback(state),
     );
-    offlineMode.addListener(_onOfflineModeChanged);
   }
 
   /// Where an online-only page leads offline: the start of its own tab, so
@@ -165,8 +163,10 @@ class NavigationManager {
   static const String libraryPath = '/library';
   static const String downloadsPath = '/downloads';
 
-  /// Refresh the router configuration when offline mode changes
+  /// Refresh the router configuration when offline mode changes. The
+  /// toggle calls this, so no listener on [offlineMode] is needed.
   static void refreshRouter() {
+    instance._onOfflineModeChanged();
     // Force router to re-evaluate redirect logic
     router.refresh();
   }
