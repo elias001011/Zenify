@@ -120,9 +120,11 @@ void showCreatePlaylistDialog(
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: isYouTubeMode
-                                      ? colorScheme.primaryContainer
-                                      : Colors.transparent,
+                                  // Fade the alpha only: interpolating to
+                                  // Colors.transparent also pulls the hue
+                                  // toward black mid-fade.
+                                  color: colorScheme.primaryContainer
+                                      .withValues(alpha: isYouTubeMode ? 1 : 0),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(
@@ -173,9 +175,8 @@ void showCreatePlaylistDialog(
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: !isYouTubeMode
-                                      ? colorScheme.primaryContainer
-                                      : Colors.transparent,
+                                  color: colorScheme.primaryContainer
+                                      .withValues(alpha: isYouTubeMode ? 0 : 1),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(
