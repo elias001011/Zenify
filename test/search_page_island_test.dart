@@ -53,7 +53,7 @@ void main() {
     expect(find.byType(SearchBar), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
     expect(field, findsOneWidget);
-    expect(find.byTooltip('Search'), findsNothing, reason: 'no button to open');
+    expect(find.byTooltip('Search'), findsOneWidget, reason: 'the field submit');
 
     // The history starts below the island, not under it.
     expect(

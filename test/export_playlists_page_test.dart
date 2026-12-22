@@ -119,7 +119,7 @@ void main() {
     expect(find.text('Nothing in your library matches.'), findsOneWidget);
     expect(find.text('Select all'), findsNothing);
 
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Gym'), findsOneWidget);
     // The one ticked before the filter is still ticked.

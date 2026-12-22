@@ -65,7 +65,7 @@ void main() {
     expect(find.text('Nothing in your library matches.'), findsOneWidget);
 
     // Closing the search brings everything back.
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Morning'), findsOneWidget);
     expect(find.text('Nothing in your library matches.'), findsNothing);

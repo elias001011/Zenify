@@ -74,7 +74,12 @@ void main() {
     );
     expect(find.byType(TextField), findsOneWidget);
     expect(field, findsOneWidget);
-    expect(find.byTooltip('Search'), findsNothing);
+    // The search button is the field's own, at its right end.
+    expect(find.byTooltip('Search'), findsOneWidget);
+    expect(
+      tester.getCenter(find.byTooltip('Search')).dx,
+      greaterThan(tester.getCenter(field).dx),
+    );
     expect(tester.widget<TextField>(field).controller, page.controller);
     expect(tester.widget<TextField>(field).focusNode, page.focusNode);
     expect(find.text('Blue'), findsOneWidget);
@@ -156,6 +161,11 @@ void main() {
       await tester.pump();
       expect(page.focusNode.hasFocus, isFalse);
 
+      // Clear sits left of the search button, which stays at the edge.
+      expect(
+        tester.getCenter(find.byTooltip('Clear')).dx,
+        lessThan(tester.getCenter(find.byTooltip('Search')).dx),
+      );
       await tester.tap(find.byTooltip('Clear'));
       await tester.pump();
       expect(page.controller.text, isEmpty);
@@ -164,6 +174,12 @@ void main() {
       // Clearing is not leaving: the field stays, and the button goes.
       expect(find.byType(TextField), findsOneWidget);
       expect(find.byTooltip('Clear'), findsNothing);
+
+      // The search button submits what is typed, like the keyboard's.
+      await tester.enterText(find.byType(TextField), 'Blue hour');
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pump();
+      expect(page.submitted, ['Blue hour']);
 
       await tester.pumpWidget(const SizedBox());
       page.dispose();
@@ -230,9 +246,22 @@ void main() {
     final growing = tester.getSize(find.byType(FloatingSurface)).width;
     expect(growing, greaterThan(184));
     expect(growing, lessThan(480));
+    // The search button rides the growing edge; Back stays where it was.
+    final island = tester.getRect(find.byType(FloatingSurface));
+    final search = tester.getRect(
+      find.byIcon(FluentIcons.search_24_regular).first,
+    );
+    expect(island.right - search.right, lessThan(30));
+    // Relative to the island: this harness's route also slides the page.
+    final backInset = tester.getRect(find.byTooltip('Back')).left - island.left;
 
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
+    expect(
+      tester.getRect(find.byTooltip('Back')).left -
+          tester.getRect(find.byType(FloatingSurface)).left,
+      backInset,
+    );
 
     // And it shrinks back on the way out.
     await tester.binding.handlePopRoute();
@@ -267,7 +296,7 @@ void main() {
   });
 
   testWidgets(
-    'the island filter keeps its search button and Escape closes it',
+    'the island filter: Back cancels it, clear only clears, Escape closes',
     (tester) async {
       var filter = '';
       await tester.pumpWidget(
@@ -279,14 +308,41 @@ void main() {
           ),
         ),
       );
-      // Closed until the search button opens it.
+      // Closed until the search button opens it. Halfway open, the button
+      // is already riding the island's growing edge.
       expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final island = tester.getRect(find.byType(FloatingSurface));
+      final search = tester.getRect(
+        find.byIcon(FluentIcons.search_24_regular).first,
+      );
+      expect(island.right - search.right, lessThan(30));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Blue hour');
+      await tester.pump();
+      expect(filter, 'Blue hour');
+      // Same field as the search page: clear left of the search button,
+      // and no Close of its own.
+      expect(find.byTooltip('Close'), findsNothing);
+      await tester.tap(find.byTooltip('Clear'));
+      await tester.pump();
+      expect(filter, '');
+      expect(find.byType(TextField), findsOneWidget);
+
+      // The back arrow cancels the filter, as it leaves the search page.
+      await tester.enterText(find.byType(TextField), 'Blue hour');
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(filter, '');
+      expect(find.byTooltip('Search'), findsOneWidget);
+
       await tester.tap(find.byTooltip('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Blue hour');
-      expect(filter, 'Blue hour');
-      expect(find.byTooltip('Close'), findsOneWidget);
-
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
