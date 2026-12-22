@@ -119,6 +119,35 @@ class MoodsService {
   static Duration? readingTimeout({bool weeklyGenres = false}) =>
       weeklyGenres ? null : const Duration(seconds: 90);
 
+  /// A weekly genre reading, with the genres whose playlists could not
+  /// be read ([failed]) filled in from the cache. One timed-out genre
+  /// must not vanish for the week the reading is cached for. The merged
+  /// reading is cacheable when every failed genre was recovered, or
+  /// none failed; otherwise it is asked for again instead of caching
+  /// the gap. A genre YouTube no longer lists is not in [failed], so
+  /// it stays out.
+  @visibleForTesting
+  static ({List<Map> genres, bool cacheable}) mergeGenreReading({
+    required List<Map> fresh,
+    required List<String> failed,
+    required List<Map> cached,
+  }) {
+    final titles = {for (final genre in fresh) genre['title']?.toString()};
+    final recovered = [
+      for (final genre in cached)
+        if (failed.contains(genre['title']?.toString()) &&
+            !titles.contains(genre['title']?.toString()))
+          genre,
+    ];
+    final recoveredTitles = {
+      for (final genre in recovered) genre['title']?.toString(),
+    };
+    return (
+      genres: [...fresh, ...recovered],
+      cacheable: failed.every(recoveredTitles.contains),
+    );
+  }
+
   Future<T> _run<T>(_Task<T> task, {bool weeklyGenres = false}) {
     if (!_online) return Future.error(const MoodsCancelled());
     return _worker.run(
@@ -811,19 +840,26 @@ class MoodsService {
       final language = languageSetting.languageCode;
       // About a hundred requests, each on its own deadline, and no
       // deadline on the reading as a whole (see [readingTimeout]).
-      final result = await _run(
+      final reading = await _run(
         _genresTask(region, language),
         weeklyGenres: true,
       );
       if (generation != _generation || !_enabled) return const [];
-      if (result.isNotEmpty) {
+      final merged = mergeGenreReading(
+        fresh: reading.genres,
+        failed: reading.failed,
+        cached: cached is Map && cached['language'] == language
+            ? _maps(cached['genres'])
+            : const [],
+      );
+      if (merged.genres.isNotEmpty && merged.cacheable) {
         await _cache.put(_genresKey, {
           'at': DateTime.now().toIso8601String(),
           'language': language,
-          'genres': result,
+          'genres': merged.genres,
         });
       }
-      return result;
+      return merged.genres;
     } catch (e, stackTrace) {
       if (e is MoodsCancelled || generation != _generation) return const [];
       logger.log('Moods genres failed', error: e, stackTrace: stackTrace);
@@ -1414,12 +1450,16 @@ _Task<({List<Map> songs, bool complete})> _poolTask(
   String params,
   String? country,
   int count,
-) => (music) => _fetchPool(music, params, country, count);
+) =>
+    (music) => _fetchPool(music, params, country, count);
 
 _Task<List<List<Map>>> _playlistsListsTask(List<String> ids, String? country) =>
     (music) => _fetchPlaylistsLists(music, ids, country);
 
-_Task<List<Map>> _genresTask(String? country, String language) =>
+_Task<({List<Map> genres, List<String> failed})> _genresTask(
+  String? country,
+  String language,
+) =>
     (music) => _fetchGenres(music, country, language);
 
 _Task<List<Map>> _chartTask(String chart) =>
@@ -1497,8 +1537,10 @@ List<Map> _aggregatePlaylistLists(List<List<Map>> lists) {
 }
 
 /// Each genre (gathering entries left out) with its name in [language] and
-/// the artists of three of its playlists.
-Future<List<Map>> _fetchGenres(
+/// the artists of three of its playlists. `failed` names the genres whose
+/// playlists could not be read, so the caller can keep their cached
+/// entries instead of dropping them for a week.
+Future<({List<Map> genres, List<String> failed})> _fetchGenres(
   MusicClient music,
   String? country,
   String language,
@@ -1510,6 +1552,7 @@ Future<List<Map>> _fetchGenres(
     for (final m in await music.getMoods(country: country, language: language))
       m.params: m.title,
   };
+  final failed = <String>[];
   final artists = await MoodsService._inBatches(genres, (genre) async {
     try {
       final playlists = await music.getMoodPlaylists(
@@ -1524,18 +1567,22 @@ Future<List<Map>> _fetchGenres(
       }
       return keys..remove('');
     } catch (_) {
+      failed.add(genre.title);
       return <String>{};
     }
   }, batch: 3);
-  return [
-    for (var i = 0; i < genres.length; i++)
-      if (artists[i].isNotEmpty)
-        {
-          'title': genres[i].title,
-          'label': labels[genres[i].params] ?? genres[i].title,
-          'artists': artists[i].toList(),
-        },
-  ];
+  return (
+    genres: [
+      for (var i = 0; i < genres.length; i++)
+        if (artists[i].isNotEmpty)
+          {
+            'title': genres[i].title,
+            'label': labels[genres[i].params] ?? genres[i].title,
+            'artists': artists[i].toList(),
+          },
+    ],
+    failed: failed,
+  );
 }
 
 /// The songs of the top 100 chart of [chart] (`ZZ` for global).

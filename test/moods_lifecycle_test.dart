@@ -351,6 +351,54 @@ void main() {
     expect(MoodsService.readingTimeout(weeklyGenres: true), isNull);
   });
 
+  test('a genre whose reading failed keeps its cached entry', () {
+    // One genre's playlists timed out on a slow network. It must not
+    // vanish from the list for the week the reading is cached for:
+    // its cached entry stays, and the merged reading can be cached.
+    final merged = MoodsService.mergeGenreReading(
+      fresh: [
+        {
+          'title': 'Rock',
+          'label': 'Rock',
+          'artists': ['a'],
+        },
+      ],
+      failed: const ['Jazz'],
+      cached: [
+        {
+          'title': 'Jazz',
+          'label': 'Jazz',
+          'artists': ['b'],
+        },
+        {
+          'title': 'Blues',
+          'label': 'Blues',
+          'artists': ['c'],
+        },
+      ],
+    );
+    expect(merged.genres.map((g) => g['title']), ['Rock', 'Jazz']);
+    expect(merged.cacheable, isTrue);
+
+    // With nothing cached to fall back on, the reading is not cached,
+    // so the missing genre is asked for again instead of staying gone
+    // for a week. A genre YouTube no longer lists is not a failure:
+    // it stays out either way.
+    final first = MoodsService.mergeGenreReading(
+      fresh: [
+        {
+          'title': 'Rock',
+          'label': 'Rock',
+          'artists': ['a'],
+        },
+      ],
+      failed: const ['Jazz'],
+      cached: const [],
+    );
+    expect(first.genres.map((g) => g['title']), ['Rock']);
+    expect(first.cacheable, isFalse);
+  });
+
   test('each catalog request has its own deadline too', () async {
     // One request stalls, the next answers: the stalled one fails on
     // its own deadline and the client stays usable for the rest of
