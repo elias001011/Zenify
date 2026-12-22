@@ -321,6 +321,46 @@
   "syncErrorTooLarge": "Seçilen veri miktarı çok fazla. Daha az kategori seçin.",
   "syncErrorUnreachable": "{device} ulaşılamadı. Verileriniz güvende; lütfen her iki cihazın da aynı ağda olduğundan emin olun.",
   "syncErrorFailed": "{device} ile eşleme başarısız oldu. Tekrar deneyin.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -445,47 +485,6 @@
   "useProxy": "Proxy kullan",
   "useProxyDescription": "Yalnızca bağlantı sorunları olduğunda proxy kullanın, gereksiz kullanım müzik oynatmayı bir ihtimal bozabilir.",
   "userPlaylists": "Kullanıcı Listeleri",
-  "youtubePlaylistLinkOrId": "YouTube listesi bağlantısı veya ID'si",
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "wrappedIntro": "Let's look back at your year on Zenify",
   "wrappedListenedFor": "You listened for",
   "wrappedNoPlays": "Your Wrapped will show up here once you have listened to some music this year",
@@ -521,5 +520,6 @@
       }
     }
   },
-  "removeLocalFile": "Remove from this list"
+  "removeLocalFile": "Remove from this list",
+  "youtubePlaylistLinkOrId": "YouTube listesi bağlantısı veya ID'si"
 }

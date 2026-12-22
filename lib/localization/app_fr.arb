@@ -321,6 +321,46 @@
   "syncErrorTooLarge": "Les données sélectionnées sont trop volumineuses. Choisissez moins de catégories.",
   "syncErrorUnreachable": "Impossible d'accéder à {device}. Vos données sont en sécurité ; assurez-vous que les deux appareils sont connectés au même réseau.",
   "syncErrorFailed": "Échec de la synchronisation avec {device}. Veuillez réessayer.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -445,47 +485,6 @@
   "useProxy": "Utiliser un proxy",
   "useProxyDescription": "N'utilisez le proxy qu'en cas d'échec de la diffusion en continu ; une utilisation inutile pourrait perturber la lecture.",
   "userPlaylists": "Playlists des Utilisateurs",
-  "youtubePlaylistLinkOrId": "Lien ou identifiant d'une playlist YouTube",
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "wrappedIntro": "Faisons le bilan de votre année sur Zenify",
   "wrappedListenedFor": "Vous avez écouté",
   "wrappedNoPlays": "Votre « Rétrospective » apparaîtra ici dès que vous aurez écouté de la musique cette année",
@@ -521,5 +520,6 @@
       }
     }
   },
-  "removeLocalFile": "Supprimer de cette liste"
+  "removeLocalFile": "Supprimer de cette liste",
+  "youtubePlaylistLinkOrId": "Lien ou identifiant d'une playlist YouTube"
 }

@@ -263,26 +263,6 @@
   "spotifyPlaylistProgress": "Wyszukiwanie {done} z {total}",
   "suggestedArtists": "Sugerowani artyści",
   "suggestedPlaylists": "Sugerowane playlisty",
-  "syncedLyrics": "Synchronizowany tekst utworu",
-  "syncedLyricsDescription": "Zaznacz bieżącą linię i przewiń razem z piosenką, gdy dostępny jest czasowy tekst piosenki.",
-  "tapToView": "Stuknij, aby zobaczyć",
-  "themeMode": "Motyw",
-  "themeModeDark": "Ciemny",
-  "themeModeLight": "Jasny",
-  "themeModeSystem": "Systemowy",
-  "timeMachine": "Time Machine™",
-  "tools": "Narzędzia",
-  "topSongs": "Najlepsze piosenki",
-  "translate": "Przetłumacz Zenify",
-  "translateDescription": "Pomóż tłumaczyć Zenify, edytując pliki tłumaczeń. Dotknij, aby zobaczyć pliki i instrukcje.",
-  "understand": "Rozumiem",
-  "undo": "Cofnij",
-  "unpinFromLibrary": "Odepnij z biblioteki",
-  "update": "Aktualizuj",
-  "useProxy": "Użyj proxy",
-  "useProxyDescription": "Używaj proxy tylko wtedy, gdy strumieniowanie nie powiedzie się, niepotrzebne użycie może uszkodzić odtwarzanie.",
-  "userPlaylists": "Playlisty użytkownika",
-  "youtubePlaylistLinkOrId": "Link lub ID playlisty YouTube",
   "syncAllNow": "Sync now",
   "syncAllNowDescription": "{count, plural, =1{With the paired device that is online} other{With the {count} paired devices online}}",
   "syncNow": "Sync",
@@ -341,6 +321,46 @@
   "syncErrorTooLarge": "The selected data is too large. Choose fewer categories.",
   "syncErrorUnreachable": "Could not reach {device}. Your data is safe; make sure both devices are on the same network.",
   "syncErrorFailed": "Sync with {device} failed. Try again.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -446,46 +466,25 @@
       }
     }
   },
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
+  "syncedLyrics": "Synchronizowany tekst utworu",
+  "syncedLyricsDescription": "Zaznacz bieżącą linię i przewiń razem z piosenką, gdy dostępny jest czasowy tekst piosenki.",
+  "tapToView": "Stuknij, aby zobaczyć",
+  "themeMode": "Motyw",
+  "themeModeDark": "Ciemny",
+  "themeModeLight": "Jasny",
+  "themeModeSystem": "Systemowy",
+  "timeMachine": "Time Machine™",
+  "tools": "Narzędzia",
+  "topSongs": "Najlepsze piosenki",
+  "translate": "Przetłumacz Zenify",
+  "translateDescription": "Pomóż tłumaczyć Zenify, edytując pliki tłumaczeń. Dotknij, aby zobaczyć pliki i instrukcje.",
+  "understand": "Rozumiem",
+  "undo": "Cofnij",
+  "unpinFromLibrary": "Odepnij z biblioteki",
+  "update": "Aktualizuj",
+  "useProxy": "Użyj proxy",
+  "useProxyDescription": "Używaj proxy tylko wtedy, gdy strumieniowanie nie powiedzie się, niepotrzebne użycie może uszkodzić odtwarzanie.",
+  "userPlaylists": "Playlisty użytkownika",
   "wrappedIntro": "Let's look back at your year on Zenify",
   "wrappedListenedFor": "You listened for",
   "wrappedNoPlays": "Your Wrapped will show up here once you have listened to some music this year",
@@ -521,5 +520,6 @@
       }
     }
   },
-  "removeLocalFile": "Remove from this list"
+  "removeLocalFile": "Remove from this list",
+  "youtubePlaylistLinkOrId": "Link lub ID playlisty YouTube"
 }

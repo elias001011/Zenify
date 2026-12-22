@@ -321,6 +321,46 @@
   "syncErrorTooLarge": "Выбранные данные слишком велики. Выбирайте меньше категорий.",
   "syncErrorUnreachable": "Не удалось связаться {device}. Ваши данные в безопасности; убедитесь, что оба устройства находятся в одной сети.",
   "syncErrorFailed": "Синхронизировать с {device} не удалась. Попробуйте еще раз.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -445,47 +485,6 @@
   "useProxy": "Использовать прокси",
   "useProxyDescription": "Используйте прокси только в случае сбоя потоковой передачи, ненужное использование может прервать воспроизведение.",
   "userPlaylists": "Собственные плейлисты",
-  "youtubePlaylistLinkOrId": "YouTube URL или ID плейлиста",
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "wrappedIntro": "Давайте вспомним ваш год на Zenify",
   "wrappedListenedFor": "Вы слушали",
   "wrappedNoPlays": "Ваш альбом \"Завернутый\" появится здесь, как только вы послушаете музыку в этом году",
@@ -521,5 +520,6 @@
       }
     }
   },
-  "removeLocalFile": "Удалить из этого списка"
+  "removeLocalFile": "Удалить из этого списка",
+  "youtubePlaylistLinkOrId": "YouTube URL или ID плейлиста"
 }

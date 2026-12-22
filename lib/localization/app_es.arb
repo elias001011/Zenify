@@ -322,6 +322,46 @@
   "syncErrorTooLarge": "Demasiados datos seleccionados. Escoge menos categorías.",
   "syncErrorUnreachable": "No se pudo conectar con {device}. Tus datos están seguros; asegúrate de que ambos dispositivos están en la misma red.",
   "syncErrorFailed": "Error al sincronizar con {device}. Inténtalo de nuevo.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -446,47 +486,6 @@
   "useProxy": "Usar proxy",
   "useProxyDescription": "Usa el proxy solo cuando el streaming falle, uso innecesario puede interrumpir la reproducción.",
   "userPlaylists": "Listas de reproducción del usuario",
-  "youtubePlaylistLinkOrId": "Enlace o ID de lista de reproducción de YouTube",
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "wrappedIntro": "Let's look back at your year on Zenify",
   "wrappedListenedFor": "You listened for",
   "wrappedNoPlays": "Your Wrapped will show up here once you have listened to some music this year",
@@ -523,5 +522,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
-  "castPeerTooOld": "Actualiza Zenify en el otro dispositivo"
+  "castPeerTooOld": "Actualiza Zenify en el otro dispositivo",
+  "youtubePlaylistLinkOrId": "Enlace o ID de lista de reproducción de YouTube"
 }

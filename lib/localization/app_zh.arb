@@ -263,26 +263,6 @@
   "spotifyPlaylistProgress": "已搜索 {done}，共计 {total}",
   "suggestedArtists": "推荐艺术家",
   "suggestedPlaylists": "推荐播放列表",
-  "syncedLyrics": "滚动歌词",
-  "syncedLyricsDescription": "当有带时间轴的歌词可用时高亮当前歌词行并随歌曲滚动。",
-  "tapToView": "点按以查看",
-  "themeMode": "主题",
-  "themeModeDark": "深色",
-  "themeModeLight": "浅色",
-  "themeModeSystem": "系统",
-  "timeMachine": "时光机",
-  "tools": "工具",
-  "topSongs": "热门歌曲",
-  "translate": "翻译",
-  "translateDescription": "编辑翻译文件，帮助翻译 Zenify。点击查看文件和贡献说明。",
-  "understand": "我知道了",
-  "undo": "撤销",
-  "unpinFromLibrary": "从媒体库取消固定",
-  "update": "更新",
-  "useProxy": "使用代理",
-  "useProxyDescription": "仅在流媒体播放失败时才使用代理，不必要的代理使用可能会导致播放中断。",
-  "userPlaylists": "用户播放列表",
-  "youtubePlaylistLinkOrId": "YouTube 播放列表链接或 ID",
   "syncAllNow": "立即同步",
   "syncAllNowDescription": "{count, plural, =1{与当前在线的另一已配对设备} other{与当前在线的 {count} 个已配对设备}}",
   "syncNow": "同步",
@@ -341,6 +321,46 @@
   "syncErrorTooLarge": "选中的数据过大。请少选择一些类别。",
   "syncErrorUnreachable": "{device} 不可达。您的数据是安全的；请确保两个设备在同一网络上。",
   "syncErrorFailed": "与 {device} 同步失败。请重试。",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "@syncAllNowDescription": {
     "placeholders": {
       "count": {
@@ -446,46 +466,25 @@
       }
     }
   },
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
+  "syncedLyrics": "滚动歌词",
+  "syncedLyricsDescription": "当有带时间轴的歌词可用时高亮当前歌词行并随歌曲滚动。",
+  "tapToView": "点按以查看",
+  "themeMode": "主题",
+  "themeModeDark": "深色",
+  "themeModeLight": "浅色",
+  "themeModeSystem": "系统",
+  "timeMachine": "时光机",
+  "tools": "工具",
+  "topSongs": "热门歌曲",
+  "translate": "翻译",
+  "translateDescription": "编辑翻译文件，帮助翻译 Zenify。点击查看文件和贡献说明。",
+  "understand": "我知道了",
+  "undo": "撤销",
+  "unpinFromLibrary": "从媒体库取消固定",
+  "update": "更新",
+  "useProxy": "使用代理",
+  "useProxyDescription": "仅在流媒体播放失败时才使用代理，不必要的代理使用可能会导致播放中断。",
+  "userPlaylists": "用户播放列表",
   "wrappedIntro": "让我们回顾您在 Zenify 上的这一年",
   "wrappedListenedFor": "您听了",
   "wrappedNoPlays": "您今年听过一些音乐之后，会在此展示您的年度回顾",
@@ -521,5 +520,6 @@
       }
     }
   },
-  "removeLocalFile": "从此列表移除"
+  "removeLocalFile": "从此列表移除",
+  "youtubePlaylistLinkOrId": "YouTube 播放列表链接或 ID"
 }

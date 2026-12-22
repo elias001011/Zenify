@@ -394,6 +394,7 @@
   "shortcutToggleShuffle": "Alternar aleatório",
   "shortcutVolumeDown": "Diminuir volume",
   "shortcutVolumeUp": "Aumentar volume",
+  "shareTimeMachineText": "Meu resumo do Zenify",
   "shuffle": "Aleatório",
   "single": "Single",
   "singlesAndEps": "Singles e EPs",
@@ -427,64 +428,209 @@
   "suggestedPlaylists": "Playlists sugeridas",
   "syncAllNow": "Sincronizar agora",
   "syncAllNowDescription": "{count, plural, =1{Com o aparelho pareado que está online} other{Com os {count} aparelhos pareados online}}",
-  "syncAutomatic": "Sincronização automática",
-  "syncAutomaticDescription": "Com aparelhos pareados que estiverem online: ao abrir, logo após uma mudança e a cada 30 minutos.",
-  "syncConnecting": "Conectando...",
-  "syncCouldNotStart": "Não foi possível iniciar a sincronização local",
-  "syncData": "O que sincronizar",
-  "syncDevices": "Aparelhos",
-  "syncDone": "Concluir",
-  "syncedLyrics": "Letras sincronizadas",
-  "syncedLyricsDescription": "Destaca a linha atual e acompanha a música quando a letra tem tempos.",
-  "syncErrorBusy": "{device} está ocupado com outro pareamento. Aguarde alguns segundos e tente de novo.",
-  "syncErrorFailed": "A sincronização com {device} falhou. Tente de novo.",
-  "syncErrorIncorrectPin": "PIN incorreto. Confira o código mostrado em {device}.",
-  "syncErrorNoCategories": "Selecione pelo menos uma categoria ligada nos dois aparelhos.",
-  "syncErrorNotRunning": "Ligue a sincronização local neste aparelho primeiro.",
-  "syncErrorRejected": "{device} recusou o pareamento.",
-  "syncErrorTooLarge": "Os dados selecionados são grandes demais. Escolha menos categorias.",
-  "syncErrorUnreachable": "Não foi possível alcançar {device}. Seus dados estão seguros; confira se os dois aparelhos estão na mesma rede.",
-  "syncErrorUntrusted": "{device} não confia mais neste aparelho. Esqueça-o na lista de aparelhos e pareie de novo.",
-  "syncErrorUpdate": "Atualize o Zenify nos dois aparelhos para usar a sincronização local.",
-  "syncFavourites": "Músicas curtidas",
-  "syncFindDevices": "Encontre aparelhos nesta rede e pareie com eles.",
-  "syncForget": "Esquecer",
-  "syncForgetAll": "Esquecer todos os aparelhos",
-  "syncForgetAllConfirm": "Esquecer todos os aparelhos pareados? Cada um vai pedir um PIN de novo.",
-  "syncForgetConfirm": "Esquecer {device}? Será preciso parear de novo com um PIN para sincronizar.",
-  "syncIsOff": "Ligue a sincronização local para este aparelho ficar visível para seus outros aparelhos com Zenify na mesma rede.",
-  "syncLastSynced": "Última sincronização: {time}",
-  "syncMerging": "Mesclando os dados recebidos...",
-  "syncNoDevices": "Nenhum outro aparelho com Zenify encontrado. Ligue a sincronização local no outro aparelho e confira se os dois estão no mesmo Wi-Fi.",
-  "syncNotVisible": "Não está visível agora. A sincronização local não conseguiu iniciar.",
   "syncNow": "Sincronizar",
-  "syncOffDescription": "Sincronize sua biblioteca e retrospectiva entre seus aparelhos pelo Wi-Fi. Sem conta nem servidor na nuvem.",
-  "syncOfflineDevice": "Offline",
   "syncOnline": "{address} · Online",
-  "syncOverNetwork": "Sincronizar pela rede local",
-  "syncPair": "Parear",
-  "syncPairDescription": "{device} quer parear. Digite este PIN lá; cancele se não foi você.",
-  "syncPairedWith": "Pareado com {device}",
-  "syncPairTitle": "Parear com este aparelho?",
-  "syncPairWith": "Parear com {device}",
-  "syncPinInstructions": "Digite o PIN de seis dígitos mostrado no outro aparelho.",
-  "syncPlaylists": "Playlists, pastas e fixados",
-  "syncPreparing": "Preparando sua biblioteca...",
-  "syncRadio": "Rádios curtidas",
-  "syncRecap": "Retrospectiva",
-  "syncRecent": "Tocadas recentemente",
-  "syncScanAgain": "Buscar novamente",
-  "syncScanning": "Procurando aparelhos na sua rede...",
-  "syncSearches": "Histórico de buscas",
-  "syncSelections": "Só as categorias selecionadas nos dois aparelhos são trocadas. Configurações e arquivos baixados ficam em cada aparelho.",
-  "syncSending": "Enviando para o outro aparelho...",
   "syncSyncedAll": "Sincronizado com seus aparelhos",
-  "syncSyncedWith": "Sincronizado com {device}",
-  "syncSyncingWith": "Sincronizando com {device}",
   "syncThisDevice": "Este aparelho",
   "syncTitle": "Sincronização local",
+  "syncData": "O que sincronizar",
+  "syncSelections": "Só as categorias selecionadas nos dois aparelhos são trocadas. Configurações e arquivos baixados ficam em cada aparelho.",
+  "syncFavourites": "Músicas curtidas",
+  "syncPlaylists": "Playlists, pastas e fixados",
+  "syncRecent": "Tocadas recentemente",
+  "syncRecap": "Retrospectiva",
+  "syncSearches": "Histórico de buscas",
+  "syncRadio": "Rádios curtidas",
+  "syncPairTitle": "Parear com este aparelho?",
+  "syncPinInstructions": "Digite o PIN de seis dígitos mostrado no outro aparelho.",
+  "syncPairDescription": "{device} quer parear. Digite este PIN lá; cancele se não foi você.",
   "syncUnchanged": "Nenhum dado selecionado mudou.",
+  "syncOverNetwork": "Sincronizar pela rede local",
+  "syncOffDescription": "Sincronize sua biblioteca e retrospectiva entre seus aparelhos pelo Wi-Fi. Sem conta nem servidor na nuvem.",
+  "syncDevices": "Aparelhos",
+  "syncFindDevices": "Encontre aparelhos nesta rede e pareie com eles.",
+  "syncLastSynced": "Última sincronização: {time}",
+  "syncAutomatic": "Sincronização automática",
+  "syncAutomaticDescription": "Com aparelhos pareados que estiverem online: ao abrir, logo após uma mudança e a cada 30 minutos.",
+  "syncCouldNotStart": "Não foi possível iniciar a sincronização local",
+  "syncIsOff": "Ligue a sincronização local para este aparelho ficar visível para seus outros aparelhos com Zenify na mesma rede.",
   "syncVisible": "Visível para outros aparelhos com Zenify na mesma rede.",
+  "syncNotVisible": "Não está visível agora. A sincronização local não conseguiu iniciar.",
+  "syncScanAgain": "Buscar novamente",
+  "syncScanning": "Procurando aparelhos na sua rede...",
+  "syncConnecting": "Conectando...",
+  "syncPreparing": "Preparando sua biblioteca...",
+  "syncSending": "Enviando para o outro aparelho...",
+  "syncMerging": "Mesclando os dados recebidos...",
+  "syncSyncingWith": "Sincronizando com {device}",
+  "syncSyncedWith": "Sincronizado com {device}",
+  "syncPairWith": "Parear com {device}",
+  "syncPairedWith": "Pareado com {device}",
+  "syncPair": "Parear",
+  "syncDone": "Concluir",
+  "syncOfflineDevice": "Offline",
+  "syncNoDevices": "Nenhum outro aparelho com Zenify encontrado. Ligue a sincronização local no outro aparelho e confira se os dois estão no mesmo Wi-Fi.",
+  "syncForget": "Esquecer",
+  "syncForgetConfirm": "Esquecer {device}? Será preciso parear de novo com um PIN para sincronizar.",
+  "syncForgetAll": "Esquecer todos os aparelhos",
+  "syncForgetAllConfirm": "Esquecer todos os aparelhos pareados? Cada um vai pedir um PIN de novo.",
+  "syncErrorNotRunning": "Ligue a sincronização local neste aparelho primeiro.",
+  "syncErrorIncorrectPin": "PIN incorreto. Confira o código mostrado em {device}.",
+  "syncErrorRejected": "{device} recusou o pareamento.",
+  "syncErrorBusy": "{device} está ocupado com outro pareamento. Aguarde alguns segundos e tente de novo.",
+  "syncErrorUntrusted": "{device} não confia mais neste aparelho. Esqueça-o na lista de aparelhos e pareie de novo.",
+  "syncErrorUpdate": "Atualize o Zenify nos dois aparelhos para usar a sincronização local.",
+  "syncErrorNoCategories": "Selecione pelo menos uma categoria ligada nos dois aparelhos.",
+  "syncErrorTooLarge": "Os dados selecionados são grandes demais. Escolha menos categorias.",
+  "syncErrorUnreachable": "Não foi possível alcançar {device}. Seus dados estão seguros; confira se os dois aparelhos estão na mesma rede.",
+  "syncErrorFailed": "A sincronização com {device} falhou. Tente de novo.",
+  "@wrappedOpen": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatPlayComparison": {
+    "placeholders": {
+      "top": {
+        "type": "String"
+      },
+      "runnerUp": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedPlays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@wrappedTopMonth": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      }
+    }
+  },
+  "@wrappedRepeatSongMonths": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@syncAllNowDescription": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@syncOnline": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncPairDescription": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncLastSynced": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncSyncingWith": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncSyncedWith": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncPairWith": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncPairedWith": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncForgetConfirm": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorIncorrectPin": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorRejected": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorBusy": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorUntrusted": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorUnreachable": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "@syncErrorFailed": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "syncedLyrics": "Letras sincronizadas",
+  "syncedLyricsDescription": "Destaca a linha atual e acompanha a música quando a letra tem tempos.",
   "tapToView": "Toque para ver",
   "themeMode": "Modo de tema",
   "themeModeDark": "Escuro",
@@ -497,13 +643,6 @@
   "topSongs": "Top músicas",
   "translate": "Traduzir",
   "translateDescription": "Ajude a traduzir o Zenify editando os arquivos de tradução. Toque para ver os arquivos e as instruções de contribuição.",
-  "localFiles": "Arquivos locais",
-  "addLocalFiles": "Adicionar arquivos",
-  "localFilesToggle": "Mostrar arquivos locais",
-  "localFilesToggleDescription": "Arquivos de áudio guardados neste aparelho, mostrados na biblioteca. Nunca são baixados, curtidos, sincronizados nem contados no seu resumo.",
-  "localFilesEmpty": "Nenhum arquivo local ainda. Adicione arquivos de áudio deste aparelho para tocá-los aqui.",
-  "localFilesImportResult": "{added} adicionados, {failed} não puderam ser adicionados.",
-  "removeLocalFile": "Remover desta lista",
   "reportBug": "Reportar bugs ou sugerir recursos",
   "reportBugDescription": "Abre o GitHub do Zenify, onde você escolhe entre relatar um bug e sugerir um recurso.",
   "understand": "Entendi",
@@ -515,7 +654,6 @@
   "useProxyDescription": "Ative isso apenas se a reprodução falhar para contornar restrições regionais. Usá-lo sem necessidade pode causar falhas na reprodução.",
   "userPlaylists": "Playlists do usuário",
   "volume": "Volume",
-  "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube",
   "imageSaved": "Imagem salva",
   "selectAll": "Selecionar todas",
   "moveToPlaylist": "Mover para playlist",
@@ -737,163 +875,11 @@
   "songFadeDescription": "A música some aos poucos ao terminar e a próxima entra aos poucos.",
   "songFadeOff": "Desligado",
   "songFadeSeconds": "{count, plural, =1{1 segundo} other{{count} segundos}}",
-  "@syncAllNowDescription": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "@syncOnline": {
-    "placeholders": {
-      "address": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncPairDescription": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncLastSynced": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncSyncingWith": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncSyncedWith": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncPairWith": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncPairedWith": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncForgetConfirm": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorIncorrectPin": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorRejected": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorBusy": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorUntrusted": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorUnreachable": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@syncErrorFailed": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
   "wrappedIntro": "Vamos rever o seu ano no Zenify",
   "wrappedListenedFor": "Você ouviu por",
   "wrappedNoPlays": "Seu Wrapped vai aparecer aqui quando você tiver ouvido música este ano",
   "wrappedOpen": "Seu Wrapped de {year}",
   "wrappedPlays": "{count, plural, =1{1 reprodução} other{{count} reproduções}}",
-  "wrappedSongOfTheMonth": "Música do mês",
-  "wrappedTopArtist": "Seu artista mais ouvido",
-  "wrappedTopArtists": "Artistas mais ouvidos",
-  "wrappedTopMonth": "Seu maior mês: {month}",
-  "wrappedTopSongs": "Suas músicas mais ouvidas",
-  "localFileUnavailable": "Arquivo local indisponível. Ele pode ter sido movido, renomeado ou apagado.",
-  "shareTimeMachineText": "Meu resumo do Zenify",
-  "@wrappedOpen": {
-    "placeholders": {
-      "year": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatPlayComparison": {
-    "placeholders": {
-      "top": {
-        "type": "String"
-      },
-      "runnerUp": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedPlays": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
-  "@wrappedTopMonth": {
-    "placeholders": {
-      "month": {
-        "type": "String"
-      }
-    }
-  },
-  "@wrappedRepeatSongMonths": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "wrappedRepeatSong": "Seu hino em repetição",
   "wrappedRepeatSongMonths": "{count, plural, =1{Sua música mais tocada foi a número um uma vez} other{Sua música mais tocada foi a número um em {count} meses}}",
   "wrappedRepeatSongNoMonths": "Uma favorita o ano todo, mesmo sem pegar o topo mensal.",
@@ -903,6 +889,18 @@
   "wrappedRepeatLevelSoloFavorite": "Favorita solo",
   "wrappedRepeatPlayComparison": "{top} reproduções · a nº 2 teve {runnerUp}",
   "wrappedRepeatDataNote": "Comparado com as faixas mantidas no seu recap.",
+  "wrappedSongOfTheMonth": "Música do mês",
+  "wrappedTopArtist": "Seu artista mais ouvido",
+  "wrappedTopArtists": "Artistas mais ouvidos",
+  "wrappedTopMonth": "Seu maior mês: {month}",
+  "wrappedTopSongs": "Suas músicas mais ouvidas",
+  "localFiles": "Arquivos locais",
+  "addLocalFiles": "Adicionar arquivos",
+  "localFilesToggle": "Mostrar arquivos locais",
+  "localFilesToggleDescription": "Arquivos de áudio guardados neste aparelho, mostrados na biblioteca. Nunca são baixados, curtidos, sincronizados nem contados no seu resumo.",
+  "localFilesEmpty": "Nenhum arquivo local ainda. Adicione arquivos de áudio deste aparelho para tocá-los aqui.",
+  "localFileUnavailable": "Arquivo local indisponível. Ele pode ter sido movido, renomeado ou apagado.",
+  "localFilesImportResult": "{added} adicionados, {failed} não puderam ser adicionados.",
   "@localFilesImportResult": {
     "placeholders": {
       "added": {
@@ -912,5 +910,7 @@
         "type": "int"
       }
     }
-  }
+  },
+  "removeLocalFile": "Remover desta lista",
+  "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube"
 }
