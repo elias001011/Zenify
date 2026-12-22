@@ -97,16 +97,26 @@ class ConnectSongStart {
     // Well into the song, previous restarts it: measure from zero, not
     // from the takeover. Near the start, the first report is past any
     // cut at the beginning, which is where playing started.
-    _baseline = start >= skipBackRestartThreshold ? Duration.zero : firstReport;
+    // A zero first report is the receiver still loading, not where
+    // playing started: stay unsettled until it reports a position.
+    _baseline = start >= skipBackRestartThreshold
+        ? Duration.zero
+        : firstReport > Duration.zero
+        ? firstReport
+        : null;
   }
 
   /// A position the receiver reported for [itemId]. A track it moved to
-  /// itself starts at its first report.
+  /// itself starts at its first real report: while it loads it reports
+  /// zero, and a song with a cut at its start then jumps past the cut,
+  /// which is where playing started.
   void report(String? itemId, Duration value) {
-    if (itemId == null) return;
+    if (itemId == null || value <= Duration.zero) return;
     if (itemId != _itemId) {
       _itemId = itemId;
       _baseline = value;
+    } else {
+      _baseline ??= value;
     }
   }
 

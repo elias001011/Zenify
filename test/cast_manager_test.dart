@@ -187,6 +187,23 @@ void main() {
       expect(start.baselineFor('song'), const Duration(seconds: 10));
       expect(start.baselineFor('other'), isNull);
     });
+
+    test('a zero report does not settle where playing started', () {
+      // The receiver advances itself to a song with a cut at its start.
+      // While it loads, it reports zero; once playing, it reports past
+      // the cut. The zero is not where playing started, or the first
+      // previous would restart a song that has only just begun.
+      final start = ConnectSongStart()
+        ..loaded(
+          'before',
+          start: Duration.zero,
+          firstReport: const Duration(seconds: 3),
+        )
+        ..report('song', Duration.zero);
+      expect(start.baselineFor('song'), isNull);
+      start.report('song', const Duration(seconds: 10));
+      expect(start.baselineFor('song'), const Duration(seconds: 10));
+    });
   });
 
   group('CastManager.receiverGone', () {
