@@ -11,6 +11,9 @@ import 'support/app_harness.dart';
 /// What a page hands the island for its own search field, and what the island
 /// reports back.
 class _PageSearch {
+  _PageSearch({this.autofocus = false});
+
+  final bool autofocus;
   final controller = TextEditingController();
   final focusNode = FocusNode();
   final loading = ValueNotifier(false);
@@ -21,6 +24,7 @@ class _PageSearch {
     controller: controller,
     focusNode: focusNode,
     loading: loading,
+    autofocus: autofocus,
     onChanged: changed.add,
     onSubmitted: submitted.add,
   );
@@ -217,7 +221,8 @@ void main() {
   testWidgets('a pushed page search grows its island with the route', (
     tester,
   ) async {
-    final page = _PageSearch();
+    // Opened by the search button: the field autofocuses.
+    final page = _PageSearch(autofocus: true);
     await tester.pumpWidget(_pushedFrom(page.value));
     await tester.tap(find.text('Home page'));
     await tester.pump();
@@ -236,6 +241,26 @@ void main() {
     expect(tester.getSize(find.byType(FloatingSurface)).width, lessThan(480));
     await tester.pumpAndSettle();
     expect(find.text('Home page'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    page.dispose();
+  });
+
+  testWidgets('a page search without autofocus is born wide', (tester) async {
+    // Enter in a page filter opens the search with its query, no
+    // autofocus: the island there was already wide, so this one must not
+    // shrink to the compact width and grow back.
+    final page = _PageSearch();
+    await tester.pumpWidget(_pushedFrom(page.value));
+    await tester.tap(find.text('Home page'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
+
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
 
     await tester.pumpWidget(const SizedBox());
     page.dispose();

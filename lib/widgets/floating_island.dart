@@ -384,12 +384,14 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
         : _searchWidth;
     final fieldShown =
         _field.status == AnimationStatus.forward || _field.isCompleted;
-    // A page search is born from the island it replaces: its field grows
-    // with the route coming in and shrinks back with it going out. Other
-    // islands keep their own animation only.
-    final routeAnimation = widget.pageSearch == null
-        ? null
-        : ModalRoute.of(context)?.animation;
+    // A page search the search button opens (it autofocuses) is born from
+    // the island it replaces: its field grows with the route coming in and
+    // shrinks back with it going out. One opened with its query already
+    // typed, Enter in a page filter, replaces an island that was already
+    // wide, so it is born wide. Other islands keep their own animation.
+    final routeAnimation = widget.pageSearch?.autofocus == true
+        ? ModalRoute.of(context)?.animation
+        : null;
     Widget bar() => _part(
       key: const ValueKey('bar'),
       factor: ReverseAnimation(_fieldCurve),
