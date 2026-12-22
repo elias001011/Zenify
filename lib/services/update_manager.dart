@@ -182,15 +182,26 @@ Future<void> checkAppUpdates({bool manual = false}) async {
   }
 }
 
-/// Whether [latestVersion] is newer, comparing numbers (`0.1.0-1` > `0.1.0`).
+/// Whether [latestVersion] is newer, comparing numbers. A pre-release
+/// (`0.4.4-beta.1`) is older than its final (`0.4.4`); a numeric suffix
+/// (`0.1.0-1`) counts as a later build of the same version.
 bool isLatestVersionHigher(String appVersion, String latestVersion) {
-  List<int> parts(String version) => version
-      .split(RegExp(r'[.\-+]'))
-      .map((part) => int.tryParse(part) ?? 0)
-      .toList();
+  (List<int>, List<String>?) parse(String version) {
+    final withoutBuild = version.split('+').first;
+    final dash = withoutBuild.indexOf('-');
+    final core = dash < 0 ? withoutBuild : withoutBuild.substring(0, dash);
+    final suffix = dash < 0 ? null : withoutBuild.substring(dash + 1);
+    return (
+      core.split('.').map((part) => int.tryParse(part) ?? 0).toList(),
+      suffix?.split('.'),
+    );
+  }
 
-  final current = parts(appVersion);
-  final latest = parts(latestVersion);
+  bool isPreRelease(List<String>? suffix) =>
+      suffix != null && suffix.any((part) => int.tryParse(part) == null);
+
+  final (current, currentSuffix) = parse(appVersion);
+  final (latest, latestSuffix) = parse(latestVersion);
   final length = current.length > latest.length
       ? current.length
       : latest.length;
@@ -198,6 +209,28 @@ bool isLatestVersionHigher(String appVersion, String latestVersion) {
     final a = i < current.length ? current[i] : 0;
     final b = i < latest.length ? latest[i] : 0;
     if (a != b) return b > a;
+  }
+
+  final currentPre = isPreRelease(currentSuffix);
+  final latestPre = isPreRelease(latestSuffix);
+  if (currentPre != latestPre) return currentPre;
+  if (currentSuffix == null || latestSuffix == null) {
+    // No suffix is the plain release; a numeric suffix is a later build.
+    return currentSuffix == null && latestSuffix != null;
+  }
+  final suffixLength = currentSuffix.length > latestSuffix.length
+      ? currentSuffix.length
+      : latestSuffix.length;
+  for (var i = 0; i < suffixLength; i++) {
+    if (i >= currentSuffix.length) return true;
+    if (i >= latestSuffix.length) return false;
+    final a = currentSuffix[i];
+    final b = latestSuffix[i];
+    if (a == b) continue;
+    final aNumber = int.tryParse(a);
+    final bNumber = int.tryParse(b);
+    if (aNumber != null && bNumber != null) return bNumber > aNumber;
+    return b.compareTo(a) > 0;
   }
   return false;
 }

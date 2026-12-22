@@ -13,6 +13,12 @@ void main() {
     expect(isLatestVersionHigher('0.1.7.1', '0.1.8'), isTrue);
     expect(isLatestVersionHigher('0.1.7.1', '0.1.7.10'), isTrue);
     expect(isLatestVersionHigher('0.1.7.10', '0.1.7.2'), isFalse);
+    expect(isLatestVersionHigher('0.4.4-beta.1', '0.4.4'), isTrue);
+    expect(isLatestVersionHigher('0.4.4-beta.1+37', '0.4.4'), isTrue);
+    expect(isLatestVersionHigher('0.4.4-beta.1', '0.4.4-beta.2'), isTrue);
+    expect(isLatestVersionHigher('0.4.4-beta.2', '0.4.4-beta.1'), isFalse);
+    expect(isLatestVersionHigher('0.4.4', '0.4.4-beta.1'), isFalse);
+    expect(isLatestVersionHigher('0.4.3', '0.4.4'), isTrue);
   });
 
   test('picks the first fitting asset, else the release page', () {
