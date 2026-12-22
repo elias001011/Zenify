@@ -3566,11 +3566,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       } else if (wholeSong && audioPlayer.sequence.isNotEmpty) {
         // The player seeks inside a SponsorBlock clip, so a whole-song
         // time lands in the clip that holds it, not that far into the
-        // clip that happens to be current.
+        // clip that happens to be current. Inside that clip the seek
+        // names no index: on the desktop an index jumps mpv to that
+        // playlist entry and reloads it, even the one playing.
         final target = _seekInSequence(audioPlayer.sequence, position);
         await audioPlayer.seek(
           target.position ?? position,
-          index: target.index,
+          index: target.index == audioPlayer.currentIndex
+              ? null
+              : target.index,
         );
         await persistPlaybackState();
       } else {

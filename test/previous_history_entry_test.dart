@@ -62,6 +62,7 @@ class _Player extends AudioPlayerPlatform {
   final _Platform platform;
   final _events = StreamController<PlaybackEventMessage>.broadcast();
   Completer<void>? _playing;
+  int _currentIndex = 0;
 
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
@@ -71,6 +72,7 @@ class _Player extends AudioPlayerPlatform {
     ProcessingStateMessage state, {
     int currentIndex = 0,
   }) {
+    _currentIndex = currentIndex;
     _events.add(
       PlaybackEventMessage(
         processingState: state,
@@ -117,10 +119,11 @@ class _Player extends AudioPlayerPlatform {
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     platform.seeks.add(request);
+    // A seek without an index stays in the entry playing.
     emit(
       request.position ?? Duration.zero,
       ProcessingStateMessage.ready,
-      currentIndex: request.index ?? 0,
+      currentIndex: request.index ?? _currentIndex,
     );
     return SeekResponse();
   }
@@ -408,8 +411,17 @@ void main() {
       await handler.seekWholeSong(const Duration(seconds: 170));
       await settle();
 
-      expect(platform.seeks.last.index, 1);
+      // Inside the clip already playing, the seek names no index: on
+      // the desktop an index makes mpv jump to that playlist entry
+      // and reload it, even when it is the one playing.
+      expect(platform.seeks.last.index, isNull);
       expect(platform.seeks.last.position, const Duration(seconds: 80));
+
+      // A time in another clip still names that clip.
+      await handler.seekWholeSong(const Duration(seconds: 30));
+      await settle();
+      expect(platform.seeks.last.index, 0);
+      expect(platform.seeks.last.position, const Duration(seconds: 30));
     });
 
     test(
@@ -463,10 +475,12 @@ void main() {
         );
 
         // Dragging the system seek bar to 4:00 lands at 4:00 of the
-        // song (2:30 into the second clip), not 5:30.
+        // song (2:30 into the second clip), not 5:30. It is inside
+        // the clip already playing, so the seek names no index and
+        // the desktop player does not reload the entry.
         await handler.seek(const Duration(seconds: 240));
         await settle();
-        expect(platform.seeks.last.index, 1);
+        expect(platform.seeks.last.index, isNull);
         expect(platform.seeks.last.position, const Duration(seconds: 150));
 
         // Just past the cut the clip is only 0:02 in, but the song is
