@@ -482,6 +482,59 @@ void main() {
       },
     );
 
+    test('previous steps back just after a cut at the song start', () async {
+      // SponsorBlock cut 0:00-0:10 out of the second song: one second
+      // heard is 0:11 in whole-song time, but only just into the song,
+      // so previous steps back instead of restarting it forever.
+      Future<void> playCutSongAt(Duration clipPosition) async {
+        await startSong(1);
+        platform.songLength = const Duration(seconds: 300);
+        const item = MediaItem(
+          id: 'entry-bbb',
+          title: 'Song bbb',
+          extras: {'ytid': 'bbb'},
+        );
+        final child = AudioSource.uri(
+          Uri.parse('http://127.0.0.1/bbb.mp3'),
+          tag: item,
+        );
+        await handler.audioPlayer.setAudioSources(
+          [
+            ClippingAudioSource(
+              child: child,
+              start: const Duration(seconds: 10),
+              end: const Duration(seconds: 60),
+              tag: item,
+            ),
+            ClippingAudioSource(
+              child: child,
+              start: const Duration(seconds: 90),
+              tag: item,
+            ),
+          ],
+          initialPosition: clipPosition,
+        );
+        platform.emit(clipPosition);
+        await settle();
+      }
+
+      await playCutSongAt(const Duration(seconds: 1));
+      await handler.skipToPrevious();
+      await settle();
+      expect(handler.currentQueueIndex, 0);
+      expect(handler.currentSong?['ytid'], 'aaa');
+
+      // Six seconds heard past the same cut is into the song:
+      // previous restarts it.
+      await playCutSongAt(const Duration(seconds: 6));
+      platform.seeks.clear();
+      await handler.skipToPrevious();
+      await settle();
+      expect(handler.currentQueueIndex, 1);
+      expect(platform.seeks.last.index, 0);
+      expect(platform.seeks.last.position, Duration.zero);
+    });
+
     test('a restored position lands in its clip', () async {
       final directory = await Directory.systemTemp.createTemp('zenify_p3');
       addTearDown(() => directory.delete(recursive: true));

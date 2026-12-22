@@ -47,7 +47,7 @@ import 'package:musify/services/sleep_timer.dart';
 import 'package:musify/services/song_fade.dart';
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/utilities/app_utils.dart'
-    show previousButtonEnabled, skipBackRestartsSong;
+    show playedIntoSong, previousButtonEnabled, skipBackRestartsSong;
 import 'package:musify/utilities/map_utils.dart';
 import 'package:musify/utilities/media_duration.dart';
 import 'package:musify/utilities/mediaitem.dart';
@@ -549,6 +549,59 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// keeps the clip's own scale instead.
   Duration get systemPosition =>
       CastManager.activeSession?.position.value ?? wholeSongPosition;
+
+  /// Where playing the current song starts in whole-song time: the
+  /// first SponsorBlock clip's start, past a cut at the beginning.
+  /// A restored song has not loaded, so its clips come from the
+  /// segments stored with it, as [_resumeClip] reads them.
+  Duration get _firstClipStart {
+    if (_resumePosition == null) {
+      final first = audioPlayer.sequence.firstOrNull;
+      return first is ClippingAudioSource
+          ? first.start ?? Duration.zero
+          : Duration.zero;
+    }
+    final song = currentSong;
+    if (song == null ||
+        !sponsorBlockSupport.value ||
+        (_resumeEntryId != null && _resumeEntryId != song['queueEntryId'])) {
+      return Duration.zero;
+    }
+    final ytid = song['ytid']?.toString();
+    if (ytid == null || ytid.isEmpty || isLocalSongId(ytid)) {
+      return Duration.zero;
+    }
+    final segments = getCachedSponsorBlockSegments(ytid);
+    if (segments == null || segments.isEmpty) return Duration.zero;
+    final sorted = [...segments]
+      ..sort((a, b) => (a['start'] ?? 0).compareTo(b['start'] ?? 0));
+    var start = 0;
+    for (final segment in sorted) {
+      if ((segment['start'] ?? 0) > start) break;
+      final end = segment['end'] ?? 0;
+      if (end > start) start = end;
+    }
+    return Duration(seconds: start);
+  }
+
+  /// How much of the current song has actually played, for the
+  /// previous button: whole-song time minus where playing starts, so
+  /// a SponsorBlock cut at the beginning does not make the song look
+  /// seconds in the moment it starts. A Connect receiver cuts on its
+  /// own side, so there playing starts at the first position it
+  /// reported after the load; a cast receiver plays the whole song,
+  /// cut included, so its position is already how much has played.
+  Duration get _playedIntoCurrentSong {
+    final cast = CastManager.activeSession;
+    if (cast != null) {
+      if (!cast.isZenifyConnect) return cast.position.value;
+      final start = cast.connectSongStart;
+      return start == null
+          ? Duration.zero
+          : playedIntoSong(position: cast.position.value, start: start);
+    }
+    return playedIntoSong(position: systemPosition, start: _firstClipStart);
+  }
 
   /// Current snapshot, for listeners that subscribe while paused and would
   /// otherwise see nothing until the next position event.
@@ -4376,10 +4429,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         currentSong != null &&
         mediaItem.valueOrNull?.extras?['isLive'] != true &&
         skipBackRestartsSong(
-          // Whole-song time: just past a SponsorBlock cut the clip is
-          // seconds in while the song is minutes in, and previous still
-          // means "play this again" there.
-          position: positionIsCurrent ? systemPosition : Duration.zero,
+          // How much has played, not whole-song time: just past a
+          // SponsorBlock cut the clip is seconds in while the song is
+          // minutes in, and previous still means "play this again"
+          // there; past a cut at the very start, only the seconds
+          // heard count, so previous still steps back.
+          position: positionIsCurrent ? _playedIntoCurrentSong : Duration.zero,
           hasPrevious: hasPrevious,
         )) {
       await playAgain(playWhenReady: playWhenReady);

@@ -56,6 +56,58 @@ void main() {
     });
   });
 
+  group('playedIntoSong', () {
+    test('a cut at the start does not count as played', () {
+      // SponsorBlock cut 0:00-0:10: one second heard is 0:11 in
+      // whole-song time, and previous still steps back there.
+      expect(
+        playedIntoSong(
+          position: const Duration(seconds: 11),
+          start: const Duration(seconds: 10),
+        ),
+        const Duration(seconds: 1),
+      );
+      expect(
+        skipBackRestartsSong(
+          position: playedIntoSong(
+            position: const Duration(seconds: 11),
+            start: const Duration(seconds: 10),
+          ),
+          hasPrevious: true,
+        ),
+        isFalse,
+      );
+      // Six seconds heard past the same cut restarts.
+      expect(
+        skipBackRestartsSong(
+          position: playedIntoSong(
+            position: const Duration(seconds: 16),
+            start: const Duration(seconds: 10),
+          ),
+          hasPrevious: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('no cut and before the start stay put', () {
+      expect(
+        playedIntoSong(
+          position: const Duration(seconds: 3),
+          start: Duration.zero,
+        ),
+        const Duration(seconds: 3),
+      );
+      expect(
+        playedIntoSong(
+          position: const Duration(seconds: 5),
+          start: const Duration(seconds: 10),
+        ),
+        Duration.zero,
+      );
+    });
+  });
+
   group('previousButtonEnabled', () {
     test('the first song can restart from the system controls too', () {
       expect(

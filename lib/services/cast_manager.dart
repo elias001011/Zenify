@@ -178,6 +178,16 @@ class CastManager {
   /// song loads on the receiver, the position still describes the one
   /// before it.
   bool isPositionFor(String itemId) => _loadedItemId == itemId;
+
+  /// The first position the Connect receiver reported for the loaded
+  /// song, or null before it reports one. SponsorBlock cuts on the
+  /// receiver's side, so a song with a cut at its start first reports
+  /// past the cut: that is where playing it started, and how much has
+  /// played is measured from there.
+  Duration? get connectSongStart =>
+      _loadedItemId != null && _connectStartItemId == _loadedItemId
+      ? _connectStartPosition
+      : null;
   AudioProcessingState get processingState => switch (state.value) {
     SessionState.buffering => AudioProcessingState.buffering,
     SessionState.connecting ||
@@ -326,6 +336,8 @@ class CastManager {
   SessionState? _previousState;
   String? _requestedItemId;
   String? _loadedItemId;
+  String? _connectStartItemId;
+  Duration? _connectStartPosition;
   Duration? _lastProgress;
 
   /// When the DLNA receiver last answered, a position poll or a load.
@@ -715,6 +727,12 @@ class CastManager {
         // this gets the same silence grace as one after a poll.
         if (session is DlnaSession) _lastDlnaPollAt = DateTime.now();
         _loadedItemId = item.id;
+        if (connect != null) {
+          // The load's reply already carried the receiver's position:
+          // the first one it reported for this song.
+          _connectStartItemId = item.id;
+          _connectStartPosition = session.position;
+        }
         if (connect != null && audioHandler.sleepTimerEndOfSong) {
           await setConnectSleepAtTrackEnd(true);
         }
@@ -869,6 +887,15 @@ class CastManager {
         if (session is DlnaSession) _lastDlnaPollAt = DateTime.now();
         // The old track still reports while the new one loads.
         if (_loadingMedia && session is! ZenifyConnectCastSession) return;
+        // A track the receiver moved to itself: its first reported
+        // position is where playing it started.
+        if (session is ZenifyConnectCastSession &&
+            !_loadingMedia &&
+            _loadedItemId != null &&
+            _connectStartItemId != _loadedItemId) {
+          _connectStartItemId = _loadedItemId;
+          _connectStartPosition = value;
+        }
         // Receivers may reset their position to zero on stopping or ending.
         if (value > Duration.zero && !_loadingMedia) _lastProgress = value;
         if (position.value == value) return;
@@ -1044,6 +1071,8 @@ class CastManager {
       _loadMediaTail = null;
       _requestedItemId = null;
       _loadedItemId = null;
+      _connectStartItemId = null;
+      _connectStartPosition = null;
       _pendingSeek = null;
       _lastProgress = null;
       _endedNaturally = false;
@@ -1106,6 +1135,8 @@ class CastManager {
     _loadMediaTail = null;
     _requestedItemId = null;
     _loadedItemId = null;
+    _connectStartItemId = null;
+    _connectStartPosition = null;
     _pendingSeek = null;
     _lastProgress = null;
     _endedNaturally = false;
@@ -1320,6 +1351,8 @@ class CastManager {
     _loadMediaTail = null;
     _requestedItemId = null;
     _loadedItemId = null;
+    _connectStartItemId = null;
+    _connectStartPosition = null;
     _pendingSeek = null;
     _lastProgress = null;
     _endedNaturally = false;

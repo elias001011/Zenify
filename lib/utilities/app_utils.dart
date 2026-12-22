@@ -201,6 +201,15 @@ bool skipBackRestartsSong({
   return !hasPrevious || position >= threshold;
 }
 
+/// How much of a song has actually played at whole-song [position] when
+/// playing starts at [start]: a SponsorBlock cut at the beginning means
+/// the first second heard is already past the cut in whole-song time,
+/// and the previous button must still step back there.
+Duration playedIntoSong({
+  required Duration position,
+  required Duration start,
+}) => position > start ? position - start : Duration.zero;
+
 /// Whether the previous button does anything: step back, restart the first
 /// song of a queue, or switch radio station. A live stream has no start to
 /// restart from.
