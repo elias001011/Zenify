@@ -263,15 +263,7 @@ class _SearchPageState extends State<SearchPage> {
     _debounce?.cancel();
     _suggestionsList = [];
     _editingQuery = false;
-    final focusRequest = searchFocusRequest.value;
-    final results = search();
-    final searchRequest = _latestSearchRequest;
-    await results;
-    if (mounted &&
-        searchRequest == _latestSearchRequest &&
-        focusRequest == searchFocusRequest.value) {
-      _inputNode.unfocus();
-    }
+    await search();
   }
 
   @override
