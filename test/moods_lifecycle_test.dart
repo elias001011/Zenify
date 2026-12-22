@@ -354,7 +354,7 @@ void main() {
   test('a genre whose reading failed keeps its cached entry', () {
     // One genre's playlists timed out on a slow network. It must not
     // vanish from the list for the week the reading is cached for:
-    // its cached entry stays, and the merged reading can be cached.
+    // its cached entry stays, and the merged reading is complete.
     final merged = MoodsService.mergeGenreReading(
       fresh: [
         {
@@ -378,12 +378,13 @@ void main() {
       ],
     );
     expect(merged.genres.map((g) => g['title']), ['Rock', 'Jazz']);
-    expect(merged.cacheable, isTrue);
+    expect(merged.complete, isTrue);
 
-    // With nothing cached to fall back on, the reading is not cached,
-    // so the missing genre is asked for again instead of staying gone
-    // for a week. A genre YouTube no longer lists is not a failure:
-    // it stays out either way.
+    // With nothing cached to fall back on, what was read is still
+    // kept, but the reading is incomplete, so it only stands for a
+    // day and the missing genre is asked for again tomorrow. A genre
+    // YouTube no longer lists is not a failure: it stays out either
+    // way.
     final first = MoodsService.mergeGenreReading(
       fresh: [
         {
@@ -396,7 +397,113 @@ void main() {
       cached: const [],
     );
     expect(first.genres.map((g) => g['title']), ['Rock']);
-    expect(first.cacheable, isFalse);
+    expect(first.complete, isFalse);
+  });
+
+  test('a genre reading with a genre always failing is kept for a day, '
+      'not redone at every opening', () async {
+    addTearDown(() => userLikedPlaylists.value = []);
+    userLikedPlaylists.value = [
+      {'ytid': 'UCA', 'title': 'Artist A', 'isArtist': true},
+      {'ytid': 'UCB', 'title': 'Artist B', 'isArtist': true},
+    ];
+    var readings = 0;
+    Future<({List<Map> genres, List<String> failed})> read() async {
+      readings++;
+      return (
+        genres: [
+          {
+            'title': 'Rock',
+            'label': 'Rock',
+            'artists': ['artista', 'artistb'],
+          },
+        ],
+        failed: const ['Jazz'],
+      );
+    }
+
+    // Ten openings, Jazz failing every time and nothing cached for it:
+    // what was read is kept, so the hundred requests happen once and
+    // the genre that was read is there at every opening.
+    for (var opening = 0; opening < 10; opening++) {
+      final openingService = MoodsService(genreReader: read);
+      final genres = await openingService.detectedGenres();
+      openingService.dispose();
+      expect(genres.map((g) => g.title), ['Rock']);
+    }
+    expect(readings, 1);
+    final cached = Hive.box('cache').get('moods:genres') as Map;
+    expect((cached['genres'] as List).map((g) => (g as Map)['title']), [
+      'Rock',
+    ]);
+
+    // A day on, Jazz still missing: the reading is asked for again
+    // (behind the kept cache), instead of the gap lasting the week.
+    await Hive.box('cache').put('moods:genres', {
+      ...cached,
+      'at': DateTime.now()
+          .subtract(const Duration(days: 1, minutes: 1))
+          .toIso8601String(),
+    });
+    final nextDay = MoodsService(genreReader: read);
+    addTearDown(nextDay.dispose);
+    expect((await nextDay.detectedGenres()).map((g) => g.title), ['Rock']);
+    for (var i = 0; i < 100 && readings < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(readings, 2);
+  });
+
+  test('a complete genre reading lasts the week', () async {
+    addTearDown(() => userLikedPlaylists.value = []);
+    userLikedPlaylists.value = [
+      {'ytid': 'UCA', 'title': 'Artist A', 'isArtist': true},
+      {'ytid': 'UCB', 'title': 'Artist B', 'isArtist': true},
+    ];
+    var readings = 0;
+    Future<({List<Map> genres, List<String> failed})> read() async {
+      readings++;
+      return (
+        genres: [
+          {
+            'title': 'Rock',
+            'label': 'Rock',
+            'artists': ['artista', 'artistb'],
+          },
+        ],
+        failed: const <String>[],
+      );
+    }
+
+    Future<void> ageCache(Duration age) async {
+      final cached = Hive.box('cache').get('moods:genres') as Map;
+      await Hive.box('cache').put('moods:genres', {
+        ...cached,
+        'at': DateTime.now().subtract(age).toIso8601String(),
+      });
+    }
+
+    final first = MoodsService(genreReader: read);
+    expect((await first.detectedGenres()).map((g) => g.title), ['Rock']);
+    first.dispose();
+    expect(readings, 1);
+
+    // Two days on, the complete reading still stands.
+    await ageCache(const Duration(days: 2));
+    final dayTwo = MoodsService(genreReader: read);
+    expect((await dayTwo.detectedGenres()).map((g) => g.title), ['Rock']);
+    dayTwo.dispose();
+    expect(readings, 1);
+
+    // Past the week it is read again, behind the kept cache.
+    await ageCache(const Duration(days: 7, minutes: 1));
+    final nextWeek = MoodsService(genreReader: read);
+    addTearDown(nextWeek.dispose);
+    expect((await nextWeek.detectedGenres()).map((g) => g.title), ['Rock']);
+    for (var i = 0; i < 100 && readings < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(readings, 2);
   });
 
   test('each catalog request has its own deadline too', () async {

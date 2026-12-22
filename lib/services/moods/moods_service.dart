@@ -77,10 +77,15 @@ typedef DetectedGenre = ({
 /// What comes from the network is cached in the `cache` box, which backups
 /// leave out; saved playlists live in the library.
 class MoodsService {
-  MoodsService() {
+  MoodsService({@visibleForTesting this._genreReader}) {
     offlineMode.addListener(_onAvailabilityChanged);
     moodsEnabled.addListener(_onAvailabilityChanged);
   }
+
+  /// Stands in for the weekly genre reading in tests, which would
+  /// otherwise ask YouTube Music about a hundred requests.
+  final Future<({List<Map> genres, List<String> failed})> Function()?
+  _genreReader;
 
   final _worker = MoodsWorker();
   int _generation = 0;
@@ -121,13 +126,16 @@ class MoodsService {
 
   /// A weekly genre reading, with the genres whose playlists could not
   /// be read ([failed]) filled in from the cache. One timed-out genre
-  /// must not vanish for the week the reading is cached for. The merged
-  /// reading is cacheable when every failed genre was recovered, or
-  /// none failed; otherwise it is asked for again instead of caching
-  /// the gap. A genre YouTube no longer lists is not in [failed], so
-  /// it stays out.
+  /// must not vanish for the week the reading is cached for. What was
+  /// read is always kept: throwing the reading away over one genre
+  /// with nothing cached to fill it in would redo the hundred requests
+  /// at every opening and keep the genres that were read out of the
+  /// playlists. Instead, a reading still missing a genre (`complete`
+  /// is false) only stands for a day, so the gap is asked for again
+  /// tomorrow rather than lasting the week. A genre YouTube no longer
+  /// lists is not in [failed], so it stays out.
   @visibleForTesting
-  static ({List<Map> genres, bool cacheable}) mergeGenreReading({
+  static ({List<Map> genres, bool complete}) mergeGenreReading({
     required List<Map> fresh,
     required List<String> failed,
     required List<Map> cached,
@@ -144,7 +152,7 @@ class MoodsService {
     };
     return (
       genres: [...fresh, ...recovered],
-      cacheable: failed.every(recoveredTitles.contains),
+      complete: failed.every(recoveredTitles.contains),
     );
   }
 
@@ -840,10 +848,10 @@ class MoodsService {
       final language = languageSetting.languageCode;
       // About a hundred requests, each on its own deadline, and no
       // deadline on the reading as a whole (see [readingTimeout]).
-      final reading = await _run(
-        _genresTask(region, language),
-        weeklyGenres: true,
-      );
+      final reader = _genreReader;
+      final reading = reader != null
+          ? await reader()
+          : await _run(_genresTask(region, language), weeklyGenres: true);
       if (generation != _generation || !_enabled) return const [];
       final merged = mergeGenreReading(
         fresh: reading.genres,
@@ -852,10 +860,11 @@ class MoodsService {
             ? _maps(cached['genres'])
             : const [],
       );
-      if (merged.genres.isNotEmpty && merged.cacheable) {
+      if (merged.genres.isNotEmpty) {
         await _cache.put(_genresKey, {
           'at': DateTime.now().toIso8601String(),
           'language': language,
+          'complete': merged.complete,
           'genres': merged.genres,
         });
       }
@@ -959,9 +968,13 @@ class MoodsService {
 
   bool get _genresFresh {
     final cached = _cache.get(_genresKey);
+    // A complete reading stands for the week; one still missing a
+    // genre only for a day, so the gap is retried tomorrow. Entries
+    // kept before incomplete readings were cached have no flag and
+    // are complete ones.
     return cached is Map &&
         cached['language'] == languageSetting.languageCode &&
-        _fresh(cached, const Duration(days: 7));
+        _fresh(cached, Duration(days: cached['complete'] == false ? 1 : 7));
   }
 
   /// The detected genres when they are already known, without reading them.
