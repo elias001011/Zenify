@@ -67,23 +67,29 @@ ValueNotifier<List> userOfflineSongs = ValueNotifier<List>(
   Hive.box('userNoBackup').get('offlineSongs', defaultValue: []),
 );
 
-Set<String> _createSongIdCache(ValueNotifier<List> source) {
-  final cache = _songIds(source.value);
-
-  source.addListener(() {
-    cache
-      ..clear()
-      ..addAll(_songIds(source.value));
-  });
-
-  return cache;
-}
-
 Set<String> _songIds(Iterable songs) =>
     songs.whereType<Map>().map(songYtid).whereType<String>().toSet();
 
-final _cachedLikedSongIds = _createSongIdCache(userLikedSongsList);
-final _cachedOfflineSongIds = _createSongIdCache(userOfflineSongs);
+/// The ids of a song list, indexed on the first ask after the list
+/// changes, like [offlineArtworkPath]. A listener keeping the set fresh
+/// runs in registration order, so whoever registered first would read
+/// the set from before the change: the notification heart stayed one
+/// tap behind. Checking the list on read cannot be late.
+class _SongIdIndex {
+  List? _indexedFrom;
+  Set<String> _ids = const {};
+
+  Set<String> of(List songs) {
+    if (!identical(songs, _indexedFrom)) {
+      _indexedFrom = songs;
+      _ids = _songIds(songs);
+    }
+    return _ids;
+  }
+}
+
+final _likedSongIdIndex = _SongIdIndex();
+final _offlineSongIdIndex = _SongIdIndex();
 final _offlineArtworkPaths = <String, String>{};
 List? _offlineArtworkIndexedFrom;
 
@@ -625,7 +631,8 @@ Future<void> renameSongInLikedSongs(
 
 bool isSongAlreadyLiked(songIdToCheck) {
   final songId = songIdToCheck?.toString();
-  return songId != null && _cachedLikedSongIds.contains(songId);
+  return songId != null &&
+      _likedSongIdIndex.of(userLikedSongsList.value).contains(songId);
 }
 
 bool isPlaylistAlreadyLiked(playlistIdToCheck) {
@@ -666,12 +673,14 @@ Future<void> removeRadioStationFromLiked(String radioStationId) async {
 
 bool isSongAlreadyOffline(songIdToCheck) {
   final songId = songIdToCheck?.toString();
-  return songId != null && _cachedOfflineSongIds.contains(songId);
+  return songId != null &&
+      _offlineSongIdIndex.of(userOfflineSongs.value).contains(songId);
 }
 
 bool isPlaylistFullyOffline(List songs) {
   if (songs.isEmpty) return false;
-  return songs.every((s) => _cachedOfflineSongIds.contains(songYtid(s)));
+  final offlineIds = _offlineSongIdIndex.of(userOfflineSongs.value);
+  return songs.every((s) => offlineIds.contains(songYtid(s)));
 }
 
 Map<String, dynamic> getOfflineSongByYtid(String ytid) {

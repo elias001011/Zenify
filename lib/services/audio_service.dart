@@ -913,8 +913,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return;
     }
     // Only the modes and their buttons change; position and queue stay.
+    // copyWith restarts updateTime but keeps the old updatePosition, so
+    // hand it the position extrapolated to now or the seek bar falls
+    // back to where the last player event left it.
     playbackState.add(
       state.copyWith(
+        updatePosition: state.position,
         controls: _controls(state.playing),
         repeatMode: repeatNotifier.value,
         shuffleMode: _shuffleMode,
