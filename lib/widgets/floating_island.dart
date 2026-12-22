@@ -33,6 +33,9 @@ import 'package:musify/widgets/spinner.dart';
 const double _islandHeight = 44;
 const double _islandMargin = FloatingSurface.edgeMargin;
 
+/// About the width of the title island a page search grows out of.
+const double _islandCompactWidth = 184;
+
 /// The search field of a page that is, above all, a search: the island shows
 /// it all the time, bound to the page's own [controller] and [focusNode], in
 /// place of the title and the search shortcut. It never closes; Back leaves
@@ -381,6 +384,12 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
         : _searchWidth;
     final fieldShown =
         _field.status == AnimationStatus.forward || _field.isCompleted;
+    // A page search is born from the island it replaces: its field grows
+    // with the route coming in and shrinks back with it going out. Other
+    // islands keep their own animation only.
+    final routeAnimation = widget.pageSearch == null
+        ? null
+        : ModalRoute.of(context)?.animation;
     Widget bar() => _part(
       key: const ValueKey('bar'),
       factor: ReverseAnimation(_fieldCurve),
@@ -394,6 +403,8 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       key: const ValueKey('field'),
       factor: _fieldCurve,
       shown: fieldShown,
+      routeAnimation: routeAnimation,
+      fieldWidth: fieldWidth,
       child: SizedBox(width: fieldWidth, child: _buildSearchField(context)),
     );
 
@@ -439,21 +450,36 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   }
 
   /// The bar or the field, at [factor] of its width; the one leaving is
-  /// blank and takes no focus or taps.
+  /// blank and takes no focus or taps. A page search's field also follows
+  /// [routeAnimation], from the compact island's width to its own.
   Widget _part({
     required Key key,
     required Animation<double> factor,
     required bool shown,
     required Widget child,
+    Animation<double>? routeAnimation,
+    double fieldWidth = 0,
   }) => AnimatedBuilder(
     key: key,
-    animation: factor,
+    animation: routeAnimation == null
+        ? factor
+        : Listenable.merge([factor, routeAnimation]),
     // Not clipped here: the island's own shape cuts what passes its edge.
-    builder: (context, child) => Align(
-      alignment: AlignmentDirectional.centerStart,
-      widthFactor: factor.value,
-      child: child,
-    ),
+    builder: (context, child) {
+      var widthFactor = factor.value;
+      if (routeAnimation != null && fieldWidth > 0) {
+        final start = (_islandCompactWidth / fieldWidth).clamp(0.0, 1.0);
+        final grown = Motion.curve.transform(
+          routeAnimation.value.clamp(0.0, 1.0),
+        );
+        widthFactor *= start + (1 - start) * grown;
+      }
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: widthFactor,
+        child: child,
+      );
+    },
     child: ExcludeFocus(
       excluding: !shown,
       child: IgnorePointer(

@@ -214,6 +214,33 @@ void main() {
     page.dispose();
   });
 
+  testWidgets('a pushed page search grows its island with the route', (
+    tester,
+  ) async {
+    final page = _PageSearch();
+    await tester.pumpWidget(_pushedFrom(page.value));
+    await tester.tap(find.text('Home page'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final growing = tester.getSize(find.byType(FloatingSurface)).width;
+    expect(growing, greaterThan(184));
+    expect(growing, lessThan(480));
+
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
+
+    // And it shrinks back on the way out.
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(find.byType(FloatingSurface)).width, lessThan(480));
+    await tester.pumpAndSettle();
+    expect(find.text('Home page'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    page.dispose();
+  });
+
   testWidgets(
     'the island filter keeps its search button and Escape closes it',
     (tester) async {
