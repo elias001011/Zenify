@@ -249,6 +249,9 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _submitSearch([String? query]) async {
+    // Picking a recent search or a suggestion closes the keyboard at
+    // once; it must not cover the results while the search runs.
+    _inputNode.unfocus();
     if (query != null) {
       _searchBar.text = query;
       _searchBar.selection = TextSelection.fromPosition(

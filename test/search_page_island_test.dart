@@ -114,6 +114,26 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('picking a history entry closes the keyboard at once', (
+    tester,
+  ) async {
+    // Online, the search stays pending (a test has no network), so the
+    // keyboard must not wait for it to finish before closing.
+    offlineMode.value = false;
+    await openPage(tester);
+    await tester.tap(field);
+    await tester.pump();
+    final focus = tester.widget<TextField>(field).focusNode!;
+    expect(focus.hasFocus, isTrue);
+
+    await tester.tap(find.widgetWithText(CustomBar, 'The Sea'));
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 20));
+  });
+
   testWidgets('clear empties the field, brings the history back, keeps focus', (
     tester,
   ) async {
