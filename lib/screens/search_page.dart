@@ -922,15 +922,9 @@ class _ListEntranceFade extends StatelessWidget {
   Widget build(BuildContext context) {
     final animation = ModalRoute.of(context)?.animation;
     if (animation == null) return child;
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, child) => Opacity(
-        opacity: const Interval(
-          0.3,
-          1,
-          curve: Curves.easeOut,
-        ).transform(animation.value.clamp(0.0, 1.0)),
-        child: child,
+    return FadeTransition(
+      opacity: animation.drive(
+        CurveTween(curve: const Interval(0.3, 1, curve: Curves.easeOut)),
       ),
       child: child,
     );

@@ -490,7 +490,7 @@ class NavigationManager {
       reverseTransitionDuration: const Duration(milliseconds: 150),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
         return FadeTransition(
-          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
           child: child,
         );
       },
@@ -498,9 +498,11 @@ class NavigationManager {
   }
 
   /// The search page is born from the island: over the default 300 ms
-  /// (Motion.medium) the page is opaque halfway in, while its island
-  /// field keeps growing to full width (and shrinks back on the way out,
-  /// fading only at the end).
+  /// (Motion.medium) its island field grows to full width (and shrinks
+  /// back on the way out) while the list fades in. The page itself does
+  /// not fade: an Opacity over the whole page is a full-screen offscreen
+  /// pass every frame, on top of the list's own fade, and the growing
+  /// island already carries the move.
   static Page<void> getSearchPage({
     required Widget child,
     required GoRouterState state,
@@ -509,18 +511,8 @@ class NavigationManager {
       key: state.pageKey,
       child: child,
       reverseTransitionDuration: const Duration(milliseconds: 260),
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        return AnimatedBuilder(
-          animation: animation,
-          builder: (context, child) => Opacity(
-            opacity: Curves.easeOut.transform(
-              (animation.value * 2).clamp(0.0, 1.0),
-            ),
-            child: child,
-          ),
-          child: child,
-        );
-      },
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          child,
     );
   }
 
