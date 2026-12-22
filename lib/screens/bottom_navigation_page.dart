@@ -169,6 +169,13 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
       children: [
         _withInsets(context, bottom: _margin * 2 + dockHeight),
         Positioned(
+          left: 0,
+          width: maxDockWidth == null ? screenWidth : dockWidth + _margin * 2,
+          bottom: 0,
+          height: safeBottom + _margin + dockHeight + _BottomScrim.fade,
+          child: const _BottomScrim(),
+        ),
+        Positioned(
           left: _margin,
           width: dockWidth,
           bottom: safeBottom + _margin,
@@ -261,6 +268,14 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
         ),
         if (playing)
           const Positioned(
+            left: _margin + _railWidth,
+            right: 0,
+            bottom: 0,
+            height: _margin + MiniPlayer.playerHeight + _BottomScrim.fade,
+            child: _BottomScrim(),
+          ),
+        if (playing)
+          const Positioned(
             left: _margin * 2 + _railWidth,
             right: _margin,
             bottom: _margin,
@@ -311,6 +326,39 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
     widget.child.goBranch(
       shellIndex,
       initialLocation: shellIndex == widget.child.currentIndex,
+    );
+  }
+}
+
+/// Static gradient behind the floating dock and mini player, like
+/// Spotify and Tidal: content scrolling under them fades into the
+/// surface color instead of showing through raw. Derived from the
+/// surface, so it darkens in dark themes and fades to white in light
+/// ones, with no black band. Paint only: no blur, no listener.
+class _BottomScrim extends StatelessWidget {
+  const _BottomScrim();
+
+  /// How far above the dock the fade reaches.
+  static const fade = 40.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              surface.withValues(alpha: 0),
+              surface.withValues(alpha: 0.55),
+              surface.withValues(alpha: 0.92),
+            ],
+            stops: const [0, 0.45, 1],
+          ),
+        ),
+      ),
     );
   }
 }
