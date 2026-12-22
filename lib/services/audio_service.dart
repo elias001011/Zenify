@@ -594,7 +594,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Duration get _playedIntoCurrentSong {
     final cast = CastManager.activeSession;
     if (cast != null) {
-      if (!cast.isZenifyConnect) return cast.position.value;
+      if (!cast.isZenifyConnect) {
+        // Right after Next the receiver still reports the song before
+        // this one; its position is not how far this song has played,
+        // and restarting on it races the load still in flight.
+        final song = currentSong;
+        return song != null &&
+                cast.isPositionFor(_queueEntryIds.ensureId(song))
+            ? cast.position.value
+            : Duration.zero;
+      }
       final start = cast.connectSongStart;
       return start == null
           ? Duration.zero

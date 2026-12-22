@@ -1188,6 +1188,78 @@ void main() {
     expect(handler.currentPositionData.position, Duration.zero);
   });
 
+  test('previous right after next steps back while the receiver still '
+      'reports the song before', () async {
+    // "First" is at 0:05 on the TV when Next moves to "Second", whose
+    // load the receiver has not answered yet: the position at hand is
+    // still "First"'s. Previous then must step back to "First", not
+    // restart "Second" for being five seconds in and race the load
+    // that is still in flight.
+    offlineMode.value = false;
+    final handler = _LocalFailingHandler()..continuePlayback = true;
+    audioHandler = handler;
+    final cast = CastManager.instance;
+    final directory = await Directory.systemTemp.createTemp('zenify_cast_k1');
+    const trackId = 'dQw4w9WgXcQ';
+    await _downloadedTrack(directory, trackId);
+    Map song(String title) => {
+      'ytid': trackId,
+      'title': title,
+      'artist': 'Artist',
+      'duration': 30,
+    };
+    await handler.addPlaylistToQueue(
+      [song('First'), song('Second')],
+      replace: true,
+      startIndex: 0,
+      shuffle: false,
+    );
+    final fake = await _DlnaFake.start();
+    final releaseSecondLoad = Completer<void>();
+    fake.onAction = (action, request) async {
+      if (action == 'SetAVTransportURI' && fake.loads == 2) {
+        await releaseSecondLoad.future;
+      }
+      return false;
+    };
+    addTearDown(() async {
+      if (!releaseSecondLoad.isCompleted) releaseSecondLoad.complete();
+      await cast.disconnect();
+      await fake.close();
+      await handler.audioPlayer.dispose();
+      userOfflineSongs.value = [];
+      await directory.delete(recursive: true);
+    });
+
+    expect(await cast.connect(fake.device), CastConnectResult.connected);
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (cast.position.value != const Duration(seconds: 5) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(cast.position.value, const Duration(seconds: 5));
+
+    await handler.skipToSong(1);
+    final loadDeadline = DateTime.now().add(const Duration(seconds: 3));
+    while (fake.loads < 2 && DateTime.now().isBefore(loadDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(fake.loads, 2);
+    expect(handler.currentQueueIndex, 1);
+    // The receiver has not taken "Second" yet; its position is the
+    // one "First" left it at.
+    cast.position.value = const Duration(seconds: 5);
+
+    unawaited(handler.skipToPrevious());
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(handler.currentQueueIndex, 0);
+
+    releaseSecondLoad.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(CastManager.hasActiveSession, isTrue);
+    expect(handler.currentQueueIndex, 0);
+  });
+
   test('live media is refused before connecting to a receiver', () async {
     offlineMode.value = false;
     final handler = audioHandler = MusifyAudioHandler();
