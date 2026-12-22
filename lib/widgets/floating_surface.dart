@@ -32,7 +32,7 @@ import 'package:musify/utilities/platform_utils.dart';
 double floatingOpacity(FloatingEffect effect, {required bool dark}) =>
     switch (effect) {
       FloatingEffect.solid => 1,
-      FloatingEffect.translucent => dark ? 0.90 : 0.92,
+      FloatingEffect.translucent => dark ? 0.92 : 0.94,
       FloatingEffect.blurred => dark ? 0.52 : 0.62,
     };
 
@@ -96,7 +96,7 @@ class _FloatingSurfaceState extends State<FloatingSurface> {
     final color = colorScheme.surfaceContainer.withValues(
       alpha:
           widget.strongerTranslucentTint && effect == FloatingEffect.translucent
-          ? (dark ? 0.94 : 0.95)
+          ? (dark ? 0.95 : 0.96)
           : floatingOpacity(effect, dark: dark),
     );
     final borderRadius = widget.borderRadius;
