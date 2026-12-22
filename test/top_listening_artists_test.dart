@@ -55,6 +55,20 @@ void main() {
     expect(artists.first.songCount, 2);
   });
 
+  test('uncredited songs group by name whatever its case', () {
+    // No credited id on either song, and the credit lines differ only
+    // in case: one Anitta in the recap, not "ANITTA" beside "Anitta".
+    final artists = topListeningArtists([
+      song('a', 'ANITTA', 1800),
+      song('b', 'Anitta', 1500),
+      song('c', 'Beta', 2400),
+    ]);
+
+    expect(artists.map((a) => a.name), ['ANITTA', 'Beta']);
+    expect(artists.first.seconds, 3300);
+    expect(artists.first.songCount, 2);
+  });
+
   test('names a credited artist by the shortest credit in the group', () {
     // The most played song is a collaboration whose artist field is the
     // whole credit line; the group is the first credited artist, so the

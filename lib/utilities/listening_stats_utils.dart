@@ -454,11 +454,12 @@ List<ListeningArtist> topListeningArtists(
     final name = _readString(song['artist']).trim();
     final storedId = _readString(song['creditedArtistId']).trim();
     // A song without a credited id joins the credited group of its
-    // name; without one, it stays grouped by its name.
+    // name; without one, it stays grouped by its name, whatever its
+    // case: "ANITTA" and "Anitta" are one artist here.
     final id = storedId.isEmpty
         ? creditedIds[name.toLowerCase()] ?? ''
         : storedId;
-    final key = id.isEmpty ? (null, name) : (id, null);
+    final key = id.isEmpty ? (null, name.toLowerCase()) : (id, null);
     byArtist.putIfAbsent(key, () => []).add(song);
   }
 
