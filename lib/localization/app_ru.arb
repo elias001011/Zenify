@@ -165,6 +165,7 @@
   "name": "Имя",
   "newAnnouncement": "Опубликовано новое объявление",
   "newFolder": "Новая папка",
+  "no": "Нет",
   "noCustomPlaylists": "Собственные плейлисты еще не созданы",
   "noFolders": "Папок еще не создано",
   "noListeningStats": "Статистики прослушиваний отсутствует",
@@ -234,6 +235,7 @@
   "settings": "Настройки",
   "share": "Поделиться",
   "shareRecap": "Поделиться итогом",
+  "shareTimeMachineText": "Мой итог Zenify",
   "shuffle": "Перемешать",
   "single": "Одинарный",
   "singlesAndEps": "Одиночные & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Удалить из этого списка",
+  "yes": "Да",
   "youtubePlaylistLinkOrId": "YouTube URL или ID плейлиста"
 }

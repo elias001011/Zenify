@@ -282,6 +282,7 @@
   "navigation": "Navegação",
   "newAnnouncement": "Novo anúncio postado",
   "newFolder": "Nova pasta",
+  "no": "Não",
   "noCustomPlaylists": "Nenhuma playlist personalizada criada ainda",
   "noFolders": "Nenhuma pasta criada ainda",
   "noLibraryMatches": "Nada encontrado na sua biblioteca.",
@@ -371,8 +372,6 @@
   "zenifyConnectPairMessage": "{device} quer controlar a reprodução. Confira se o código de pareamento do outro aparelho é {code}.",
   "zenifyConnectPairOnOtherDevice": "Confira o código {code} e confirme no outro dispositivo.",
   "zenifyConnectConfirmCode": "{device} mostra o mesmo código de pareamento, {code}?",
-  "zenifyConnectAllow": "Sim",
-  "zenifyConnectDecline": "Não",
   "share": "Compartilhar",
   "shareRecap": "Compartilhar retrospectiva",
   "shareRecapText": "Minha retrospectiva do Zenify de {period}",
@@ -912,5 +911,6 @@
     }
   },
   "removeLocalFile": "Remover desta lista",
+  "yes": "Sim",
   "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube"
 }

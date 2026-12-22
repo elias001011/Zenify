@@ -165,6 +165,7 @@
   "name": "Ім'я",
   "newAnnouncement": "Опубліковано нове оголошення",
   "newFolder": "Нова тека",
+  "no": "Ні",
   "noCustomPlaylists": "Власних плейлистів ще не створено",
   "noFolders": "Теки ще не створено",
   "noListeningStats": "Статистики прослуховувань відсутня",
@@ -234,6 +235,7 @@
   "settings": "Налаштування",
   "share": "Поділитися",
   "shareRecap": "Поділитися підсумком",
+  "shareTimeMachineText": "Мій підсумок Zenify",
   "shuffle": "Перемішати",
   "single": "Одинарний",
   "singlesAndEps": "Поодинокі & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Видалити з цього списку",
+  "yes": "Так",
   "youtubePlaylistLinkOrId": "YouTube URL або ID плейлиста"
 }

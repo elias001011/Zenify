@@ -165,6 +165,7 @@
   "name": "שם",
   "newAnnouncement": "הודעה חדשה פורסמה",
   "newFolder": "תיקייה חדשה",
+  "no": "לא",
   "noCustomPlaylists": "עדיין לא נוצרו פלייליסטים מותאמים אישית",
   "noFolders": "עדיין לא נוצרו תיקיות",
   "noListeningStats": "אין עדיין נתוני האזנה",
@@ -234,6 +235,7 @@
   "settings": "הגדרות",
   "share": "שתף",
   "shareRecap": "שתף סיכום",
+  "shareTimeMachineText": "סיכום Zenify שלי",
   "shuffle": "ערבוב",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "כן",
   "youtubePlaylistLinkOrId": "קישור או מזהה של פלייליסט YouTube"
 }

@@ -165,6 +165,7 @@
   "name": "이름",
   "newAnnouncement": "새 공지가 게시되었음",
   "newFolder": "새 폴더",
+  "no": "No",
   "noCustomPlaylists": "아직 커스텀 재생목록을 만들지 않았음",
   "noFolders": "No folders created yet",
   "noListeningStats": "No listening stats yet",
@@ -234,6 +235,7 @@
   "settings": "설정",
   "share": "공유",
   "shareRecap": "Share recap",
+  "shareTimeMachineText": "My Zenify recap",
   "shuffle": "무작위 재생",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Yes",
   "youtubePlaylistLinkOrId": "유튜브 재생목록 링크 또는 ID "
 }

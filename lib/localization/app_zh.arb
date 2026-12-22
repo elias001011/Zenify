@@ -165,6 +165,7 @@
   "name": "名称",
   "newAnnouncement": "新公告已发布",
   "newFolder": "新建文件夹",
+  "no": "否",
   "noCustomPlaylists": "尚未创建自定义播放列表",
   "noFolders": "尚未创建文件夹",
   "noListeningStats": "暂无收听统计",
@@ -234,6 +235,7 @@
   "settings": "设置",
   "share": "分享",
   "shareRecap": "分享回顾",
+  "shareTimeMachineText": "我的 Zenify 回顾",
   "shuffle": "随机播放",
   "single": "单曲",
   "singlesAndEps": "单曲及细碟",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "从此列表移除",
+  "yes": "是",
   "youtubePlaylistLinkOrId": "YouTube 播放列表链接或 ID"
 }

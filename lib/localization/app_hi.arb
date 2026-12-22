@@ -165,6 +165,7 @@
   "name": "नाम",
   "newAnnouncement": "नया घोषणा पोस्ट किया गया",
   "newFolder": "New folder",
+  "no": "No",
   "noCustomPlaylists": "अभी तक कोई कस्टम प्लेलिस्ट नहीं बनाई गई",
   "noFolders": "No folders created yet",
   "noListeningStats": "No listening stats yet",
@@ -234,6 +235,7 @@
   "settings": "सेटिंग्स",
   "share": "Share",
   "shareRecap": "Share recap",
+  "shareTimeMachineText": "My Zenify recap",
   "shuffle": "Shuffle",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Yes",
   "youtubePlaylistLinkOrId": "YouTube प्लेलिस्ट लिंक या ID"
 }

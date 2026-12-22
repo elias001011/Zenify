@@ -165,6 +165,7 @@
   "name": "Nimi",
   "newAnnouncement": "Uus teadaanne postitatud",
   "newFolder": "Uus kaust",
+  "no": "Ei",
   "noCustomPlaylists": "Kohandatud esitusloendeid pole veel loodud",
   "noFolders": "Kaustu pole veel loodud",
   "noListeningStats": "Kuulamisstatistikat pole veel",
@@ -234,6 +235,7 @@
   "settings": "Seaded",
   "share": "Jaga",
   "shareRecap": "Jaga kokkuvõtet",
+  "shareTimeMachineText": "Minu Zenify kokkuvõte",
   "shuffle": "Sega",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Jah",
   "youtubePlaylistLinkOrId": "YouTube'i esitusloendi link või ID"
 }

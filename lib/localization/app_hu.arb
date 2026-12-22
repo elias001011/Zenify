@@ -165,6 +165,7 @@
   "name": "Név",
   "newAnnouncement": "Új közlemény közzétéve",
   "newFolder": "Új mappa",
+  "no": "Nem",
   "noCustomPlaylists": "Még nem készített saját lejátszási listát",
   "noFolders": "No folders created yet",
   "noListeningStats": "No listening stats yet",
@@ -234,6 +235,7 @@
   "settings": "Beállítások",
   "share": "Share",
   "shareRecap": "Share recap",
+  "shareTimeMachineText": "My Zenify recap",
   "shuffle": "Shuffle",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Igen",
   "youtubePlaylistLinkOrId": "YouTube lejátszási lista vagy azonosító"
 }

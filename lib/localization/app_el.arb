@@ -165,6 +165,7 @@
   "name": "Όνομα",
   "newAnnouncement": "Νέα ανακοίνωση δημοσιεύτηκε",
   "newFolder": "Νέος φάκελος",
+  "no": "Όχι",
   "noCustomPlaylists": "Δεν έχετε δημιουργήσει ακόμα λίστες αναπαραγωγής",
   "noFolders": "No folders created yet",
   "noListeningStats": "No listening stats yet",
@@ -234,6 +235,7 @@
   "settings": "Ρυθμίσεις",
   "share": "Share",
   "shareRecap": "Share recap",
+  "shareTimeMachineText": "My Zenify recap",
   "shuffle": "Shuffle",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Ναι",
   "youtubePlaylistLinkOrId": "YouTube playlist link or ID "
 }

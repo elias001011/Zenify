@@ -165,6 +165,7 @@
   "name": "Nazwa",
   "newAnnouncement": "Nowe ogłoszenie opublikowane",
   "newFolder": "Nowy folder",
+  "no": "Nie",
   "noCustomPlaylists": "Nie masz żadnej własnej playlisty",
   "noFolders": "Nie utworzono jeszcze folderów",
   "noListeningStats": "Nie ma jeszcze statystyk słuchania",
@@ -234,6 +235,7 @@
   "settings": "Ustawienia",
   "share": "Udostępnij",
   "shareRecap": "Udostępnij podsumowanie",
+  "shareTimeMachineText": "Moje podsumowanie w Zenify",
   "shuffle": "Odtwarzanie losowe",
   "single": "Singiel",
   "singlesAndEps": "Single i minialbumy",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Tak",
   "youtubePlaylistLinkOrId": "Link lub ID playlisty YouTube"
 }

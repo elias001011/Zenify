@@ -165,6 +165,7 @@
   "name": "Namn",
   "newAnnouncement": "Nytt meddelande publicerat",
   "newFolder": "New folder",
+  "no": "No",
   "noCustomPlaylists": "Inga anpassade spellistor har skapats än",
   "noFolders": "Inga mappar har skapats ännu",
   "noListeningStats": "Ingen lyssningsstatistik ännu",
@@ -234,6 +235,7 @@
   "settings": "Inställningar",
   "share": "Andel",
   "shareRecap": "Dela sammanfattningen",
+  "shareTimeMachineText": "Min sammanfattning Zenify",
   "shuffle": "Mixa",
   "single": "Singel",
   "singlesAndEps": "Singlar och EP:er",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Yes",
   "youtubePlaylistLinkOrId": "Länk eller ID för YouTube-spellista"
 }

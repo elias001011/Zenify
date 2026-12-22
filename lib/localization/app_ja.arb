@@ -165,6 +165,7 @@
   "name": "名前",
   "newAnnouncement": "新しいお知らせを投稿しました",
   "newFolder": "新規フォルダー",
+  "no": "いいえ",
   "noCustomPlaylists": "まだカスタムプレイリストはありません",
   "noFolders": "まだフォルダーはありません",
   "noListeningStats": "リスニング統計はまだありません",
@@ -234,6 +235,7 @@
   "settings": "設定",
   "share": "共有",
   "shareRecap": "まとめを共有",
+  "shareTimeMachineText": "My Zenifyまとめ",
   "shuffle": "シャッフル",
   "single": "Single",
   "singlesAndEps": "Singles & EPs",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "はい",
   "youtubePlaylistLinkOrId": "YouTubeプレイリストのリンクまたはID"
 }

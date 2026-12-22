@@ -165,6 +165,7 @@
   "name": "İsme göre",
   "newAnnouncement": "Yeni duyuru yayımlandı",
   "newFolder": "Yeni klasör",
+  "no": "Hayır",
   "noCustomPlaylists": "Henüz çalma listesi oluşturulmadı.",
   "noFolders": "Henüz hiç klasör oluşturulmamış",
   "noListeningStats": "Henüz dinleme istatistiği yok",
@@ -234,6 +235,7 @@
   "settings": "Ayarlar",
   "share": "Paylaş",
   "shareRecap": "Özeti Paylaş",
+  "shareTimeMachineText": "Benim Özetim",
   "shuffle": "Karıştır",
   "single": "Tekli",
   "singlesAndEps": "Tekliler ve EP'ler",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Evet",
   "youtubePlaylistLinkOrId": "YouTube listesi bağlantısı veya ID'si"
 }

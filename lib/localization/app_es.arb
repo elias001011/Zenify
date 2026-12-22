@@ -165,6 +165,7 @@
   "name": "Nombre",
   "newAnnouncement": "Nuevo anuncio publicado",
   "newFolder": "Nueva carpeta",
+  "no": "No",
   "noCustomPlaylists": "Aún no se han creado listas de reproducción personalizadas",
   "noFolders": "No hay carpetas creadas",
   "noListeningStats": "Aún no hay estadísticas de reproducción",
@@ -235,6 +236,7 @@
   "settings": "Ajustes",
   "share": "Compartir",
   "shareRecap": "Compartir resumen",
+  "shareTimeMachineText": "Mi resumen de Zenify",
   "shuffle": "Mezclar",
   "single": "Single",
   "singlesAndEps": "Signles y EPs",
@@ -523,5 +525,6 @@
   },
   "removeLocalFile": "Remove from this list",
   "castPeerTooOld": "Actualiza Zenify en el otro dispositivo",
+  "yes": "Si",
   "youtubePlaylistLinkOrId": "Enlace o ID de lista de reproducción de YouTube"
 }

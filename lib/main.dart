@@ -225,11 +225,11 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(l10n.zenifyConnectDecline),
+              child: Text(l10n.no),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(l10n.zenifyConnectAllow),
+              child: Text(l10n.yes),
             ),
           ],
         );

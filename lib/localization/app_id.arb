@@ -165,6 +165,7 @@
   "name": "Nama",
   "newAnnouncement": "Pengumuman baru saja diposting",
   "newFolder": "Folder baru",
+  "no": "Tidak",
   "noCustomPlaylists": "Belum ada daftar putar khusus yang dibuat",
   "noFolders": "Belum ada folder yang dibuat",
   "noListeningStats": "Belum ada statistik mendengarkan",
@@ -234,6 +235,7 @@
   "settings": "Pengaturan",
   "share": "Bagikan",
   "shareRecap": "Bagikan ringkasan",
+  "shareTimeMachineText": "Ringkasan Zenify Saya",
   "shuffle": "Acak",
   "single": "Singel",
   "singlesAndEps": "Singel & EP",
@@ -521,5 +523,6 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "yes": "Ya",
   "youtubePlaylistLinkOrId": "Tautan atau ID daftar putar YouTube"
 }
