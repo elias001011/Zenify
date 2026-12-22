@@ -4519,7 +4519,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         countCurrentTick: true,
         wasPlaying: audioPlayer.playing,
       );
-      await audioPlayer.seek(Duration.zero, index: 0);
+      // No index while the first clip plays: on the desktop naming it
+      // reloads the entry in mpv and the bar flashes the old position.
+      await audioPlayer.seek(
+        Duration.zero,
+        index: audioPlayer.currentIndex == 0 ? null : 0,
+      );
       if (transition != _songTransitionCounter) return;
       final song = currentSong;
       if (song != null) {

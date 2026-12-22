@@ -286,6 +286,24 @@ void main() {
     },
   );
 
+  test('restarting the playing song seeks without naming its index', () async {
+    // On the desktop an index in the seek jumps mpv to that playlist
+    // entry and reloads it, even the one playing, and the bar flashes
+    // the old position while it does. Restarting the first clip names
+    // no index, like a seek inside the playing clip.
+    await startSong(1);
+    await at(30);
+    platform.seeks.clear();
+
+    await handler.skipToPrevious();
+    await settle();
+
+    expect(handler.currentQueueIndex, 1);
+    expect(platform.seeks, hasLength(1));
+    expect(platform.seeks.single.position, Duration.zero);
+    expect(platform.seeks.single.index, isNull);
+  });
+
   test(
     'previous while the next song loads goes back to the one playing',
     () async {
@@ -545,7 +563,9 @@ void main() {
       await handler.skipToPrevious();
       await settle();
       expect(handler.currentQueueIndex, 1);
-      expect(platform.seeks.last.index, 0);
+      // Already in the first clip, so the restart names no index: on
+      // the desktop naming it would reload the entry in mpv.
+      expect(platform.seeks.last.index, isNull);
       expect(platform.seeks.last.position, Duration.zero);
     });
 
@@ -629,8 +649,34 @@ void main() {
     test('playing a clipped song again starts at its first clip', () async {
       await startSong(0);
       // The player is in the second SponsorBlock clip of the song.
+      const item = MediaItem(
+        id: 'entry-aaa',
+        title: 'Song aaa',
+        extras: {'ytid': 'aaa'},
+      );
+      final child = AudioSource.uri(
+        Uri.parse('http://127.0.0.1/aaa.mp3'),
+        tag: item,
+      );
+      await handler.audioPlayer.setAudioSources(
+        [
+          ClippingAudioSource(
+            child: child,
+            end: const Duration(seconds: 60),
+            tag: item,
+          ),
+          ClippingAudioSource(
+            child: child,
+            start: const Duration(seconds: 90),
+            tag: item,
+          ),
+        ],
+        initialIndex: 1,
+        initialPosition: const Duration(seconds: 30),
+      );
       platform.emit(_s(30), currentIndex: 1);
       await settle();
+      expect(handler.audioPlayer.currentIndex, 1);
       platform.seeks.clear();
 
       await handler.playAgain();
