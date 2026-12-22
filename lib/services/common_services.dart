@@ -131,7 +131,7 @@ void reloadSongLibraryStateFromStorage() {
 // Timeouts and durations used across manifest fetching and cache validation.
 const Duration _manifestTimeout = Duration(seconds: 30);
 const Duration _cacheValidationDuration = Duration(hours: 1);
-const Duration _urlValidationTimeout = Duration(seconds: 5);
+const Duration _urlValidationTimeout = Duration(seconds: 3);
 const Duration _urlExpiryMargin = Duration(minutes: 1);
 
 // Suffix of the cache entry holding the headers that belong to a cached URL.
