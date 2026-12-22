@@ -220,7 +220,16 @@ class ZenifyConnectCastSession extends CastSession with WidgetsBindingObserver {
   }
 
   Future<void> _openWebSocket({required bool allowReplacePair}) async {
-    final link = await _openLink(allowReplacePair: allowReplacePair);
+    final ZenifyConnectLink link;
+    try {
+      link = await _openLink(allowReplacePair: allowReplacePair);
+    } on ZenifyConnectException catch (error) {
+      // Stopped while the handshake was opening: the link claimed no
+      // owner, and a cancelled connect ends quietly, as it did when
+      // the handshake finished after the disconnect.
+      if (_closed && error.code == 'disabled') return;
+      rethrow;
+    }
     if (_closed) {
       // The handshake claimed the outgoing owner after disconnect()
       // already released it; release again or it stays stuck.
