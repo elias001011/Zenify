@@ -20,6 +20,7 @@
  */
 
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/constants/motion.dart';
 
 typedef SortTypeToStringConverter<T> = String Function(T type);
 typedef OnSortTypeSelected<T> = void Function(T type);
@@ -50,29 +51,53 @@ class SortChips<T extends Enum> extends StatelessWidget {
           final isSelected = currentSortType == type;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: FilterChip(
-              selected: isSelected,
-              showCheckmark: false,
-              label: Text(
-                sortTypeToString(type),
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                  color: isSelected
-                      ? colorScheme.onSecondaryContainer
-                      : colorScheme.onSurfaceVariant,
-                ),
-              ),
-              backgroundColor: colorScheme.surfaceContainerHigh,
-              selectedColor: colorScheme.secondaryContainer,
-              side: BorderSide.none,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              onSelected: (_) {
-                if (currentSortType == type) return;
-                onSelected(type);
+            // The chip's own selection fade cannot be used with a custom
+            // backgroundColor/selectedColor pair: once deselected, its
+            // selected end resolves to null, so the chip fades in from
+            // transparent and the dark page flashes through. Crossfade the
+            // two opaque colors here instead and hand the chip one color.
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: isSelected ? 1.0 : 0.0),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : Motion.short,
+              curve: Motion.curve,
+              builder: (context, t, _) {
+                return FilterChip(
+                  selected: isSelected,
+                  showCheckmark: false,
+                  label: Text(
+                    sortTypeToString(type),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: Color.lerp(
+                        colorScheme.onSurfaceVariant,
+                        colorScheme.onSecondaryContainer,
+                        t,
+                      ),
+                    ),
+                  ),
+                  color: WidgetStatePropertyAll(
+                    Color.lerp(
+                      colorScheme.surfaceContainerHigh,
+                      colorScheme.secondaryContainer,
+                      t,
+                    ),
+                  ),
+                  side: BorderSide.none,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  onSelected: (_) {
+                    if (currentSortType == type) return;
+                    onSelected(type);
+                  },
+                );
               },
             ),
           );
