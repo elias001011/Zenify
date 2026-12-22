@@ -584,11 +584,13 @@ class _SearchPageState extends State<SearchPage> {
             // Only for a finished search: not while suggestions are shown.
             if (_mix case final mix? when !_editingQuery)
               IntentMixCard(key: ValueKey('mix_${mix.cacheKey}'), mix: mix),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: (_editingQuery || !_hasSubmittedSearch)
-                  ? _buildQueryChoices()
-                  : _buildSearchResults(context),
+            _ListEntranceFade(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: (_editingQuery || !_hasSubmittedSearch)
+                    ? _buildQueryChoices()
+                    : _buildSearchResults(context),
+              ),
             ),
             const MiniPlayerBottomSpace(),
           ],
@@ -912,6 +914,33 @@ class _SearchPageState extends State<SearchPage> {
           },
         );
       },
+    );
+  }
+}
+
+/// The history/results list fades in over the last part of the route, as
+/// the island finishes growing; on the way out it goes first. A page
+/// already at rest (the search tab) shows it at once.
+class _ListEntranceFade extends StatelessWidget {
+  const _ListEntranceFade({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null) return child;
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) => Opacity(
+        opacity: const Interval(
+          0.3,
+          1,
+          curve: Curves.easeOut,
+        ).transform(animation.value.clamp(0.0, 1.0)),
+        child: child,
+      ),
+      child: child,
     );
   }
 }

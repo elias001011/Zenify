@@ -249,7 +249,7 @@ class NavigationManager {
           GoRoute(
             path: searchPath,
             pageBuilder: (context, GoRouterState state) {
-              return getPage(
+              return getSearchPage(
                 child: ValueListenableBuilder<bool>(
                   valueListenable: offlineMode,
                   builder: (context, isOffline, _) {
@@ -491,6 +491,33 @@ class NavigationManager {
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
         return FadeTransition(
           opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: child,
+        );
+      },
+    );
+  }
+
+  /// The search page is born from the island: over the default 300 ms
+  /// (Motion.medium) the page is opaque halfway in, while its island
+  /// field keeps growing to full width (and shrinks back on the way out,
+  /// fading only at the end).
+  static Page<void> getSearchPage({
+    required Widget child,
+    required GoRouterState state,
+  }) {
+    return CustomTransitionPage<void>(
+      key: state.pageKey,
+      child: child,
+      reverseTransitionDuration: const Duration(milliseconds: 260),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, child) => Opacity(
+            opacity: Curves.easeOut.transform(
+              (animation.value * 2).clamp(0.0, 1.0),
+            ),
+            child: child,
+          ),
           child: child,
         );
       },
