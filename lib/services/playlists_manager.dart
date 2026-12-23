@@ -974,9 +974,7 @@ String movePlaylistToFolder(
   BuildContext context,
 ) {
   try {
-    // A copy handed over by a search or the offline section may be older
-    // than the stored playlist: move what is stored, so songs added since
-    // the download are not lost with the copy.
+    // Move the stored playlist, not a possibly stale copy.
     if (playlist['source'] == 'user-created') {
       playlist =
           _findCustomPlaylist(playlist['ytid']?.toString() ?? '')?.playlist ??

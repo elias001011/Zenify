@@ -675,8 +675,7 @@ Future<Map<String, dynamic>?> _getArtistCatalogFromProfile(
     }
 
     final artistPlaylist = artistPlaylistData(artist, songs: catalog.songs);
-    // A catalog with releases missing is shown this time but not kept: kept,
-    // it would stand in for the whole one for as long as the cache lasts.
+    // Don't cache a partial catalog; it would stand in for the whole one.
     if (catalog.isComplete) {
       // A refresh may immediately read this key to update another view. Finish
       // the local write before exposing the new catalog so stale data cannot
