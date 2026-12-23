@@ -599,8 +599,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         // this one; its position is not how far this song has played,
         // and restarting on it races the load still in flight.
         final song = currentSong;
-        return song != null &&
-                cast.isPositionFor(_queueEntryIds.ensureId(song))
+        return song != null && cast.isPositionFor(_queueEntryIds.ensureId(song))
             ? cast.position.value
             : Duration.zero;
       }
@@ -882,9 +881,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       (playNextSongAutomatically.value || _queueKeepsGoing);
   bool _queueKeepsGoing = false;
 
+  /// With the queue repeating, previous on the first song wraps to the
+  /// last one, as next on the last wraps to the first.
+  bool get _wrapsToLastSong =>
+      _playbackRepeatMode == AudioServiceRepeatMode.all &&
+      _queueList.length > 1;
+
   bool get hasPrevious => _playsRadio
       ? _canSkipRadio
-      : _currentQueueIndex > 0 || _historyList.isNotEmpty;
+      : _currentQueueIndex > 0 || _historyList.isNotEmpty || _wrapsToLastSong;
 
   /// Previous also restarts the first song, so the system controls enable
   /// it wherever the app button does.
@@ -3585,9 +3590,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         final target = _seekInSequence(audioPlayer.sequence, position);
         await audioPlayer.seek(
           target.position ?? position,
-          index: target.index == audioPlayer.currentIndex
-              ? null
-              : target.index,
+          index: target.index == audioPlayer.currentIndex ? null : target.index,
         );
         await persistPlaybackState();
       } else {
@@ -4471,6 +4474,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _currentLoadingTransitionId = -1;
         _updateQueueMediaItems();
         await _playFromQueue(0, playWhenReady: playWhenReady);
+      } else if (_wrapsToLastSong) {
+        await _playFromQueue(
+          _queueList.length - 1,
+          playWhenReady: playWhenReady,
+        );
       }
 
       _cleanupOldPreloadedSongs();

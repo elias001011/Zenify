@@ -304,6 +304,62 @@ void main() {
     expect(platform.seeks.single.index, isNull);
   });
 
+  group('previous on the first song of a repeating queue', () {
+    test('wraps to the last song, as next wraps to the first', () async {
+      repeatNotifier.value = AudioServiceRepeatMode.all;
+      await startSong(0);
+      await at(1);
+
+      await handler.skipToPrevious();
+      await settle();
+
+      expect(handler.currentQueueIndex, 2);
+      expect(handler.currentSong?['ytid'], 'ccc');
+    });
+
+    test('past the restart threshold it still restarts', () async {
+      repeatNotifier.value = AudioServiceRepeatMode.all;
+      await startSong(0);
+      await at(30);
+
+      await handler.skipToPrevious();
+      await settle();
+
+      expect(handler.currentQueueIndex, 0);
+      expect(handler.currentSong?['ytid'], 'aaa');
+    });
+
+    test('without repeat it restarts, there is nowhere to wrap to', () async {
+      await startSong(0);
+      await at(1);
+
+      await handler.skipToPrevious();
+      await settle();
+
+      expect(handler.currentQueueIndex, 0);
+      expect(handler.currentSong?['ytid'], 'aaa');
+    });
+
+    test('the history still wins over wrapping', () async {
+      repeatNotifier.value = AudioServiceRepeatMode.all;
+      await startSong(0);
+      await at(60);
+      platform.emit(_s(60), state: ProcessingStateMessage.completed);
+      await settle();
+      await startSong(0);
+      await at(1);
+
+      await handler.skipToPrevious();
+      await settle();
+
+      // The song that finished comes back from the history, inserted at
+      // the front, instead of wrapping to the last of the queue.
+      expect(handler.queue.value, hasLength(4));
+      expect(handler.currentQueueIndex, 0);
+      expect(handler.currentSong?['ytid'], 'aaa');
+    });
+  });
+
   test(
     'previous while the next song loads goes back to the one playing',
     () async {
@@ -530,22 +586,19 @@ void main() {
           Uri.parse('http://127.0.0.1/bbb.mp3'),
           tag: item,
         );
-        await handler.audioPlayer.setAudioSources(
-          [
-            ClippingAudioSource(
-              child: child,
-              start: const Duration(seconds: 10),
-              end: const Duration(seconds: 60),
-              tag: item,
-            ),
-            ClippingAudioSource(
-              child: child,
-              start: const Duration(seconds: 90),
-              tag: item,
-            ),
-          ],
-          initialPosition: clipPosition,
-        );
+        await handler.audioPlayer.setAudioSources([
+          ClippingAudioSource(
+            child: child,
+            start: const Duration(seconds: 10),
+            end: const Duration(seconds: 60),
+            tag: item,
+          ),
+          ClippingAudioSource(
+            child: child,
+            start: const Duration(seconds: 90),
+            tag: item,
+          ),
+        ], initialPosition: clipPosition);
         platform.emit(clipPosition);
         await settle();
       }
