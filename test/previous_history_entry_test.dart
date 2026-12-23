@@ -340,24 +340,27 @@ void main() {
       expect(handler.currentSong?['ytid'], 'aaa');
     });
 
-    test('the history still wins over wrapping', () async {
-      repeatNotifier.value = AudioServiceRepeatMode.all;
-      await startSong(0);
-      await at(60);
-      platform.emit(_s(60), state: ProcessingStateMessage.completed);
-      await settle();
-      await startSong(0);
-      await at(1);
+    test(
+      'wrapping wins over the history, so the queue does not grow',
+      () async {
+        repeatNotifier.value = AudioServiceRepeatMode.all;
+        await startSong(0);
+        await at(60);
+        platform.emit(_s(60), state: ProcessingStateMessage.completed);
+        await settle();
+        await startSong(0);
+        await at(1);
 
-      await handler.skipToPrevious();
-      await settle();
+        await handler.skipToPrevious();
+        await settle();
 
-      // The song that finished comes back from the history, inserted at
-      // the front, instead of wrapping to the last of the queue.
-      expect(handler.queue.value, hasLength(4));
-      expect(handler.currentQueueIndex, 0);
-      expect(handler.currentSong?['ytid'], 'aaa');
-    });
+        // The last song is already in the queue; taking it from the
+        // history would paste a copy at the front on every press.
+        expect(handler.queue.value, hasLength(3));
+        expect(handler.currentQueueIndex, 2);
+        expect(handler.currentSong?['ytid'], 'ccc');
+      },
+    );
   });
 
   test(

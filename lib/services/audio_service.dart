@@ -4466,6 +4466,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _currentQueueIndex - 1,
           playWhenReady: playWhenReady,
         );
+      } else if (_wrapsToLastSong) {
+        // Wrap before the history: the last song is already in the
+        // queue, and taking it from the history pastes a copy of it
+        // at the front on every press.
+        await _playFromQueue(
+          _queueList.length - 1,
+          playWhenReady: playWhenReady,
+        );
       } else if (_historyList.isNotEmpty) {
         final lastSong = _queueEntryIds.createSong(_historyList.removeAt(0));
         _queueList.insert(0, lastSong);
@@ -4474,11 +4482,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _currentLoadingTransitionId = -1;
         _updateQueueMediaItems();
         await _playFromQueue(0, playWhenReady: playWhenReady);
-      } else if (_wrapsToLastSong) {
-        await _playFromQueue(
-          _queueList.length - 1,
-          playWhenReady: playWhenReady,
-        );
       }
 
       _cleanupOldPreloadedSongs();
