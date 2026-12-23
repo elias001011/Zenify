@@ -170,8 +170,10 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
       children: [
         _withInsets(context, bottom: _margin * 2 + dockHeight),
         Positioned(
+          // The whole width even with a narrow dock: ended beside it, the
+          // fade would cut the content in a hard line there.
           left: 0,
-          width: maxDockWidth == null ? screenWidth : dockWidth + _margin * 2,
+          right: 0,
           bottom: 0,
           height: safeBottom + _margin + dockHeight + _BottomScrim.fade,
           child: const _BottomScrim(),
