@@ -44,7 +44,6 @@ import 'package:musify/utilities/playlist_dialogs.dart';
 import 'package:musify/utilities/playlist_utils.dart';
 import 'package:musify/widgets/artwork_glow.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
-import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/music_list_surface.dart';
@@ -452,7 +451,7 @@ class _LibraryPageState extends State<LibraryPage> {
                         children: [
                           IconButton(
                             padding: const EdgeInsets.symmetric(horizontal: 2),
-                            onPressed: _showCreateFolderDialog,
+                            onPressed: () => showCreateFolderDialog(context),
                             icon: Icon(
                               FluentIcons.folder_add_24_regular,
                               color: colorScheme.onSurfaceVariant,
@@ -898,58 +897,6 @@ class _LibraryPageState extends State<LibraryPage> {
             unawaited(offlinePlaylistService.removeOfflinePlaylist(playlistId));
           }
         },
-      );
-    },
-  );
-
-  void _showCreateFolderDialog() => showDialog(
-    context: context,
-    builder: (BuildContext context) {
-      var folderName = '';
-      final colorScheme = Theme.of(context).colorScheme;
-
-      return AlertDialog(
-        icon: const DialogIconHeader(icon: FluentIcons.folder_add_24_regular),
-        title: Text(
-          context.l10n!.createFolder,
-          style: TextStyle(
-            color: colorScheme.onSurface,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        content: TextField(
-          decoration: InputDecoration(
-            labelText: context.l10n!.folderName,
-            hintText: context.l10n!.newFolder,
-            prefixIcon: Icon(
-              FluentIcons.folder_20_regular,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            filled: true,
-            fillColor: colorScheme.surfaceContainerLow,
-          ),
-          onChanged: (value) {
-            folderName = value;
-          },
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: <Widget>[
-          const DialogCancel(style: DialogCancelStyle.outlined),
-          FilledButton.icon(
-            onPressed: () {
-              if (folderName.trim().isNotEmpty) {
-                final result = createPlaylistFolder(folderName.trim(), context);
-                showToast(context, result);
-              } else {
-                showToast(context, context.l10n!.enterFolderName);
-              }
-              Navigator.pop(context);
-            },
-            icon: const Icon(FluentIcons.add_20_regular),
-            label: Text(context.l10n!.create),
-          ),
-        ],
       );
     },
   );

@@ -363,6 +363,79 @@ void showCreatePlaylistDialog(
   );
 }
 
+/// The dialog to create a folder. With [playlistToMove], the playlist goes
+/// into the new folder, as a song goes into a playlist created from its list.
+void showCreateFolderDialog(BuildContext context, {Map? playlistToMove}) {
+  showDialog(
+    context: context,
+    builder: (BuildContext context) {
+      var folderName = '';
+      final colorScheme = Theme.of(context).colorScheme;
+
+      return AlertDialog(
+        icon: const DialogIconHeader(icon: FluentIcons.folder_add_24_regular),
+        title: Text(
+          context.l10n!.createFolder,
+          style: TextStyle(
+            color: colorScheme.onSurface,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: TextField(
+          decoration: InputDecoration(
+            labelText: context.l10n!.folderName,
+            hintText: context.l10n!.newFolder,
+            prefixIcon: Icon(
+              FluentIcons.folder_20_regular,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            filled: true,
+            fillColor: colorScheme.surfaceContainerLow,
+          ),
+          onChanged: (value) {
+            folderName = value;
+          },
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: <Widget>[
+          const DialogCancel(style: DialogCancelStyle.outlined),
+          FilledButton.icon(
+            onPressed: () {
+              if (folderName.trim().isNotEmpty) {
+                final knownIds = userPlaylistFolders.value
+                    .map((folder) => folder['id'])
+                    .toSet();
+                final result = createPlaylistFolder(folderName.trim(), context);
+                final created = userPlaylistFolders.value
+                    .where((folder) => !knownIds.contains(folder['id']))
+                    .firstOrNull;
+                if (playlistToMove != null && created != null) {
+                  showToast(
+                    context,
+                    movePlaylistToFolder(
+                      playlistToMove,
+                      created['id'],
+                      context,
+                    ),
+                  );
+                } else {
+                  showToast(context, result);
+                }
+              } else {
+                showToast(context, context.l10n!.enterFolderName);
+              }
+              Navigator.pop(context);
+            },
+            icon: const Icon(FluentIcons.add_20_regular),
+            label: Text(context.l10n!.create),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 /// [song] when it can be liked: a song with an id that is not a local file.
 Map? _likableSong(dynamic song) {
   if (song is! Map) return null;

@@ -469,27 +469,16 @@ class PlaylistBar extends StatelessWidget {
               },
             ),
           ),
-          actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          actionsAlignment: MainAxisAlignment.end,
           actions: [
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  side: BorderSide(color: colorScheme.outline),
-                ),
-                child: Text(
-                  context.l10n!.cancel,
-                  style: TextStyle(
-                    color: colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+            const DialogCancel(),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                showCreateFolderDialog(context, playlistToMove: playlistData);
+              },
+              icon: const Icon(FluentIcons.add_24_regular, size: 18),
+              label: Text(context.l10n!.createFolder),
             ),
           ],
         );
