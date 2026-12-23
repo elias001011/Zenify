@@ -49,6 +49,7 @@ import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/platform_utils.dart';
+import 'package:musify/widgets/floating_island.dart' show IslandHidden;
 import 'package:musify/widgets/offline_search_placeholder.dart';
 
 class NavigationManager {
@@ -317,9 +318,11 @@ class NavigationManager {
               GoRoute(
                 path: 'license',
                 pageBuilder: (context, state) => _pushPage(
-                  child: const LicensePage(
-                    applicationName: appName,
-                    applicationVersion: appVersion,
+                  child: const IslandHidden(
+                    child: LicensePage(
+                      applicationName: appName,
+                      applicationVersion: appVersion,
+                    ),
                   ),
                   state: state,
                 ),
@@ -497,12 +500,11 @@ class NavigationManager {
     );
   }
 
-  /// The search page is born from the island: over the default 300 ms
-  /// (Motion.medium) its island field grows to full width (and shrinks
-  /// back on the way out) while the list fades in. The page itself does
-  /// not fade: an Opacity over the whole page is a full-screen offscreen
-  /// pass every frame, on top of the list's own fade, and the growing
-  /// island already carries the move.
+  /// The search page is born from the island, which grows into its field
+  /// (and shrinks back on the way out) while the list fades in. The page
+  /// itself does not fade: an Opacity over the whole page is a full-screen
+  /// offscreen pass every frame, on top of the list's own fade, and the
+  /// growing island already carries the move.
   static Page<void> getSearchPage({
     required Widget child,
     required GoRouterState state,
@@ -510,7 +512,8 @@ class NavigationManager {
     return CustomTransitionPage<void>(
       key: state.pageKey,
       child: child,
-      reverseTransitionDuration: const Duration(milliseconds: 260),
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
           child,
     );

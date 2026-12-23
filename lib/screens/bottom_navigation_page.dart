@@ -32,6 +32,7 @@ import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart' show ToastInset;
 import 'package:musify/widgets/app_logo.dart';
 import 'package:musify/widgets/click_detector.dart';
+import 'package:musify/widgets/floating_island.dart' show IslandHost;
 import 'package:musify/widgets/floating_surface.dart';
 import 'package:musify/widgets/mini_player.dart';
 
@@ -137,7 +138,7 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
           left: media.padding.left + left,
         ),
       ),
-      child: KeyedSubtree(key: _contentKey, child: widget.child),
+      child: IslandHost(key: _contentKey, child: widget.child),
     );
   }
 

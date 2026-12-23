@@ -910,9 +910,9 @@ class _SearchPageState extends State<SearchPage> {
   }
 }
 
-/// The history/results list fades in over the last part of the route, as
-/// the island finishes growing; on the way out it goes first. A page
-/// already at rest (the search tab) shows it at once.
+/// The history/results list fades in with the route, as the island grows;
+/// on the way out it goes first. A page already at rest (the search tab)
+/// shows it at once.
 class _ListEntranceFade extends StatelessWidget {
   const _ListEntranceFade({required this.child});
 
@@ -924,7 +924,7 @@ class _ListEntranceFade extends StatelessWidget {
     if (animation == null) return child;
     return FadeTransition(
       opacity: animation.drive(
-        CurveTween(curve: const Interval(0.3, 1, curve: Curves.easeOut)),
+        CurveTween(curve: const Interval(0.1, 0.8, curve: Curves.easeOut)),
       ),
       child: child,
     );

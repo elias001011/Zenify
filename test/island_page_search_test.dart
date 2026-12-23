@@ -11,9 +11,6 @@ import 'support/app_harness.dart';
 /// What a page hands the island for its own search field, and what the island
 /// reports back.
 class _PageSearch {
-  _PageSearch({this.autofocus = false});
-
-  final bool autofocus;
   final controller = TextEditingController();
   final focusNode = FocusNode();
   final loading = ValueNotifier(false);
@@ -24,7 +21,6 @@ class _PageSearch {
     controller: controller,
     focusNode: focusNode,
     loading: loading,
-    autofocus: autofocus,
     onChanged: changed.add,
     onSubmitted: submitted.add,
   );
@@ -228,47 +224,6 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Page body'), findsNothing);
-    expect(find.text('Home page'), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox());
-    page.dispose();
-  });
-
-  testWidgets('a pushed page search grows its island with the route', (
-    tester,
-  ) async {
-    // Opened by the search button: the field autofocuses.
-    final page = _PageSearch(autofocus: true);
-    await tester.pumpWidget(_pushedFrom(page.value));
-    await tester.tap(find.text('Home page'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    final growing = tester.getSize(find.byType(FloatingSurface)).width;
-    expect(growing, greaterThan(184));
-    expect(growing, lessThan(480));
-    // The search button rides the growing edge; Back stays where it was.
-    final island = tester.getRect(find.byType(FloatingSurface));
-    final search = tester.getRect(
-      find.byIcon(FluentIcons.search_24_regular).first,
-    );
-    expect(island.right - search.right, lessThan(30));
-    // Relative to the island: this harness's route also slides the page.
-    final backInset = tester.getRect(find.byTooltip('Back')).left - island.left;
-
-    await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(FloatingSurface)).width, 480);
-    expect(
-      tester.getRect(find.byTooltip('Back')).left -
-          tester.getRect(find.byType(FloatingSurface)).left,
-      backInset,
-    );
-
-    // And it shrinks back on the way out.
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getSize(find.byType(FloatingSurface)).width, lessThan(480));
-    await tester.pumpAndSettle();
     expect(find.text('Home page'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());

@@ -27,14 +27,136 @@ import 'package:musify/constants/motion.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/widgets/floating_surface.dart';
 import 'package:musify/widgets/spinner.dart';
 
 const double _islandHeight = 44;
 const double _islandMargin = FloatingSurface.edgeMargin;
 
-/// About the width of the title island a page search grows out of.
-const double _islandCompactWidth = 184;
+/// How wide the island is as a search field, room allowing.
+const double _fieldWidth = 480;
+
+/// How long the island takes to grow or shrink: as long as pages take to come
+/// in, so both settle together.
+const _resizeDuration = Duration(milliseconds: 220);
+
+/// The one island over the pages of [child], as the dock is one: the page in
+/// front fills it, and it changes shape between pages instead of each page
+/// bringing its own. An [IslandScaffold] with no host above it (outside the
+/// tabs) still shows its own.
+class IslandHost extends StatefulWidget {
+  const IslandHost({super.key, required this.child});
+
+  final Widget child;
+
+  static _IslandHostState? _of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_IslandHostScope>()?.host;
+
+  @override
+  State<IslandHost> createState() => _IslandHostState();
+}
+
+class _IslandHostScope extends InheritedWidget {
+  const _IslandHostScope({required this.host, required super.child});
+
+  final _IslandHostState host;
+
+  @override
+  bool updateShouldNotify(_IslandHostScope oldWidget) => host != oldWidget.host;
+}
+
+class _IslandHostState extends State<IslandHost> {
+  /// The page in front in each tab. It stays the one under a menu or a sheet,
+  /// which are routes of the tab too.
+  final _fronts = <NavigatorState, BuildContext>{};
+  BuildContext? _page;
+  Widget? _island;
+
+  /// Called by [page] each time it builds, which it also does when it comes
+  /// to the front or leaves it: it reads its route and its tab's
+  /// [TickerMode] (off in the tabs not shown) here, so nothing else has to
+  /// watch the navigation.
+  void _show(BuildContext page, Widget? island) {
+    final navigator = Navigator.of(page);
+    final shown = TickerMode.valuesOf(page).enabled;
+    if (ModalRoute.isCurrentOf(page) ?? true) _fronts[navigator] = page;
+    if (!shown || _fronts[navigator] != page) return;
+    _afterBuild(() {
+      _page = page;
+      _island = island;
+    });
+  }
+
+  void _leave(BuildContext page) {
+    _fronts.removeWhere((_, front) => front == page);
+    if (_page != page) return;
+    // Unless the page that takes its place has filled the island by then.
+    _afterBuild(() {
+      if (_page == page) _page = _island = null;
+    });
+  }
+
+  void _afterBuild(VoidCallback change) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(change);
+      });
+
+  @override
+  Widget build(BuildContext context) => _IslandHostScope(
+    host: this,
+    child: Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: _IslandLayer(
+            // Pages all fill the same island; only one with none fades it.
+            child: AnimatedSwitcher(
+              duration: Motion.short,
+              layoutBuilder: (current, previous) =>
+                  Stack(children: [...previous, ?current]),
+              child: _island ?? const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A page of the tabs with an app bar of its own: no island over it.
+class IslandHidden extends StatelessWidget {
+  const IslandHidden({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    IslandHost._of(context)?._show(context, null);
+    return child;
+  }
+}
+
+/// Where the island floats: below the status bar, beside the desktop rail.
+/// Its own layer and layout, so a resizing island never touches the page.
+class _IslandLayer extends StatelessWidget {
+  const _IslandLayer({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: Padding(
+      padding: EdgeInsets.only(
+        top: MediaQuery.viewPaddingOf(context).top + _islandMargin,
+        left: MediaQuery.paddingOf(context).left + _islandMargin,
+        right: _islandMargin,
+      ),
+      child: Align(alignment: Alignment.topLeft, child: child),
+    ),
+  );
+}
 
 /// The search field of a page that is, above all, a search: the island shows
 /// it all the time, bound to the page's own [controller] and [focusNode], in
@@ -194,9 +316,7 @@ class _IslandScaffoldState extends State<IslandScaffold> {
               ),
             ),
           ),
-          Positioned(
-            top: media.viewPadding.top + _islandMargin,
-            left: left + _islandMargin,
+          Positioned.fill(
             child: _Island(
               title: widget.title,
               titleShown: _titleShown,
@@ -205,7 +325,6 @@ class _IslandScaffoldState extends State<IslandScaffold> {
               onFilter: widget.onFilter,
               globalSearch: widget.globalSearch,
               pageSearch: widget.pageSearch,
-              maxWidth: media.size.width - left - _islandMargin * 2,
             ),
           ),
         ],
@@ -214,6 +333,8 @@ class _IslandScaffoldState extends State<IslandScaffold> {
   }
 }
 
+/// What a page puts in the island, and the state of its filter. It hands the
+/// island to the [IslandHost] above, or shows it itself without one.
 class _Island extends StatefulWidget {
   const _Island({
     required this.title,
@@ -223,7 +344,6 @@ class _Island extends StatefulWidget {
     required this.onFilter,
     required this.globalSearch,
     required this.pageSearch,
-    required this.maxWidth,
   });
 
   final String title;
@@ -233,60 +353,35 @@ class _Island extends StatefulWidget {
   final ValueChanged<String>? onFilter;
   final bool globalSearch;
   final IslandPageSearch? pageSearch;
-  final double maxWidth;
 
   @override
   State<_Island> createState() => _IslandState();
 }
 
-class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
-  static const _searchWidth = 480.0;
-
+class _IslandState extends State<_Island> {
   final _ownController = TextEditingController();
   final _ownFocusNode = FocusNode();
   bool _searching = false;
+  _IslandHostState? _host;
 
-  /// The bar's width as last laid out: the field grows out of exactly the
-  /// island it replaces, and shrinks back into it.
-  final _barKey = GlobalKey();
-  double? _barWidth;
+  /// Whether the search button opens the search page, which needs a network.
+  bool get _usesOnlineSearch =>
+      widget.pageSearch == null &&
+      widget.onFilter == null &&
+      widget.globalSearch;
 
-  static bool _usesOnlineSearch(_Island island) =>
-      island.pageSearch == null &&
-      island.onFilter == null &&
-      island.globalSearch;
-
-  // 1 with the field shown.
-  late final _field = AnimationController(
-    vsync: this,
-    duration: Motion.medium,
-    value: widget.pageSearch != null ? 1 : 0,
-  )..addStatusListener((_) => setState(() {}));
-  late final _fieldCurve = CurvedAnimation(
-    parent: _field,
-    curve: Motion.curve,
-    reverseCurve: Motion.curve.flipped,
-  );
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pageSearch?.autofocus ?? false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusWhenGrown());
+    }
+  }
 
   @override
   void didUpdateWidget(_Island oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_usesOnlineSearch(oldWidget) != _usesOnlineSearch(widget)) {
-      if (_usesOnlineSearch(widget)) {
-        offlineMode.addListener(_onOfflineChanged);
-      } else {
-        offlineMode.removeListener(_onOfflineChanged);
-      }
-    }
-    // A page search arriving or leaving shows or hides the field.
-    final had = oldWidget.pageSearch != null;
-    final has = widget.pageSearch != null;
-    if (has && !had) {
-      _searching = false;
-      _field.forward();
-    } else if (!has && had && !_searching) {
-      _field.reverse();
-    }
+    if (widget.pageSearch != null) _searching = false;
   }
 
   // A page search brings its own, which the page owns.
@@ -296,37 +391,47 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    if (_usesOnlineSearch(widget))
-      offlineMode.removeListener(_onOfflineChanged);
-    _fieldCurve.dispose();
-    _field.dispose();
+    _host?._leave(context);
     _ownController.dispose();
     _ownFocusNode.dispose();
     super.dispose();
   }
 
+  /// On phones the keyboard rises after the island has grown, not on top of
+  /// it.
+  void _focusWhenGrown() {
+    if (!mounted) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (!isMobilePlatform || animation == null || animation.isCompleted) {
+      _focusNode.requestFocus();
+      return;
+    }
+    // Once: it takes itself off when the transition ends, either way.
+    void onEnd(AnimationStatus status) {
+      if (status.isAnimating) return;
+      animation.removeStatusListener(onEnd);
+      if (status.isCompleted && mounted) _focusNode.requestFocus();
+    }
+
+    animation.addStatusListener(onEnd);
+  }
+
   void _openSearch() {
     // The global search is its own page, history included; the island
     // field is only for filtering this page.
-    if (_usesOnlineSearch(widget)) {
+    if (_usesOnlineSearch) {
       openSearch();
       return;
     }
     setState(() => _searching = true);
-    _field.forward();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _searching) _ownFocusNode.requestFocus();
-    });
+    _ownFocusNode.requestFocus();
   }
 
   void _closeSearch() {
     _controller.clear();
     widget.onFilter?.call('');
     setState(() => _searching = false);
-    if (widget.pageSearch == null) {
-      _ownFocusNode.unfocus();
-      _field.reverse();
-    }
+    _ownFocusNode.unfocus();
   }
 
   /// The clear button: the text goes, the field and the focus stay.
@@ -372,92 +477,19 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (_usesOnlineSearch(widget)) offlineMode.addListener(_onOfflineChanged);
-  }
-
-  // The search button hides offline; the island field itself only filters
-  // this page, so there is nothing to close.
-  void _onOfflineChanged() => setState(() {});
-
-  /// How wide the island is while the field grows or shrinks: from the
-  /// bar it replaces to the field's own width. A page search the search
-  /// button opens (it autofocuses) grows with its route instead, from
-  /// about the compact island's width; one opened with its query already
-  /// typed, Enter in a page filter, replaces an island that was already
-  /// wide, so it is born wide and this stays at [fieldWidth].
-  double _growingWidth(double fieldWidth, Animation<double>? route) {
-    final start = route != null
-        ? _islandCompactWidth
-        : (_barWidth ?? _islandCompactWidth);
-    var t = _fieldCurve.value;
-    if (route != null) {
-      t *= Motion.curve.transform(route.value.clamp(0.0, 1.0));
-    }
-    return start + (fieldWidth - start) * t.clamp(0.0, 1.0);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final showSearch =
-        widget.onFilter != null || (widget.globalSearch && !offlineMode.value);
-    final fieldWidth = widget.maxWidth < _searchWidth
-        ? widget.maxWidth
-        : _searchWidth;
-    final routeAnimation = widget.pageSearch?.autofocus == true
-        ? ModalRoute.of(context)?.animation
-        : null;
-    // The field, from the tap that opens it to the end of its shrinking;
-    // the bar only at rest. One part at a time, so nothing blank rides
-    // along and the field's own layout never changes while it grows.
-    final showField =
-        widget.pageSearch != null || _searching || _field.isAnimating;
-    final Widget content;
-    if (!showField) {
-      content = NotificationListener<SizeChangedLayoutNotification>(
-        onNotification: (_) {
-          final box = _barKey.currentContext?.findRenderObject();
-          if (box is RenderBox && box.hasSize) _barWidth = box.size.width;
-          return true;
-        },
-        child: SizeChangedLayoutNotifier(
-          child: ConstrainedBox(
-            key: _barKey,
-            constraints: BoxConstraints(maxWidth: widget.maxWidth),
-            child: _buildBar(context, showSearch),
-          ),
-        ),
-      );
-    } else {
-      content = AnimatedBuilder(
-        animation: routeAnimation == null
-            ? _fieldCurve
-            : Listenable.merge([_fieldCurve, routeAnimation]),
-        // Not clipped here: the island's own shape cuts what passes its
-        // edge. Back stays put at the start; the search button at the
-        // field's end is translated onto the growing edge (see
-        // _buildSearchField), so it travels with the animation instead
-        // of being revealed by it.
-        builder: (context, child) => Align(
-          alignment: AlignmentDirectional.centerStart,
-          widthFactor: fieldWidth == 0
-              ? 1
-              : _growingWidth(fieldWidth, routeAnimation) / fieldWidth,
-          child: child,
-        ),
-        child: SizedBox(
-          width: fieldWidth,
-          child: IgnorePointer(
-            // Shrinking back into the bar: no taps on the way out.
-            ignoring: _field.status == AnimationStatus.reverse,
-            child: _buildSearchField(context, fieldWidth, routeAnimation),
-          ),
-        ),
-      );
-    }
+    final field = widget.pageSearch != null || _searching;
+    final island = _IslandSurface(
+      contentKey: ValueKey((this, field)),
+      back: _buildBack(context),
+      content: field ? _buildField(context) : _buildBar(context),
+      search: _buildSearchButton(context, field),
+      searchNeedsNetwork: _usesOnlineSearch,
+      width: field ? _fieldWidth : null,
+    );
+    final host = _host = IslandHost._of(context);
+    host?._show(context, island);
 
-    // Its own layer: with blur on, resizing would repaint the page each frame.
     return PopScope(
       // Back closes an open search before it leaves the page (a page search
       // never closes).
@@ -465,18 +497,7 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _searching) _closeSearch();
       },
-      child: RepaintBoundary(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: widget.maxWidth),
-          child: FloatingSurface(
-            strongerTranslucentTint: true,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(_islandHeight / 2),
-            ),
-            child: SizedBox(height: _islandHeight, child: content),
-          ),
-        ),
-      ),
+      child: host == null ? _IslandLayer(child: island) : const SizedBox(),
     );
   }
 
@@ -485,18 +506,48 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
   bool _canPop(BuildContext context) =>
       !(ModalRoute.of(context)?.isFirst ?? true);
 
-  Widget _backButton(BuildContext context) => IconButton(
-    icon: const Icon(FluentIcons.arrow_left_24_regular),
-    tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-    onPressed: widget.onBack ?? () => Navigator.of(context).maybePop(),
-  );
+  /// A filter is cancelled by its back arrow, as the search page is left by
+  /// its own.
+  Widget? _buildBack(BuildContext context) {
+    if (!_searching && !_canPop(context)) return null;
+    return IconButton(
+      icon: const Icon(FluentIcons.arrow_left_24_regular),
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: _searching
+          ? _closeSearch
+          : widget.onBack ?? () => Navigator.of(context).maybePop(),
+    );
+  }
 
-  Widget _buildBar(BuildContext context, bool showSearch) {
+  /// Opens the search; in the field, submits what is typed.
+  Widget? _buildSearchButton(BuildContext context, bool field) {
+    if (!field && widget.onFilter == null && !widget.globalSearch) return null;
+    final button = IconButton(
+      icon: const Icon(FluentIcons.search_24_regular),
+      tooltip: context.l10n!.search,
+      onPressed: field ? () => _submit(_controller.text) : _openSearch,
+    );
+    final loading = widget.pageSearch?.loading;
+    if (loading == null) return button;
+    return ValueListenableBuilder<bool>(
+      valueListenable: loading,
+      builder: (context, loading, _) => loading
+          ? const SizedBox(
+              width: 48,
+              child: Center(child: Spinner(size: 20, strokeWidth: 2)),
+            )
+          : button,
+    );
+  }
+
+  Widget _buildBar(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final canPop = _canPop(context);
 
     final titleText = Padding(
-      padding: EdgeInsetsDirectional.only(start: canPop ? 2 : 14, end: 10),
+      padding: EdgeInsetsDirectional.only(
+        start: _canPop(context) ? 2 : 14,
+        end: 10,
+      ),
       child: Text(
         widget.title,
         maxLines: 1,
@@ -511,103 +562,38 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
         ),
       ),
     );
-    return ValueListenableBuilder<bool>(
-      valueListenable: widget.titleShown,
-      builder: (context, titleShown, _) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (canPop) _backButton(context),
-          if (widget.title.isNotEmpty)
-            Flexible(
-              // Empty while hidden, so the island stays compact.
-              child: AnimatedSize(
-                duration: Motion.medium,
-                curve: Motion.curve,
-                alignment: AlignmentDirectional.centerStart,
-                child: titleShown
-                    ? TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0, end: 1),
-                        duration: Motion.medium,
-                        builder: (context, opacity, child) =>
-                            Opacity(opacity: opacity, child: child),
-                        child: titleText,
-                      )
-                    : const SizedBox.shrink(),
-              ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.title.isNotEmpty)
+          Flexible(
+            // Empty while hidden, so the island stays compact.
+            child: ValueListenableBuilder<bool>(
+              valueListenable: widget.titleShown,
+              builder: (context, titleShown, _) => titleShown
+                  ? TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: Motion.short,
+                      builder: (context, opacity, child) =>
+                          Opacity(opacity: opacity, child: child),
+                      child: titleText,
+                    )
+                  : const SizedBox.shrink(),
             ),
-          ...widget.actions,
-          if (showSearch)
-            IconButton(
-              icon: const Icon(FluentIcons.search_24_regular),
-              tooltip: context.l10n!.search,
-              onPressed: _openSearch,
-            ),
-          const SizedBox(width: 2),
-        ],
-      ),
+          ),
+        ...widget.actions,
+      ],
     );
   }
 
-  /// The one search field, the same in a page filter and on the search
-  /// page: Back at the start (it cancels the filter, or leaves the page),
-  /// the text, then clear and the search button at the end. The end
-  /// buttons ride the island's edge while it grows or shrinks.
-  Widget _buildSearchField(
-    BuildContext context,
-    double fieldWidth,
-    Animation<double>? routeAnimation,
-  ) {
+  /// The text and its clear button, the same in a page filter and on the
+  /// search page.
+  Widget _buildField(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final page = widget.pageSearch;
-    // A filter is cancelled by its back arrow, like the search page is
-    // left by its own; a tab's search page has nowhere to go back to.
-    final showBack =
-        (page != null && _canPop(context)) ||
-        (page == null && widget.onFilter != null);
-    final searchButton = IconButton(
-      icon: const Icon(FluentIcons.search_24_regular),
-      tooltip: context.l10n!.search,
-      onPressed: () => _submit(_controller.text),
-    );
-    final endButtons = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: _controller,
-          builder: (context, value, _) => value.text.isEmpty
-              ? const SizedBox.shrink()
-              : IconButton(
-                  icon: const Icon(FluentIcons.dismiss_24_regular),
-                  tooltip: context.l10n!.clear,
-                  onPressed: _clearText,
-                ),
-        ),
-        if (page?.loading case final notifier?)
-          ValueListenableBuilder<bool>(
-            valueListenable: notifier,
-            builder: (context, loading, _) => loading
-                ? const SizedBox(
-                    width: 48,
-                    child: Center(child: Spinner(size: 20, strokeWidth: 2)),
-                  )
-                : searchButton,
-          )
-        else
-          searchButton,
-        const SizedBox(width: 2),
-      ],
-    );
-    final backButton = page != null
-        ? _backButton(context)
-        : IconButton(
-            icon: const Icon(FluentIcons.arrow_left_24_regular),
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: _closeSearch,
-          );
     return Row(
       children: [
-        if (showBack) backButton,
-        SizedBox(width: showBack ? 2 : 14),
+        SizedBox(width: _searching || _canPop(context) ? 2 : 14),
         Expanded(
           child: Focus(
             onKeyEvent: _onKey,
@@ -616,7 +602,6 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
             child: TextField(
               controller: _controller,
               focusNode: _focusNode,
-              autofocus: page?.autofocus ?? false,
               textInputAction: TextInputAction.search,
               onChanged: page == null ? widget.onFilter : page.onChanged,
               onSubmitted: _submit,
@@ -631,27 +616,155 @@ class _IslandState extends State<_Island> with SingleTickerProviderStateMixin {
             ),
           ),
         ),
-        // Paint-only travel: the field keeps its full-width layout, the
-        // buttons are shifted onto the island's current edge.
-        AnimatedBuilder(
-          animation: routeAnimation == null
-              ? _fieldCurve
-              : Listenable.merge([_fieldCurve, routeAnimation]),
-          builder: (context, child) {
-            final offset =
-                _growingWidth(fieldWidth, routeAnimation) - fieldWidth;
-            if (offset == 0) return child!;
-            final rtl = Directionality.of(context) == TextDirection.rtl;
-            return Transform.translate(
-              offset: Offset(rtl ? -offset : offset, 0),
-              child: child,
-            );
-          },
-          child: endButtons,
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) => value.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  icon: const Icon(FluentIcons.dismiss_24_regular),
+                  tooltip: context.l10n!.clear,
+                  onPressed: _clearText,
+                ),
         ),
       ],
     );
   }
+}
+
+/// The island itself. Whatever changes in it, the page included, it grows or
+/// shrinks from the width it has: Back and the search button stay on its
+/// edges, and only what is between them fades from one to the next.
+class _IslandSurface extends StatelessWidget {
+  const _IslandSurface({
+    required this.contentKey,
+    required this.back,
+    required this.content,
+    required this.search,
+    required this.searchNeedsNetwork,
+    required this.width,
+  });
+
+  final Key contentKey;
+  final Widget? back;
+  final Widget content;
+  final Widget? search;
+
+  /// The search button hides offline.
+  final bool searchNeedsNetwork;
+
+  /// Null for as wide as the content.
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    return FloatingSurface(
+      strongerTranslucentTint: true,
+      borderRadius: const BorderRadius.all(Radius.circular(_islandHeight / 2)),
+      child: SizedBox(
+        height: _islandHeight,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: offlineMode,
+          builder: (context, offline, _) {
+            final search = searchNeedsNetwork && offline ? null : this.search;
+            return Stack(
+              fit: StackFit.passthrough,
+              children: [
+                // Laid out at its final width at once; the island's own shape
+                // cuts what is still past its edge.
+                AnimatedSize(
+                  duration: _resizeDuration,
+                  curve: Motion.curve,
+                  alignment: AlignmentDirectional.centerStart,
+                  clipBehavior: Clip.none,
+                  child: _fade(
+                    SizedBox(
+                      key: contentKey,
+                      width: width,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (back != null) const _ButtonSpace(),
+                          Flexible(
+                            fit: width == null ? FlexFit.loose : FlexFit.tight,
+                            child: content,
+                          ),
+                          if (search != null) const _ButtonSpace(),
+                          const SizedBox(width: 2),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  start: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: _fade(_button(back)),
+                ),
+                PositionedDirectional(
+                  end: 2,
+                  top: 0,
+                  bottom: 0,
+                  child: _fade(_button(search)),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// One key for every page's button, so that it stays put between them.
+  static Widget _button(Widget? button) => button == null
+      ? const SizedBox.shrink()
+      : KeyedSubtree(key: const ValueKey(true), child: button);
+
+  static Widget _fade(Widget child) => AnimatedSwitcher(
+    duration: Motion.short,
+    // One goes, then the other comes: two titles at once are unreadable.
+    switchOutCurve: const Interval(0.6, 1),
+    switchInCurve: const Interval(0.4, 1),
+    layoutBuilder: (current, previous) => Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        // On their way out they take no room, no taps and no focus. One that
+        // comes back before it is gone is the same child again.
+        for (final MapEntry(:key, value: child) in {
+          for (final child in previous) child.key: child,
+        }.entries)
+          if (key != current?.key) _layer(child, leaving: true),
+        if (current != null) _layer(current, leaving: false),
+      ],
+    ),
+    child: child,
+  );
+
+  static Widget _layer(Widget child, {required bool leaving}) =>
+      PositionedDirectional(
+        key: child.key,
+        start: leaving ? 0 : null,
+        top: leaving ? 0 : null,
+        bottom: leaving ? 0 : null,
+        child: IgnorePointer(
+          ignoring: leaving,
+          child: ExcludeFocus(excluding: leaving, child: child),
+        ),
+      );
+}
+
+/// As wide as the [IconButton] over it: they are smaller on desktop.
+class _ButtonSpace extends StatelessWidget {
+  const _ButtonSpace();
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width:
+        Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded
+        ? kMinInteractiveDimension
+        : 40,
+  );
 }
 
 /// [padding] plus [IslandScaffold.topSpace], for scroll views that do not

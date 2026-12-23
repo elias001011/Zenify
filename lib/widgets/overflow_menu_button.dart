@@ -48,6 +48,8 @@ class OverflowMenuButton<T> extends StatelessWidget {
     return PopupMenuButton<T>(
       borderRadius: borderRadius ?? BorderRadius.circular(12),
       padding: EdgeInsets.zero,
+      // Over the island and the dock, which float above the pages.
+      useRootNavigator: true,
       onSelected: onSelected,
       itemBuilder: itemBuilder,
       icon: Icon(
