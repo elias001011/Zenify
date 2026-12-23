@@ -28,8 +28,9 @@ typedef BufferingSnapshot = ({Duration position, Duration bufferedPosition});
 /// Fed from the player-state listener the audio handler already has, so it
 /// adds no listener of its own. While playing and buffering it arms one
 /// one-shot timer; any other state cancels it. When the timer ends, a
-/// position or buffered position that advanced meanwhile means the network
-/// is merely slow, so it arms one more window instead of firing. Only a
+/// position or buffered position that moved meanwhile means the network
+/// is merely slow or the user seeked, so it arms one more window instead
+/// of firing. Only a
 /// full window with no movement at all is a stall. Fifteen seconds is far
 /// past a hiccup and past the rebuffer margins the player itself waits for,
 /// yet short enough that a dead song does not sit silent for long.
@@ -65,8 +66,8 @@ class BufferingStallWatchdog {
     _snapshot = null;
     if (before == null) return;
     final now = _read();
-    if (now.position > before.position ||
-        now.bufferedPosition > before.bufferedPosition) {
+    if (now.position != before.position ||
+        now.bufferedPosition != before.bufferedPosition) {
       observe(playing: true, buffering: true);
       return;
     }

@@ -40,6 +40,27 @@ void main() {
       expect(stalls, 1);
     });
 
+    testWidgets('seeking back while buffering is not a stall', (tester) async {
+      var stalls = 0;
+      var position = const Duration(minutes: 2);
+      var buffered = const Duration(minutes: 2, seconds: 5);
+      final watchdog = BufferingStallWatchdog(
+        read: () => (position: position, bufferedPosition: buffered),
+        onStall: () => stalls++,
+      );
+
+      watchdog.observe(playing: true, buffering: true);
+      await tester.pump(const Duration(seconds: 10));
+      // Slow network, user seeks back: both positions move backwards.
+      position = const Duration(seconds: 30);
+      buffered = const Duration(seconds: 32);
+      await tester.pump(const Duration(seconds: 10));
+      expect(stalls, 0);
+      // Still dead after that: one full quiet window stalls.
+      await tester.pump(const Duration(seconds: 15));
+      expect(stalls, 1);
+    });
+
     testWidgets('pause and ready cancel the watchdog', (tester) async {
       var stalls = 0;
       final watchdog = BufferingStallWatchdog(
