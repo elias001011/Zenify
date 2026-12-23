@@ -310,30 +310,50 @@ class _HomePageState extends State<HomePage> {
           Localizations.localeOf(context),
           currentMonthKey,
         );
+        final colorScheme = Theme.of(context).colorScheme;
 
-        return Column(
-          children: [
-            SectionHeader(
-              title: context.l10n!.timeMachine,
-              icon: FluentIcons.data_trending_24_filled,
+        return Container(
+          margin: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          // See-through on its own, so the page glow shows behind it with
+          // any floating effect; the cards inside keep their own surface.
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: LinearGradient(
+              colors: [
+                colorScheme.primaryContainer.withAlpha(80),
+                colorScheme.secondaryContainer.withAlpha(60),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
-            ListeningRecapCards(
-              periodLabel: periodLabel,
-              minutes: displayMinutes,
-              songs: previewSongs,
-              onSongTap: (index) => _playRecapSongs(previewSongs, index),
-              topArtist: listeningStatsService
-                  .monthTopArtists(currentMonthKey)
-                  .firstOrNull,
-              onMinutesTap: () =>
-                  context.push(NavigationManager.timeMachinePath),
-              onArtistTap: () => context.push(NavigationManager.topArtistsPath),
-            ),
-            RecapSeeAllButton(
-              onPressed: () => context.push(NavigationManager.timeMachinePath),
-            ),
-            const WrappedButton(),
-          ],
+          ),
+          child: Column(
+            children: [
+              SectionHeader(
+                title: context.l10n!.timeMachine,
+                icon: FluentIcons.data_trending_24_filled,
+              ),
+              ListeningRecapCards(
+                periodLabel: periodLabel,
+                minutes: displayMinutes,
+                songs: previewSongs,
+                onSongTap: (index) => _playRecapSongs(previewSongs, index),
+                topArtist: listeningStatsService
+                    .monthTopArtists(currentMonthKey)
+                    .firstOrNull,
+                onMinutesTap: () =>
+                    context.push(NavigationManager.timeMachinePath),
+                onArtistTap: () =>
+                    context.push(NavigationManager.topArtistsPath),
+              ),
+              RecapSeeAllButton(
+                onPressed: () =>
+                    context.push(NavigationManager.timeMachinePath),
+              ),
+              const WrappedButton(),
+            ],
+          ),
         );
       },
     );
