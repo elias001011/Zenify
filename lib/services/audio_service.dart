@@ -33,6 +33,7 @@ import 'package:musify/main.dart';
 import 'package:musify/models/position_data.dart';
 import 'package:musify/models/radio_model.dart';
 import 'package:musify/services/audio_service_android_auto.dart';
+import 'package:musify/services/buffering_stall_watchdog.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart';
@@ -189,6 +190,22 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// before it, which the user already left: Play loads the failed song
   /// again instead of resuming that one.
   bool _reloadOnPlay = false;
+
+  /// A source can die in buffering (an expired stream URL after a long
+  /// pause) while the player still reports playing at position zero, and
+  /// no error ever fires. The watchdog rides the player-state listener
+  /// below: no new listener, one one-shot timer only while buffering.
+  late final _stallWatchdog = BufferingStallWatchdog(
+    read: () => (
+      position: audioPlayer.position,
+      bufferedPosition: audioPlayer.bufferedPosition,
+    ),
+    onStall: _handleBufferingStall,
+  );
+
+  /// The entry already reloaded once for a stall; stalling again is a
+  /// load error, not another reload. Cleared when a source reaches ready.
+  String? _stallReloadEntryId;
 
   // The stations of the list the playing radio station was chosen from, in
   // order: previous and next switch among them. Empty when it was played alone.
@@ -1102,6 +1119,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         // immediately; only queue/sequence bookkeeping is debounced.
         _updatePlaybackState();
         _updateSongFade();
+        if (state.processingState == ProcessingState.ready)
+          _stallReloadEntryId = null;
+        _stallWatchdog.observe(
+          playing: state.playing,
+          buffering: state.processingState == ProcessingState.buffering,
+        );
         listeningStatsService.handlePlayerStateForListeningStats(
           state,
           currentSong: _songForStats,
@@ -1935,6 +1958,39 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) ||
       _continuesQueue;
+
+  /// Playing, buffering, and neither position moved for a full window:
+  /// the source is dead. Reload the entry once with a fresh stream URL,
+  /// keeping the spot; a second stall goes through the load-error path.
+  void _handleBufferingStall() {
+    if (_playsRadio ||
+        CastManager.hasActiveSession ||
+        _currentLoadingIndex >= 0 ||
+        !_hasCurrentQueueIndex ||
+        !audioPlayer.playing ||
+        audioPlayer.processingState != ProcessingState.buffering)
+      return;
+    final index = _currentQueueIndex;
+    final song = _queueList[index];
+    final entryId = _queueEntryIds.ensureId(song);
+    if (_stallReloadEntryId == entryId) {
+      logger.log('Song stalled in buffering again: ${song['ytid']}');
+      _lastError = 'Song stalled in buffering';
+      _handlePlaybackError(failedIndex: index);
+      _abandonFailedLoad();
+      return;
+    }
+    _stallReloadEntryId = entryId;
+    logger.log('Song stalled in buffering, reloading: ${song['ytid']}');
+    _resumeEntryId = entryId;
+    _resumePosition = _wholeSongPosition(audioPlayer.position);
+    unawaited(() async {
+      final songId = song['ytid']?.toString();
+      if (songId != null && songId.isNotEmpty && !isLocalSongId(songId))
+        await invalidateSongStreamCache(songId);
+      await _playFromQueue(index);
+    }());
+  }
 
   /// [failedIndex] is the queue entry that failed to load, when the caller
   /// already moved the index back to the song that was playing: the retry
