@@ -584,15 +584,17 @@ Future<String?> initialisation() async {
     // Nothing else removes cache entries nobody asks for again.
     unawaited(cleanupOldCacheEntries());
 
-    try {
-      await LocalSyncService.instance.initialise();
-    } catch (e, stackTrace) {
-      logger.log(
-        'Local sync could not start',
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
+    unawaited(() async {
+      try {
+        await LocalSyncService.instance.initialise();
+      } catch (e, stackTrace) {
+        logger.log(
+          'Local sync could not start',
+          error: e,
+          stackTrace: stackTrace,
+        );
+      }
+    }());
 
     if (isMobilePlatform) {
       if (isAndroidPlatform) {
