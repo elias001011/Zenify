@@ -355,12 +355,14 @@ class _PlaylistFolderPageState extends State<PlaylistFolderPage> {
   void _showDeleteFolderDialog() {
     showDialog(
       context: context,
-      builder: (context) => ConfirmationDialog(
+      // The page's own context pops the page: the dialog sits on the root
+      // navigator, where a second pop would close the whole app shell.
+      builder: (dialogContext) => ConfirmationDialog(
         submitMessage: context.l10n!.delete,
         confirmationMessage: context.l10n!.deleteFolderQuestion,
-        onCancel: () => Navigator.of(context).pop(),
+        onCancel: () => Navigator.of(dialogContext).pop(),
         onSubmit: () {
-          Navigator.of(context).pop();
+          Navigator.of(dialogContext).pop();
           deletePlaylistFolder(widget.folderId, context);
           Navigator.of(context).pop(); // Go back to library
         },
