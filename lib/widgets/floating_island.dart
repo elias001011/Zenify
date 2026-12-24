@@ -41,6 +41,44 @@ const double _fieldWidth = 480;
 /// in, so both settle together.
 const _resizeDuration = Duration(milliseconds: 195);
 
+/// The island buttons' touch ripple, kept within the island: the stock
+/// splash grows past its 44 height and leaks over the page.
+class _IslandSplashFactory extends InteractiveInkFeatureFactory {
+  const _IslandSplashFactory();
+
+  @override
+  InteractiveInkFeature create({
+    required MaterialInkController controller,
+    required RenderBox referenceBox,
+    required Offset position,
+    required Color color,
+    required TextDirection textDirection,
+    bool containedInkWell = false,
+    RectCallback? rectCallback,
+    BorderRadius? borderRadius,
+    ShapeBorder? customBorder,
+    double? radius,
+    VoidCallback? onRemoved,
+  }) => InkRipple(
+    controller: controller,
+    referenceBox: referenceBox,
+    position: position,
+    color: color,
+    textDirection: textDirection,
+    containedInkWell: true,
+    rectCallback: rectCallback,
+    borderRadius: borderRadius,
+    customBorder: customBorder,
+    // InkRipple ends 5 past its radius, so this tops out at the island.
+    radius: _islandHeight / 2 - 5,
+    onRemoved: onRemoved,
+  );
+}
+
+final _islandButtonStyle = IconButton.styleFrom(
+  splashFactory: const _IslandSplashFactory(),
+);
+
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
 /// bringing its own. An [IslandScaffold] with no host above it (outside the
@@ -511,6 +549,7 @@ class _IslandState extends State<_Island> {
   Widget? _buildBack(BuildContext context) {
     if (!_searching && !_canPop(context)) return null;
     return IconButton(
+      style: _islandButtonStyle,
       icon: const Icon(FluentIcons.arrow_left_24_regular),
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
       onPressed: _searching
@@ -523,6 +562,7 @@ class _IslandState extends State<_Island> {
   Widget? _buildSearchButton(BuildContext context, bool field) {
     if (!field && widget.onFilter == null && !widget.globalSearch) return null;
     final button = IconButton(
+      style: _islandButtonStyle,
       icon: const Icon(FluentIcons.search_24_regular),
       tooltip: context.l10n!.search,
       onPressed: field ? () => _submit(_controller.text) : _openSearch,
@@ -621,6 +661,7 @@ class _IslandState extends State<_Island> {
           builder: (context, value, _) => value.text.isEmpty
               ? const SizedBox.shrink()
               : IconButton(
+                  style: _islandButtonStyle,
                   icon: const Icon(FluentIcons.dismiss_24_regular),
                   tooltip: context.l10n!.clear,
                   onPressed: _clearText,
