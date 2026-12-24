@@ -39,7 +39,7 @@ const double _fieldWidth = 480;
 
 /// How long the island takes to grow or shrink: as long as pages take to come
 /// in, so both settle together.
-const _resizeDuration = Duration(milliseconds: 220);
+const _resizeDuration = Duration(milliseconds: 170);
 
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
@@ -721,7 +721,7 @@ class _IslandSurface extends StatelessWidget {
       : KeyedSubtree(key: const ValueKey(true), child: button);
 
   static Widget _fade(Widget child) => AnimatedSwitcher(
-    duration: Motion.short,
+    duration: const Duration(milliseconds: 120),
     // One goes, then the other comes: two titles at once are unreadable.
     switchOutCurve: const Interval(0.6, 1),
     switchInCurve: const Interval(0.4, 1),
