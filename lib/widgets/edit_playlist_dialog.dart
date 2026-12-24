@@ -119,8 +119,8 @@ class _EditPlaylistDialogState extends State<EditPlaylistDialog> {
         ),
       ),
       actions: <Widget>[
-        const DialogCancel(style: DialogCancelStyle.mutedText),
-        FilledButton.icon(
+        const DialogCancel(),
+        DialogConfirm(
           onPressed: () {
             final title = _titleController.text.trim();
             // A playlist without a name could not be told apart.
@@ -131,7 +131,7 @@ class _EditPlaylistDialogState extends State<EditPlaylistDialog> {
             });
           },
           icon: const Icon(FluentIcons.save_20_regular),
-          label: Text(context.l10n!.update),
+          label: context.l10n!.update,
         ),
       ],
     );

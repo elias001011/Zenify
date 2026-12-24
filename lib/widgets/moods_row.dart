@@ -29,6 +29,7 @@ import 'package:musify/services/moods/mix_engine.dart' show Discovery;
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/section_header.dart';
 
 /// Each mood's icon and its colour, from the app's own palette so they read
@@ -353,14 +354,11 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton.icon(
+        DialogCancel(enabled: !_saving),
+        DialogConfirm(
           onPressed: _saving ? null : _save,
           icon: const Icon(FluentIcons.checkmark_24_filled, size: 18),
-          label: Text(l10n.save),
+          label: l10n.save,
         ),
       ],
     );

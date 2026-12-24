@@ -60,12 +60,13 @@ void main() {
             actions: [
               DialogCancel(),
               DialogCancel(style: DialogCancelStyle.mutedText),
-              DialogCancel(style: DialogCancelStyle.outlined),
+              DialogCancel(style: DialogCancelStyle.text),
             ],
           ),
         ),
       );
       await tester.pumpAndSettle();
+      // The default is the outlined one; the text styles stay text buttons.
       expect(find.widgetWithText(TextButton, 'Cancel'), findsNWidgets(2));
       expect(find.widgetWithText(OutlinedButton, 'Cancel'), findsOneWidget);
     });
@@ -85,6 +86,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(pressed, 1);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+  });
+
+  group('dialog buttons', () {
+    RoundedRectangleBorder shapeOf(ButtonStyle? style) =>
+        style!.shape!.resolve({})! as RoundedRectangleBorder;
+
+    testWidgets('both are squared at radius 12, the secondary outlined', (
+      tester,
+    ) async {
+      await mount(tester);
+      final scheme = Theme.of(page).colorScheme;
+      await tester.pumpWidget(
+        localizedApp(
+          Scaffold(
+            body: Row(
+              children: [
+                DialogCancel(onPressed: () {}),
+                DialogSecondary(label: 'No', onPressed: () {}),
+                DialogConfirm(
+                  label: 'Yes',
+                  icon: const Icon(Icons.check),
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final outlined = tester
+          .widgetList<OutlinedButton>(find.byType(OutlinedButton))
+          .toList();
+      expect(outlined, hasLength(2));
+      for (final button in outlined) {
+        expect(shapeOf(button.style).borderRadius, BorderRadius.circular(12));
+        expect(button.style!.side!.resolve({})!.color, scheme.outline);
+        expect(button.onPressed, isNotNull);
+      }
+      final filled = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(shapeOf(filled.style).borderRadius, BorderRadius.circular(12));
+      expect(find.byIcon(Icons.check), findsOneWidget);
+    });
+
+    testWidgets('a null callback, or enabled false, disables them', (
+      tester,
+    ) async {
+      await mount(tester);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Row(
+              children: [
+                DialogSecondary(label: 'No'),
+                DialogConfirm(label: 'Yes'),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+
+      await tester.pumpWidget(
+        localizedApp(const Scaffold(body: DialogCancel(enabled: false))),
+      );
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
     });
   });
 

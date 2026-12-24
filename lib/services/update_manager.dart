@@ -163,14 +163,14 @@ Future<void> checkAppUpdates({bool manual = false}) async {
           ),
           actionsAlignment: MainAxisAlignment.center,
           actions: <Widget>[
-            const DialogCancel(style: DialogCancelStyle.outlined),
-            FilledButton.icon(
+            const DialogCancel(),
+            DialogConfirm(
               onPressed: () {
                 launchURL(Uri.parse(downloadUrl));
                 Navigator.pop(context);
               },
               icon: const Icon(FluentIcons.arrow_download_20_regular),
-              label: Text(context.l10n!.download),
+              label: context.l10n!.download,
             ),
           ],
         );

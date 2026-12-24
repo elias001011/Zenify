@@ -31,6 +31,7 @@ import 'package:musify/services/settings_manager.dart' show offlineMode;
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/utilities/flutter_toast.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 
 /// Opens the dialog to cast the song that is playing to a TV or a speaker on
 /// the network: the devices it finds, and the controls of the one that has
@@ -195,16 +196,16 @@ class _CastDialogState extends State<_CastDialog> {
       actions: [
         ListenableBuilder(
           listenable: Listenable.merge([cast.scanning, cast.connecting]),
-          builder: (context, _) => TextButton(
+          builder: (context, _) => DialogSecondary(
             onPressed: cast.scanning.value || cast.connecting.value != null
                 ? null
                 : cast.scan,
-            child: Text(l10n.castScanAgain),
+            label: l10n.castScanAgain,
           ),
         ),
-        TextButton(
+        DialogSecondary(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          label: MaterialLocalizations.of(context).closeButtonLabel,
         ),
       ],
     );

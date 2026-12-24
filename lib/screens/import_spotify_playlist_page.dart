@@ -19,6 +19,7 @@ import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/formatter.dart';
 import 'package:musify/utilities/playlist_csv_import.dart';
 import 'package:musify/utilities/url_launcher.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -192,13 +193,12 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
             title: Text(l10n.importUrlPartialTitle),
             content: Text(l10n.importUrlPartialMessage),
             actions: [
-              TextButton(
+              DialogCancel(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(l10n.cancel),
               ),
-              FilledButton(
+              DialogConfirm(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: Text(l10n.importPlaylist),
+                label: l10n.importPlaylist,
               ),
             ],
           ),
@@ -557,13 +557,19 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
                 controller: _urlController,
                 enabled: !_isImporting,
                 keyboardType: TextInputType.url,
-                decoration: fieldDecoration('${context.l10n!.importUrlLabel} *', context.l10n!.importUrlHint),
+                decoration: fieldDecoration(
+                  '${context.l10n!.importUrlLabel} *',
+                  context.l10n!.importUrlHint,
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _playlistNameController,
                 enabled: !_isImporting,
-                decoration: fieldDecoration(context.l10n!.playlistName, context.l10n!.importUrlNameOptionalHint),
+                decoration: fieldDecoration(
+                  context.l10n!.playlistName,
+                  context.l10n!.importUrlNameOptionalHint,
+                ),
               ),
             ] else ...[
               Text(context.l10n!.importSpotifyPlaylistInstructions),
@@ -587,7 +593,10 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
               TextField(
                 controller: _playlistNameController,
                 enabled: !_isImporting,
-                decoration: fieldDecoration('${context.l10n!.playlistName} *', context.l10n!.spotifyPlaylistNameHint),
+                decoration: fieldDecoration(
+                  '${context.l10n!.playlistName} *',
+                  context.l10n!.spotifyPlaylistNameHint,
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -595,7 +604,11 @@ class _ImportSpotifyPlaylistPageState extends State<ImportSpotifyPlaylistPage> {
                 enabled: !_isImporting,
                 minLines: 10,
                 maxLines: 18,
-                decoration: fieldDecoration(context.l10n!.pasteCsv, context.l10n!.spotifyCsvHint, alignLabelWithHint: true),
+                decoration: fieldDecoration(
+                  context.l10n!.pasteCsv,
+                  context.l10n!.spotifyCsvHint,
+                  alignLabelWithHint: true,
+                ),
               ),
             ],
             const SizedBox(height: 16),

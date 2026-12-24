@@ -20,6 +20,7 @@
  */
 
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 
 /// A dialog on every platform. Use a context inside it to return a choice.
 Future<T?> showPicker<T>(
@@ -40,11 +41,9 @@ Future<T?> showPicker<T>(
         child: SizedBox(width: 420, height: height, child: content),
       ),
       actions: [
-        TextButton(
+        DialogSecondary(
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: Text(
-            MaterialLocalizations.of(dialogContext).cancelButtonLabel,
-          ),
+          label: MaterialLocalizations.of(dialogContext).cancelButtonLabel,
         ),
       ],
     ),

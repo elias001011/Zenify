@@ -38,6 +38,7 @@ import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/widgets/bottom_sheet_bar.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/music_list_surface.dart';
@@ -171,14 +172,13 @@ void showIncomingPairingDialog({BuildContext? inContext}) {
           ),
           actionsAlignment: MainAxisAlignment.center,
           actions: [
-            OutlinedButton(
+            DialogCancel(
               onPressed: () {
                 // Closed here, so the rejection below does not close it again.
                 openDialog = null;
                 LocalSyncService.instance.rejectIncomingPairing();
                 Navigator.pop(dialogContext);
               },
-              child: Text(l10n.cancel),
             ),
           ],
         );

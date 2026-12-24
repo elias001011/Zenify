@@ -290,8 +290,8 @@ void showCreatePlaylistDialog(
             ),
             actionsAlignment: MainAxisAlignment.center,
             actions: <Widget>[
-              const DialogCancel(style: DialogCancelStyle.outlined),
-              FilledButton.icon(
+              const DialogCancel(),
+              DialogConfirm(
                 onPressed: () async {
                   if (creating) return;
                   if (isYouTubeMode && id.isNotEmpty) {
@@ -353,7 +353,7 @@ void showCreatePlaylistDialog(
                   }
                 },
                 icon: const Icon(FluentIcons.add_20_filled),
-                label: Text(context.l10n!.add),
+                label: context.l10n!.add,
               ),
             ],
           );
@@ -399,8 +399,8 @@ void showCreateFolderDialog(BuildContext context, {Map? playlistToMove}) {
         ),
         actionsAlignment: MainAxisAlignment.center,
         actions: <Widget>[
-          const DialogCancel(style: DialogCancelStyle.outlined),
-          FilledButton.icon(
+          const DialogCancel(),
+          DialogConfirm(
             onPressed: () {
               if (folderName.trim().isNotEmpty) {
                 final knownIds = userPlaylistFolders.value
@@ -428,7 +428,7 @@ void showCreateFolderDialog(BuildContext context, {Map? playlistToMove}) {
               Navigator.pop(context);
             },
             icon: const Icon(FluentIcons.add_20_regular),
-            label: Text(context.l10n!.create),
+            label: context.l10n!.create,
           ),
         ],
       );
@@ -602,7 +602,7 @@ void showAddToPlaylistDialog(
         actionsAlignment: MainAxisAlignment.end,
         actions: [
           const DialogCancel(),
-          FilledButton.icon(
+          DialogConfirm(
             onPressed: () {
               Navigator.pop(context);
               showCreatePlaylistDialog(
@@ -612,7 +612,7 @@ void showAddToPlaylistDialog(
               );
             },
             icon: const Icon(FluentIcons.add_24_regular, size: 18),
-            label: Text(context.l10n!.addPlaylist),
+            label: context.l10n!.addPlaylist,
           ),
         ],
       );

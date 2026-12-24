@@ -6,21 +6,93 @@ import 'package:musify/extensions/l10n.dart';
 /// one with an outline.
 enum DialogCancelStyle { text, mutedText, outlined }
 
-/// The Cancel button of a dialog. [onPressed] defaults to closing the dialog.
+/// The shape both buttons of a dialog share: squared, radius 12.
+final _dialogButtonShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.circular(12),
+);
+
+/// The confirming button of a dialog: filled, squared, radius 12, with an
+/// optional [icon]. A null [onPressed] disables it.
+class DialogConfirm extends StatelessWidget {
+  const DialogConfirm({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onPressed,
+  });
+
+  final String label;
+  final Widget? icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = FilledButton.styleFrom(shape: _dialogButtonShape);
+    final icon = this.icon;
+    return icon == null
+        ? FilledButton(onPressed: onPressed, style: style, child: Text(label))
+        : FilledButton.icon(
+            onPressed: onPressed,
+            style: style,
+            icon: icon,
+            label: Text(label),
+          );
+  }
+}
+
+/// The secondary button of a dialog, when it is not Cancel: outlined,
+/// squared, radius 12. A null [onPressed] disables it.
+class DialogSecondary extends StatelessWidget {
+  const DialogSecondary({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onPressed,
+  });
+
+  final String label;
+  final Widget? icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = OutlinedButton.styleFrom(
+      side: BorderSide(color: Theme.of(context).colorScheme.outline),
+      shape: _dialogButtonShape,
+    );
+    final icon = this.icon;
+    return icon == null
+        ? OutlinedButton(onPressed: onPressed, style: style, child: Text(label))
+        : OutlinedButton.icon(
+            onPressed: onPressed,
+            style: style,
+            icon: icon,
+            label: Text(label),
+          );
+  }
+}
+
+/// The Cancel button of a dialog: outlined, squared, radius 12, unless
+/// [style] says otherwise. [onPressed] defaults to closing the dialog;
+/// [enabled] false disables it.
 class DialogCancel extends StatelessWidget {
   const DialogCancel({
     super.key,
     this.onPressed,
-    this.style = DialogCancelStyle.text,
+    this.style = DialogCancelStyle.outlined,
+    this.enabled = true,
   });
 
   final VoidCallback? onPressed;
   final DialogCancelStyle style;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final onPressed = this.onPressed ?? () => Navigator.pop(context);
+    final onPressed = !enabled
+        ? null
+        : this.onPressed ?? () => Navigator.pop(context);
     final label = context.l10n!.cancel;
     return switch (style) {
       DialogCancelStyle.text => TextButton(
@@ -38,9 +110,7 @@ class DialogCancel extends StatelessWidget {
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: colorScheme.outline),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          shape: _dialogButtonShape,
         ),
         child: Text(label),
       ),
@@ -126,14 +196,14 @@ Future<void> showNameDialog(
           onChanged: (value) => name = value,
         ),
         actions: [
-          const DialogCancel(style: DialogCancelStyle.mutedText),
-          FilledButton.icon(
+          const DialogCancel(),
+          DialogConfirm(
             onPressed: () {
               Navigator.pop(context);
               onSubmit(context, name.trim());
             },
             icon: Icon(confirmIcon),
-            label: Text(confirmLabel),
+            label: confirmLabel,
           ),
         ],
       );

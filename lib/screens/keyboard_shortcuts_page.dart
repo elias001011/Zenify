@@ -30,6 +30,7 @@ import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
 import 'package:musify/widgets/section_header.dart';
@@ -375,15 +376,12 @@ class _ShortcutCaptureDialogState extends State<_ShortcutCaptureDialog> {
       ),
       actionsAlignment: MainAxisAlignment.center,
       actions: [
-        OutlinedButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
+        const DialogCancel(),
+        DialogConfirm(
           onPressed: captured == null || conflict != null
               ? null
               : () => Navigator.of(context).pop(captured),
-          child: Text(l10n.confirm),
+          label: l10n.confirm,
         ),
       ],
     );

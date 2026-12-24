@@ -40,6 +40,7 @@ class DialogItem extends StatelessWidget {
     this.showChevron = true,
     this.backgroundColor,
     this.trailing,
+    this.borderRadius = commonCustomBarRadius,
   });
 
   final IconData icon;
@@ -63,6 +64,9 @@ class DialogItem extends StatelessWidget {
   /// Takes the chevron's place.
   final Widget? trailing;
 
+  /// The row's corners; the common bar radius unless a dialog squares it.
+  final BorderRadius borderRadius;
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -70,7 +74,7 @@ class DialogItem extends StatelessWidget {
       padding: padding,
       child: Material(
         color: backgroundColor ?? colorScheme.surfaceContainerLow,
-        borderRadius: commonCustomBarRadius,
+        borderRadius: borderRadius,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           mouseCursor: WidgetStateMouseCursor.clickable,

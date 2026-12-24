@@ -73,6 +73,7 @@ import 'package:musify/utilities/playlist_utils.dart';
 import 'package:musify/utilities/shared_playlist_dialog.dart';
 import 'package:musify/utilities/sharing_intent.dart';
 import 'package:musify/utilities/startup_support.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/spotify_import_intro.dart';
 import 'package:path_provider/path_provider.dart';
@@ -223,13 +224,13 @@ class _MusifyState extends State<Musify> with WidgetsBindingObserver {
             l10n.zenifyConnectPairMessage(request.deviceName, request.code),
           ),
           actions: [
-            TextButton(
+            DialogSecondary(
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(l10n.no),
+              label: l10n.no,
             ),
-            FilledButton(
+            DialogConfirm(
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(l10n.yes),
+              label: l10n.yes,
             ),
           ],
         );

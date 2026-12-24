@@ -67,7 +67,7 @@ class ConfirmationDialog extends StatelessWidget {
           : null,
       actionsAlignment: MainAxisAlignment.center,
       actions: <Widget>[
-        DialogCancel(onPressed: onCancel, style: DialogCancelStyle.outlined),
+        DialogCancel(onPressed: onCancel),
         FilledButton(
           onPressed: onSubmit,
           style: FilledButton.styleFrom(

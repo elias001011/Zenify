@@ -38,6 +38,7 @@ import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/widgets/choice_bar.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/section_header.dart';
 import 'package:musify/widgets/shapes/four_sided_cookie_shape.dart';
@@ -291,19 +292,19 @@ class _DownloadsFolderBarState extends State<_DownloadsFolderBar> {
         actionsAlignment: MainAxisAlignment.center,
         actions: [
           if (custom != null)
-            OutlinedButton(
+            DialogSecondary(
               onPressed: () {
                 Navigator.pop(dialogContext);
                 _confirmChange(null);
               },
-              child: Text(l10n.downloadsFolderReset),
+              label: l10n.downloadsFolderReset,
             ),
-          FilledButton(
+          DialogConfirm(
             onPressed: () {
               Navigator.pop(dialogContext);
               _pickFolder();
             },
-            child: Text(l10n.downloadsFolderChoose),
+            label: l10n.downloadsFolderChoose,
           ),
         ],
       ),

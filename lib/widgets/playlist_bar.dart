@@ -435,6 +435,7 @@ class PlaylistBar extends StatelessWidget {
                   children: [
                     if (hasLibrary)
                       DialogItem(
+                        borderRadius: BorderRadius.circular(12),
                         icon: FluentIcons.library_24_regular,
                         iconColor: colorScheme.primary,
                         iconBgColor: colorScheme.primaryContainer,
@@ -448,6 +449,7 @@ class PlaylistBar extends StatelessWidget {
                       ),
                     ...availableFolders.map(
                       (folder) => DialogItem(
+                        borderRadius: BorderRadius.circular(12),
                         icon: FluentIcons.folder_24_regular,
                         iconColor: colorScheme.secondary,
                         iconBgColor: colorScheme.secondaryContainer,
@@ -472,13 +474,13 @@ class PlaylistBar extends StatelessWidget {
           actionsAlignment: MainAxisAlignment.end,
           actions: [
             const DialogCancel(),
-            FilledButton.icon(
+            DialogConfirm(
               onPressed: () {
                 Navigator.pop(context);
                 showCreateFolderDialog(context, playlistToMove: playlistData);
               },
               icon: const Icon(FluentIcons.add_24_regular, size: 18),
-              label: Text(context.l10n!.createFolder),
+              label: context.l10n!.createFolder,
             ),
           ],
         );

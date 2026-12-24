@@ -36,6 +36,7 @@ import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/utilities/playlist_dialogs.dart';
 import 'package:musify/widgets/cast_dialog.dart';
 import 'package:musify/widgets/desktop_volume_control.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/download_progress_icon.dart';
 
 /// Side panels of the player: shown beside it on wide screens, as sheets on
@@ -530,17 +531,8 @@ void _showSleepTimerDialog(BuildContext context) {
               ],
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                style: TextButton.styleFrom(
-                  foregroundColor: colorScheme.onSurfaceVariant,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(context.l10n!.cancel),
-              ),
-              FilledButton(
+              const DialogCancel(),
+              DialogConfirm(
                 onPressed: () {
                   final duration = Duration(hours: hours, minutes: minutes);
                   if (duration.inSeconds > 0) {
@@ -553,14 +545,7 @@ void _showSleepTimerDialog(BuildContext context) {
                   }
                   Navigator.pop(context);
                 },
-                style: FilledButton.styleFrom(
-                  backgroundColor: colorScheme.primary,
-                  foregroundColor: colorScheme.onPrimary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(context.l10n!.setTimer),
+                label: context.l10n!.setTimer,
               ),
             ],
           );

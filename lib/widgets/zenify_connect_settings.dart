@@ -5,6 +5,7 @@ import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/zenify_connect_service.dart';
 import 'package:musify/widgets/custom_bar.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 
 class ZenifyConnectSettings extends StatelessWidget {
   const ZenifyConnectSettings({super.key});
@@ -83,12 +84,7 @@ class _PairedDevicesDialog extends StatelessWidget {
                 ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-      ],
+      actions: [const DialogCancel()],
     );
   }
 }

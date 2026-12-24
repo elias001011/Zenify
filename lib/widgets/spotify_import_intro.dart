@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart' show offlineMode;
+import 'package:musify/widgets/dialog_parts.dart';
 
 const _seenKey = 'spotifyImportIntroSeen';
 
@@ -62,19 +63,13 @@ Future<void> showSpotifyImportIntro(BuildContext context) async {
       ),
       actionsAlignment: MainAxisAlignment.center,
       actions: [
-        OutlinedButton(
+        DialogSecondary(
           onPressed: () => Navigator.of(context).pop(false),
-          style: OutlinedButton.styleFrom(
-            side: BorderSide(color: colors.outline),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: Text(context.l10n!.dismiss),
+          label: context.l10n!.dismiss,
         ),
-        FilledButton(
+        DialogConfirm(
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(context.l10n!.importAction),
+          label: context.l10n!.importAction,
         ),
       ],
     ),
