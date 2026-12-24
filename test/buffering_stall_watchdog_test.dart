@@ -61,6 +61,27 @@ void main() {
       expect(stalls, 1);
     });
 
+    testWidgets('a failed source stalls sooner, and only once', (tester) async {
+      var stalls = 0;
+      var buffered = const Duration(seconds: 40);
+      final watchdog = BufferingStallWatchdog(
+        read: () => (position: Duration.zero, bufferedPosition: buffered),
+        onStall: () => stalls++,
+      );
+
+      watchdog.observe(playing: true, buffering: true);
+      await tester.pump(const Duration(seconds: 1));
+      watchdog.observe(playing: true, buffering: false, failed: true);
+      // The buffer goes away with the source: that is not loading.
+      buffered = Duration.zero;
+      await tester.pump(const Duration(seconds: 2));
+      expect(stalls, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(stalls, 1);
+      await tester.pump(const Duration(minutes: 1));
+      expect(stalls, 1);
+    });
+
     testWidgets('pause and ready cancel the watchdog', (tester) async {
       var stalls = 0;
       final watchdog = BufferingStallWatchdog(

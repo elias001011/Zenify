@@ -22,42 +22,51 @@ import 'dart:async';
 
 typedef BufferingSnapshot = ({Duration position, Duration bufferedPosition});
 
-/// Catches a source that died while buffering: the player still says it is
-/// playing, the position never moves, and nothing else ever fires.
+/// Catches a source that died while buffering, or that failed: the player
+/// still says it is playing, the position never moves, and nothing else fires.
 ///
 /// Fed from the player-state listener the audio handler already has, so it
-/// adds no listener of its own. While playing and buffering it arms one
+/// adds no listener of its own. While playing and stuck it arms one
 /// one-shot timer; any other state cancels it. When the timer ends, a
 /// position or buffered position that moved meanwhile means the network
 /// is merely slow or the user seeked, so it arms one more window instead
-/// of firing. Only a
-/// full window with no movement at all is a stall. Fifteen seconds is far
-/// past a hiccup and past the rebuffer margins the player itself waits for,
-/// yet short enough that a dead song does not sit silent for long.
+/// of firing. Only a full window with no movement at all is a stall. Fifteen
+/// seconds is far past a hiccup and past the rebuffer margins the player
+/// itself waits for, yet short enough that a dead song does not sit silent for
+/// long. A failed source has nothing to wait for: [failedWindow] only tells it
+/// from a player that is starting up.
 class BufferingStallWatchdog {
   BufferingStallWatchdog({
     required this._read,
     required this._onStall,
     this.window = const Duration(seconds: 15),
+    this.failedWindow = const Duration(seconds: 3),
   });
 
   final BufferingSnapshot Function() _read;
   final void Function() _onStall;
   final Duration window;
+  final Duration failedWindow;
 
+  bool _failed = false;
   Timer? _timer;
   BufferingSnapshot? _snapshot;
 
-  void observe({required bool playing, required bool buffering}) {
-    if (!playing || !buffering) {
+  void observe({
+    required bool playing,
+    required bool buffering,
+    bool failed = false,
+  }) {
+    final stuck = playing && (buffering || failed);
+    if (!stuck || failed != _failed) {
       _timer?.cancel();
       _timer = null;
       _snapshot = null;
-      return;
     }
-    if (_timer != null) return;
+    _failed = failed;
+    if (!stuck || _timer != null) return;
     _snapshot = _read();
-    _timer = Timer(window, _check);
+    _timer = Timer(failed ? failedWindow : window, _check);
   }
 
   void _check() {
@@ -67,8 +76,8 @@ class BufferingStallWatchdog {
     if (before == null) return;
     final now = _read();
     if (now.position != before.position ||
-        now.bufferedPosition != before.bufferedPosition) {
-      observe(playing: true, buffering: true);
+        (!_failed && now.bufferedPosition != before.bufferedPosition)) {
+      observe(playing: true, buffering: true, failed: _failed);
       return;
     }
     _onStall();

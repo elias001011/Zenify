@@ -191,10 +191,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// again instead of resuming that one.
   bool _reloadOnPlay = false;
 
-  /// A source can die in buffering (an expired stream URL after a long
-  /// pause) while the player still reports playing at position zero, and
-  /// no error ever fires. The watchdog rides the player-state listener
-  /// below: no new listener, one one-shot timer only while buffering.
+  /// A source can die while the player still reports playing: silent in
+  /// buffering, or idle after an error (an expired stream URL after a long
+  /// pause), which nothing else handles. The watchdog rides the player-state
+  /// listener below: no new listener, one one-shot timer only while stuck.
   late final _stallWatchdog = BufferingStallWatchdog(
     read: () => (
       position: audioPlayer.position,
@@ -203,9 +203,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     onStall: _handleBufferingStall,
   );
 
-  /// The entry already reloaded once for a stall; stalling again is a
-  /// load error, not another reload. Cleared when a source reaches ready.
-  String? _stallReloadEntryId;
+  /// The entry last reloaded for a stall, where and when: dying again right
+  /// there is a playback error, not another reload.
+  ({String entryId, Duration position, DateTime at})? _stallReload;
+
+  /// Where the player last was before going idle: on Android the error event
+  /// carries the position of the last play or seek, not where the song died.
+  Duration _livePosition = Duration.zero;
 
   // The stations of the list the playing radio station was chosen from, in
   // order: previous and next switch among them. Empty when it was played alone.
@@ -1054,7 +1058,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   void _setupEventSubscriptions() {
     audioPlayer.positionStream.listen(
-      (_) => _updateSongFade(),
+      (position) {
+        if (audioPlayer.processingState != ProcessingState.idle)
+          _livePosition = position;
+        _updateSongFade();
+      },
       onError: (Object error, StackTrace stack) =>
           _logStreamError('Song fade position failed', error, stack),
     );
@@ -1119,11 +1127,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         // immediately; only queue/sequence bookkeeping is debounced.
         _updatePlaybackState();
         _updateSongFade();
-        if (state.processingState == ProcessingState.ready)
-          _stallReloadEntryId = null;
         _stallWatchdog.observe(
           playing: state.playing,
           buffering: state.processingState == ProcessingState.buffering,
+          failed: state.processingState == ProcessingState.idle,
         );
         listeningStatsService.handlePlayerStateForListeningStats(
           state,
@@ -1794,9 +1801,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           ((audioPlayer.playing || _playsWhenLoaded) &&
               playerProcessingState != ProcessingState.completed);
       final currentState = playbackState.valueOrNull;
+      // Idle closes the media session and the notification, and only a pause
+      // and a play bring them back: a song about to be reloaded is loading.
+      final reloading =
+          isPlaying &&
+          playerProcessingState == ProcessingState.idle &&
+          !_playsRadio &&
+          _playerSourceMatchesCurrentSong();
       final newProcessingState =
           cast?.processingState ??
-          _processingStateMap[playerProcessingState] ??
+          (reloading
+              ? AudioProcessingState.loading
+              : _processingStateMap[playerProcessingState]) ??
           AudioProcessingState.idle;
       final bufferedPosition =
           cast?.position.value ??
@@ -1959,36 +1975,53 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _queueList.isNotEmpty) ||
       _continuesQueue;
 
-  /// Playing, buffering, and neither position moved for a full window:
-  /// the source is dead. Reload the entry once with a fresh stream URL,
-  /// keeping the spot; a second stall goes through the load-error path.
+  /// Playing, but the source is dead: it hung in buffering or failed.
+  /// Reload the entry with a fresh stream URL, keeping the spot; dying again
+  /// there goes through the playback-error path. A song played outside the
+  /// queue has no entry to reload.
   void _handleBufferingStall() {
     if (_playsRadio ||
         CastManager.hasActiveSession ||
         _currentLoadingIndex >= 0 ||
-        !_hasCurrentQueueIndex ||
+        !_playerSourceMatchesCurrentSong() ||
         !audioPlayer.playing ||
-        audioPlayer.processingState != ProcessingState.buffering)
+        (audioPlayer.processingState != ProcessingState.buffering &&
+            audioPlayer.processingState != ProcessingState.idle))
       return;
-    final index = _currentQueueIndex;
-    final song = _queueList[index];
+    final song = _queueList[_currentQueueIndex];
     final entryId = _queueEntryIds.ensureId(song);
-    if (_stallReloadEntryId == entryId) {
-      logger.log('Song stalled in buffering again: ${song['ytid']}');
-      _lastError = 'Song stalled in buffering';
-      _handlePlaybackError(failedIndex: index);
+    final reported = audioPlayer.position;
+    final position = _wholeSongPosition(
+      audioPlayer.processingState == ProcessingState.idle &&
+              _livePosition > reported
+          ? _livePosition
+          : reported,
+    );
+    // Whatever comes next, Play goes back to the spot.
+    _resumeEntryId = entryId;
+    _resumePosition = position;
+    final last = _stallReload;
+    if (last != null &&
+        last.entryId == entryId &&
+        DateTime.now().difference(last.at) < const Duration(minutes: 1) &&
+        (position - last.position).abs() < const Duration(seconds: 5)) {
+      _stallReload = null;
+      logger.log('Song stalled again at the same spot: ${song['ytid']}');
+      _lastError = 'Song stalled';
+      _handlePlaybackError(failedIndex: _currentQueueIndex);
       _abandonFailedLoad();
       return;
     }
-    _stallReloadEntryId = entryId;
-    logger.log('Song stalled in buffering, reloading: ${song['ytid']}');
-    _resumeEntryId = entryId;
-    _resumePosition = _wholeSongPosition(audioPlayer.position);
+    _stallReload = (entryId: entryId, position: position, at: DateTime.now());
+    logger.log('Song stalled, reloading: ${song['ytid']}');
+    final transition = _songTransitionCounter;
     unawaited(() async {
       final songId = song['ytid']?.toString();
       if (songId != null && songId.isNotEmpty && !isLocalSongId(songId))
         await invalidateSongStreamCache(songId);
-      await _playFromQueue(index);
+      // Paused or skipped meanwhile: Play loads it again from its spot.
+      if (transition != _songTransitionCounter || !audioPlayer.playing) return;
+      await _playFromQueue(_currentQueueIndex, stayOnFailure: true);
     }());
   }
 
@@ -2881,7 +2914,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
-  Future<void> _playFromQueue(int index, {bool playWhenReady = true}) async {
+  /// [stayOnFailure] stops at a song that fails to load instead of going on
+  /// to the next: it was playing until the network went away.
+  Future<void> _playFromQueue(
+    int index, {
+    bool playWhenReady = true,
+    bool stayOnFailure = false,
+  }) async {
     if (index < 0 || index >= _queueList.length) {
       logger.log('Invalid queue index: $index');
       return;
@@ -2978,14 +3017,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           }
           _updatePlaybackState();
         } else {
-          _handlePlaybackError(failedIndex: index);
+          if (!stayOnFailure) _handlePlaybackError(failedIndex: index);
           _abandonFailedLoad();
         }
       }
     } catch (e, stackTrace) {
       logger.log('Error playing from queue', error: e, stackTrace: stackTrace);
       if (currentTransitionId == _currentLoadingTransitionId) {
-        _handlePlaybackError(failedIndex: index);
+        if (!stayOnFailure) _handlePlaybackError(failedIndex: index);
         _abandonFailedLoad();
       }
     } finally {
