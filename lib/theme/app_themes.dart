@@ -183,6 +183,9 @@ ThemeData getAppTheme(ColorScheme colorScheme) {
     ),
     dialogTheme: base.dialogTheme.copyWith(
       constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
+      // The default 40 at the sides leaves two buttons no room for one row
+      // on a 360 wide phone.
+      insetPadding: const EdgeInsets.all(24),
       backgroundColor: effectiveColorScheme.surfaceContainer,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     ),

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/theme/app_themes.dart';
 import 'package:musify/widgets/dialog_parts.dart';
 
 import 'support/app_harness.dart';
@@ -127,6 +128,33 @@ void main() {
       final filled = tester.widget<FilledButton>(find.byType(FilledButton));
       expect(shapeOf(filled.style).borderRadius, BorderRadius.circular(12));
       expect(find.byIcon(Icons.check), findsOneWidget);
+    });
+
+    testWidgets('a 360 wide phone leaves them 264 for one row', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: getAppTheme(ColorScheme.fromSeed(seedColor: Colors.blue)),
+          home: const AlertDialog(
+            // "Cancelar" and "Criar pasta" take 248 with their gap.
+            actions: [SizedBox(width: 120), SizedBox(width: 136)],
+          ),
+        ),
+      );
+      final boxes = find.descendant(
+        of: find.byType(OverflowBar),
+        matching: find.byType(SizedBox),
+      );
+      expect(
+        tester.getTopLeft(boxes.at(0)).dy,
+        tester.getTopLeft(boxes.at(1)).dy,
+      );
+      expect(
+        tester.getTopLeft(boxes.at(1)).dx,
+        greaterThan(tester.getTopRight(boxes.at(0)).dx),
+      );
     });
 
     testWidgets('a null callback, or enabled false, disables them', (
