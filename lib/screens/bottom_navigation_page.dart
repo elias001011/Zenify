@@ -242,6 +242,17 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
           bottom: playing ? MiniPlayer.playerHeight + _margin * 2 : 0,
           left: _margin + _railWidth,
         ),
+        if (playing)
+          const Positioned(
+            // The whole width, under the rail like the page background:
+            // started beside it, the fade would cut the content in a
+            // hard line at the rail's edge.
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: _margin + MiniPlayer.playerHeight + _BottomScrim.fade,
+            child: _BottomScrim(),
+          ),
         Positioned(
           left: _margin,
           // Below the status bar of a tablet or a phone on its side.
@@ -269,14 +280,6 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
             ),
           ),
         ),
-        if (playing)
-          const Positioned(
-            left: _margin + _railWidth,
-            right: 0,
-            bottom: 0,
-            height: _margin + MiniPlayer.playerHeight + _BottomScrim.fade,
-            child: _BottomScrim(),
-          ),
         if (playing)
           const Positioned(
             left: _margin * 2 + _railWidth,
