@@ -512,8 +512,8 @@ class NavigationManager {
     return CustomTransitionPage<void>(
       key: state.pageKey,
       child: child,
-      transitionDuration: const Duration(milliseconds: 170),
-      reverseTransitionDuration: const Duration(milliseconds: 140),
+      transitionDuration: const Duration(milliseconds: 195),
+      reverseTransitionDuration: const Duration(milliseconds: 160),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
           child,
     );
@@ -526,8 +526,8 @@ class NavigationManager {
     return CustomTransitionPage<void>(
       key: state.pageKey,
       child: child,
-      transitionDuration: const Duration(milliseconds: 170),
-      reverseTransitionDuration: const Duration(milliseconds: 140),
+      transitionDuration: const Duration(milliseconds: 195),
+      reverseTransitionDuration: const Duration(milliseconds: 160),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
         final curvedAnimation = CurvedAnimation(
           parent: animation,

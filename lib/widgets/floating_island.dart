@@ -39,7 +39,7 @@ const double _fieldWidth = 480;
 
 /// How long the island takes to grow or shrink: as long as pages take to come
 /// in, so both settle together.
-const _resizeDuration = Duration(milliseconds: 170);
+const _resizeDuration = Duration(milliseconds: 195);
 
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
@@ -676,22 +676,20 @@ class _IslandSurface extends StatelessWidget {
                   curve: Motion.curve,
                   alignment: AlignmentDirectional.centerStart,
                   clipBehavior: Clip.none,
-                  child: _fade(
-                    SizedBox(
-                      key: contentKey,
-                      width: width,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (back != null) const _ButtonSpace(),
-                          Flexible(
-                            fit: width == null ? FlexFit.loose : FlexFit.tight,
-                            child: content,
-                          ),
-                          if (search != null) const _ButtonSpace(),
-                          const SizedBox(width: 2),
-                        ],
-                      ),
+                  child: SizedBox(
+                    key: contentKey,
+                    width: width,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (back != null) const _ButtonSpace(),
+                        Flexible(
+                          fit: width == null ? FlexFit.loose : FlexFit.tight,
+                          child: content,
+                        ),
+                        if (search != null) const _ButtonSpace(),
+                        const SizedBox(width: 2),
+                      ],
                     ),
                   ),
                 ),
@@ -699,13 +697,13 @@ class _IslandSurface extends StatelessWidget {
                   start: 0,
                   top: 0,
                   bottom: 0,
-                  child: _fade(_button(back)),
+                  child: _button(back),
                 ),
                 PositionedDirectional(
                   end: 2,
                   top: 0,
                   bottom: 0,
-                  child: _fade(_button(search)),
+                  child: _button(search),
                 ),
               ],
             );
@@ -719,39 +717,6 @@ class _IslandSurface extends StatelessWidget {
   static Widget _button(Widget? button) => button == null
       ? const SizedBox.shrink()
       : KeyedSubtree(key: const ValueKey(true), child: button);
-
-  static Widget _fade(Widget child) => AnimatedSwitcher(
-    duration: const Duration(milliseconds: 120),
-    // One goes, then the other comes: two titles at once are unreadable.
-    switchOutCurve: const Interval(0.6, 1),
-    switchInCurve: const Interval(0.4, 1),
-    layoutBuilder: (current, previous) => Stack(
-      fit: StackFit.passthrough,
-      clipBehavior: Clip.none,
-      children: [
-        // On their way out they take no room, no taps and no focus. One that
-        // comes back before it is gone is the same child again.
-        for (final MapEntry(:key, value: child) in {
-          for (final child in previous) child.key: child,
-        }.entries)
-          if (key != current?.key) _layer(child, leaving: true),
-        if (current != null) _layer(current, leaving: false),
-      ],
-    ),
-    child: child,
-  );
-
-  static Widget _layer(Widget child, {required bool leaving}) =>
-      PositionedDirectional(
-        key: child.key,
-        start: leaving ? 0 : null,
-        top: leaving ? 0 : null,
-        bottom: leaving ? 0 : null,
-        child: IgnorePointer(
-          ignoring: leaving,
-          child: ExcludeFocus(excluding: leaving, child: child),
-        ),
-      );
 }
 
 /// As wide as the [IconButton] over it: they are smaller on desktop.

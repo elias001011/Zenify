@@ -49,4 +49,26 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('the title swaps at once, with no fade to blink', (tester) async {
+    Widget page(String title) =>
+        localizedApp(IslandScaffold(title: title, body: const Text('body')));
+    await tester.pumpWidget(page('Home'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Home'), findsOneWidget);
+
+    await tester.pumpWidget(page('Library'));
+    // No frame of fade: the new title is fully there, the old one gone.
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('Home'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(FloatingSurface),
+        matching: find.byType(FadeTransition),
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 }
