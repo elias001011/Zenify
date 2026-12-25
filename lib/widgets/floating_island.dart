@@ -113,11 +113,24 @@ class _IslandHostState extends State<IslandHost> {
         Positioned.fill(
           child: _IslandLayer(
             // Pages all fill the same island; only one with none fades it.
+            // The fade carries no key of its own, so each copy gets the
+            // switcher's: coming back mid-fade crossfades with the copy
+            // on its way out instead of dropping it.
             child: AnimatedSwitcher(
               duration: Motion.short,
-              layoutBuilder: (current, previous) =>
-                  Stack(children: [...previous, ?current]),
-              child: _island ?? const SizedBox.shrink(),
+              transitionBuilder: (child, animation) =>
+                  FadeTransition(opacity: animation, child: child),
+              layoutBuilder: (current, previous) => Stack(
+                children: [
+                  // A copy on its way out takes no taps.
+                  for (final child in previous) IgnorePointer(child: child),
+                  ?current,
+                ],
+              ),
+              child: KeyedSubtree(
+                key: ValueKey(_island == null ? 'no-island' : 'island'),
+                child: _island ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

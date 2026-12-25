@@ -25,9 +25,11 @@ void main() {
   final header = GlobalKey();
   late final GoRouter router;
   var filter = '';
+  var underIslandTaps = 0;
 
   setUp(() {
     filter = '';
+    underIslandTaps = 0;
     offlineMode.value = false;
     searchHistoryNotifier.value = ['Blue hour'];
   });
@@ -123,7 +125,24 @@ void main() {
                 '/settings',
                 const IslandScaffold(title: 'Settings', body: Text('Set')),
                 routes: [
-                  page('license', const IslandHidden(child: Text('Licenses'))),
+                  page(
+                    'license',
+                    IslandHidden(
+                      // Under where the island floats, so a tap there can
+                      // tell whether a fading island still takes it.
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: SizedBox(
+                          width: 360,
+                          height: 56,
+                          child: TextButton(
+                            onPressed: () => underIslandTaps++,
+                            child: const Text('Licenses'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -565,6 +584,179 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Over'), findsNothing);
     expect(title('Settings'), findsOneWidget);
+  });
+
+  testWidgets('the island fades out and in for a page with none', (
+    tester,
+  ) async {
+    // The opacity of each island copy, outgoing ones first.
+    List<double> opacities() => [
+      for (final element in island.evaluate())
+        () {
+          var opacity = 1.0;
+          element.visitAncestorElements((ancestor) {
+            if (ancestor.widget case final FadeTransition fade) {
+              opacity = fade.opacity.value;
+              return false;
+            }
+            return true;
+          });
+          return opacity;
+        }(),
+    ];
+    Finder titleFade() =>
+        find.ancestor(of: title('Settings'), matching: find.byType(Opacity));
+    // The page fills the island one frame after it is built.
+    Future<void> open(String path) async {
+      router.go(path);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await pumpApp(tester);
+    await open('/settings');
+    await tester.pumpAndSettle();
+    final search = tester.getCenter(find.byTooltip('Search'));
+
+    // Out: still there while it fades, gone once the fade is done, and
+    // the fading copy takes no tap meant for the page under it.
+    await open('/settings/license');
+    expect(island, findsOneWidget, reason: 'fading out, not popped out');
+    await tester.pump(const Duration(milliseconds: 50));
+    final fading = opacities().single;
+    expect(fading, inExclusiveRange(0, 1));
+    await tester.tapAt(search);
+    await tester.pump();
+    expect(underIslandTaps, 1, reason: 'the tap reaches the page');
+    expect(find.byType(SearchPage), findsNothing);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacities().single, lessThan(fading));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(island, findsNothing, reason: 'gone at the end of the fade');
+    await tester.pumpAndSettle();
+
+    // Back in from empty: the island fades in, and so does its title,
+    // as it does into any empty island.
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacities().single, inExclusiveRange(0, 1));
+    expect(titleFade(), findsOneWidget, reason: 'empty to title fades');
+    await tester.pumpAndSettle();
+    expect(opacities().single, 1);
+    expect(titleFade(), findsNothing);
+
+    // Back during the fade out: the two copies crossfade and the title
+    // is there at once, its text never having left the island.
+    await open('/settings/license');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opacities().single, inExclusiveRange(0, 1));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsNWidgets(2), reason: 'outgoing and incoming');
+    expect(titleFade(), findsNothing, reason: 'no title fade to blink');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(island, findsOneWidget);
+    expect(title('Settings'), findsOneWidget);
+    expect(opacities().single, 1);
+
+    // In and out faster than the fade, over and over: no copy is left
+    // behind, and no text claim either, so the title still fades into
+    // the island once it has emptied for good.
+    for (var i = 0; i < 4; i++) {
+      await open('/settings/license');
+      await tester.pump(const Duration(milliseconds: 30));
+      await open('/settings');
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpAndSettle();
+    expect(island, findsOneWidget);
+    expect(title('Settings'), findsOneWidget);
+    await open('/settings/license');
+    await tester.pumpAndSettle();
+    expect(island, findsNothing);
+    await open('/settings');
+    expect(titleFade(), findsOneWidget, reason: 'no claim left behind');
+    await tester.pumpAndSettle();
+    expect(title('Settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the island fades beside the rail too', (tester) async {
+    await pumpApp(tester, size: const Size(1280, 800));
+    router.go('/settings');
+    await tester.pumpAndSettle();
+    expect(rect(tester).left, greaterThan(84));
+    router.go('/settings/license');
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsOneWidget, reason: 'fading out on desktop');
+    await tester.pump(const Duration(milliseconds: 50));
+    final fade = find.ancestor(
+      of: island,
+      matching: find.byType(FadeTransition),
+    );
+    expect(
+      tester.widget<FadeTransition>(fade.first).opacity.value,
+      inExclusiveRange(0, 1),
+    );
+    await tester.pumpAndSettle();
+    expect(island, findsNothing);
+    router.go('/settings');
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(island, findsOneWidget, reason: 'fading in on desktop');
+    await tester.pumpAndSettle();
+    expect(title('Settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a fading island with a field in it breaks nothing', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    // The search page goes, its controller and focus with it, while its
+    // field is still fading out in the island.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'sea');
+    router.go('/settings/license');
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsOneWidget, reason: 'the field fades out');
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(island, findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.takeException(), isNull);
+
+    // A page filter left for a page with no island keeps its text for
+    // the way back, claim and all.
+    router.go('/library/songs');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'sea');
+    router.go('/settings/license');
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsOneWidget, reason: 'the filter fades out');
+    await tester.pumpAndSettle();
+    expect(island, findsNothing);
+    expect(tester.takeException(), isNull);
+    router.go('/library/songs');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'sea'), findsOneWidget);
+    expect(filter, 'sea');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a menu opens over the island; one left open keeps its page', (
