@@ -85,10 +85,17 @@ void main() {
     await LibraryMergeService.exportLibrary();
     final remote = SyncDocument()
       ..capture({'wrappedListeningStats': recap(2)}, null, 'remote');
-    var once = false;
+    var prepared = false;
+    var flushed = false;
     LibraryMergeService.fault = (stage) async {
-      if (stage == 'recapFlushed' && !once) {
-        once = true;
+      // The flush now happens between attempts, so pending progress during
+      // preparation is what sends the merge to that flush first.
+      if (stage == 'prepared' && !prepared) {
+        prepared = true;
+        listeningStatsService.recordListeningTime(const Duration(seconds: 60));
+      }
+      if (stage == 'recapFlushed' && !flushed) {
+        flushed = true;
         listeningStatsService.recordListeningTime(const Duration(seconds: 180));
       }
     };
@@ -96,8 +103,37 @@ void main() {
       payload(remote, categories: {SyncCategory.recap}),
       categories: {SyncCategory.recap},
     );
-    expect(seconds(), 180);
+    expect(seconds(), 240);
   });
+  test(
+    'a slow recap merge while playing does not retry on its own flush',
+    () async {
+      await Hive.box('user').put('likedSongs', [song('a')]);
+      await Hive.box('user').put('wrappedListeningStats', recap(1));
+      await LibraryMergeService.exportLibrary();
+      final remote = SyncDocument()
+        ..capture({'wrappedListeningStats': recap(2)}, null, 'remote');
+      listeningStatsService.startListeningSession(
+        song('a'),
+        duration: const Duration(minutes: 5),
+      );
+      LibraryMergeService.fault = (stage) async {
+        if (stage == 'prepared') {
+          await Future<void>.delayed(const Duration(milliseconds: 1100));
+        }
+      };
+      final result = await LibraryMergeService.mergeLibrary(
+        payload(remote, categories: {SyncCategory.recap}),
+        categories: {SyncCategory.recap},
+      );
+      expect(result.changed, contains('wrappedListeningStats'));
+      // The merged recap landed; the seconds played during the merge are
+      // recorded on top of it at the next checkpoint, not lost.
+      expect(seconds(), 120);
+      await listeningStatsService.prepareForSync();
+      expect(seconds(), greaterThanOrEqualTo(121));
+    },
+  );
   test('failed favourites merge preserves listening progress', () async {
     await Hive.box('user').put('likedSongs', [song('a')]);
     await LibraryMergeService.exportLibrary();
