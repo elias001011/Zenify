@@ -46,6 +46,22 @@ void main() {
     final island = tester.getRect(find.byType(FloatingSurface).first);
     final search = tester.getCenter(find.byTooltip('Search'));
 
+    // A round button within the island, not stretched to its edges.
+    final button = tester.getRect(
+      find
+          .descendant(
+            of: find.ancestor(
+              of: find.byTooltip('Search'),
+              matching: find.byType(IconButton),
+            ),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(button.width, button.height);
+    expect(button.top, greaterThan(island.top));
+    expect(button.bottom, lessThan(island.bottom));
+
     Future<Color Function(double, double)> capture() async {
       final pixels = await tester.runAsync(() async {
         final boundary = screen.currentContext!.findRenderObject()!;
