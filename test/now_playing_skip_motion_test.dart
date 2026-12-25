@@ -191,6 +191,50 @@ void main() {
     await disposePlayer(tester);
   });
 
+  testWidgets('opening lyrics keeps the same cover, never reloading it', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPlayer(tester);
+    // No artwork: the default Zenify cover Elias saw loading mid-animation.
+    final cover = tester.element(find.byKey(const ValueKey('a')));
+
+    await tester.tap(find.byTooltip('Lyrics'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.element(find.byKey(const ValueKey('a'))), same(cover));
+
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.byTooltip('Lyrics'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.element(find.byKey(const ValueKey('a'))), same(cover));
+
+    await disposePlayer(tester);
+  });
+
+  testWidgets('opening lyrics mid-slide drops the leaving cover at once', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPlayer(tester);
+
+    await tester.tap(find.byIcon(FluentIcons.next_24_filled));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('a')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Lyrics'));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('a')), findsNothing);
+    expect(find.byKey(const ValueKey('b')), findsOneWidget);
+
+    await disposePlayer(tester);
+  });
+
   for (final panel in ['Lyrics', 'Queue']) {
     testWidgets('a phone keeps the small cover still on a skip ($panel open)', (
       tester,

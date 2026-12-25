@@ -207,11 +207,16 @@ class _SkipSlideState extends State<_SkipSlide> {
 
   Widget _transition(Widget child, Animation<double> animation) {
     final motion = (child as _SlidingCover).motion..animation = animation;
+    // A panel opening mid-slide ends it: the leaving cover goes now, not
+    // when the switcher's clock runs out under the new one.
+    if (!widget.enabled && !identical(motion, _motion)) {
+      return const SizedBox.shrink();
+    }
     return AnimatedBuilder(
       animation: animation,
       child: child,
       builder: (context, child) {
-        final step = MediaQuery.sizeOf(context).width;
+        final step = widget.enabled ? MediaQuery.sizeOf(context).width : 0.0;
         return Transform.translate(
           offset: Offset((1 - animation.value) * motion.direction * step, 0),
           child: child,
@@ -220,6 +225,9 @@ class _SkipSlideState extends State<_SkipSlide> {
     );
   }
 
+  Widget _stillTransition(Widget child, Animation<double> animation) =>
+      _transition(child, animation);
+
   @override
   Widget build(BuildContext context) {
     // Keep the cover and its shadow on their own layer while sliding.
@@ -227,10 +235,13 @@ class _SkipSlideState extends State<_SkipSlide> {
       key: ValueKey(widget.trackId),
       child: widget.child,
     );
-    if (!widget.enabled) return cover;
+    // Always the switcher, even without the slide: dropping it when a
+    // panel opens remounted the cover, and it loaded again mid-animation.
     return AnimatedSwitcher(
-      duration: Motion.medium,
-      transitionBuilder: _transition,
+      duration: widget.enabled ? Motion.medium : Duration.zero,
+      // A new builder when the slide toggles, so the switcher rebuilds its
+      // entries; the wrapper shape is the same, or the cover remounts.
+      transitionBuilder: widget.enabled ? _transition : _stillTransition,
       child: _SlidingCover(_motion, cover),
     );
   }
