@@ -2,10 +2,6 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 
-/// How a [DialogCancel] looks: a text button, one in the muted text colour, or
-/// one with an outline.
-enum DialogCancelStyle { text, mutedText, outlined }
-
 /// The shape both buttons of a dialog share: squared, radius 12.
 final _dialogButtonShape = RoundedRectangleBorder(
   borderRadius: BorderRadius.circular(12),
@@ -72,19 +68,12 @@ class DialogSecondary extends StatelessWidget {
   }
 }
 
-/// The Cancel button of a dialog: outlined, squared, radius 12, unless
-/// [style] says otherwise. [onPressed] defaults to closing the dialog;
-/// [enabled] false disables it.
+/// The Cancel button of a dialog: outlined, squared, radius 12.
+/// [onPressed] defaults to closing the dialog; [enabled] false disables it.
 class DialogCancel extends StatelessWidget {
-  const DialogCancel({
-    super.key,
-    this.onPressed,
-    this.style = DialogCancelStyle.outlined,
-    this.enabled = true,
-  });
+  const DialogCancel({super.key, this.onPressed, this.enabled = true});
 
   final VoidCallback? onPressed;
-  final DialogCancelStyle style;
   final bool enabled;
 
   @override
@@ -93,28 +82,14 @@ class DialogCancel extends StatelessWidget {
     final onPressed = !enabled
         ? null
         : this.onPressed ?? () => Navigator.pop(context);
-    final label = context.l10n!.cancel;
-    return switch (style) {
-      DialogCancelStyle.text => TextButton(
-        onPressed: onPressed,
-        child: Text(label),
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: colorScheme.outline),
+        shape: _dialogButtonShape,
       ),
-      DialogCancelStyle.mutedText => TextButton(
-        onPressed: onPressed,
-        child: Text(
-          label,
-          style: TextStyle(color: colorScheme.onSurfaceVariant),
-        ),
-      ),
-      DialogCancelStyle.outlined => OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          side: BorderSide(color: colorScheme.outline),
-          shape: _dialogButtonShape,
-        ),
-        child: Text(label),
-      ),
-    };
+      child: Text(context.l10n!.cancel),
+    );
   }
 }
 

@@ -26,49 +26,38 @@ void main() {
   }
 
   group('DialogCancel', () {
-    for (final style in DialogCancelStyle.values) {
-      testWidgets('closes the dialog and returns null ($style)', (
-        tester,
-      ) async {
-        await mount(tester);
-        var closed = false;
-        String? result = 'still open';
-        unawaited(
-          showDialog<String>(
-            context: page,
-            builder: (_) => AlertDialog(actions: [DialogCancel(style: style)]),
-          ).then((value) {
-            closed = true;
-            result = value;
-          }),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Cancel'), findsOneWidget);
-        await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
-        expect(closed, isTrue);
-        expect(result, isNull);
-        expect(find.byType(AlertDialog), findsNothing);
-      });
-    }
+    testWidgets('closes the dialog and returns null', (tester) async {
+      await mount(tester);
+      var closed = false;
+      String? result = 'still open';
+      unawaited(
+        showDialog<String>(
+          context: page,
+          builder: (_) => const AlertDialog(actions: [DialogCancel()]),
+        ).then((value) {
+          closed = true;
+          result = value;
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(result, isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
 
-    testWidgets('has the button of its style', (tester) async {
+    testWidgets('is the outlined button', (tester) async {
       await mount(tester);
       unawaited(
         showDialog<void>(
           context: page,
-          builder: (_) => const AlertDialog(
-            actions: [
-              DialogCancel(),
-              DialogCancel(style: DialogCancelStyle.mutedText),
-              DialogCancel(style: DialogCancelStyle.text),
-            ],
-          ),
+          builder: (_) => const AlertDialog(actions: [DialogCancel()]),
         ),
       );
       await tester.pumpAndSettle();
-      // The default is the outlined one; the text styles stay text buttons.
-      expect(find.widgetWithText(TextButton, 'Cancel'), findsNWidgets(2));
+      expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
       expect(find.widgetWithText(OutlinedButton, 'Cancel'), findsOneWidget);
     });
 
