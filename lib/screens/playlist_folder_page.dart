@@ -80,6 +80,8 @@ class _PlaylistFolderPageState extends State<PlaylistFolderPage> {
           background: const PageGlow(source: null),
           actions: [
             PopupMenuButton<String>(
+              // Over the island and the dock, which float above the pages.
+              useRootNavigator: true,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
