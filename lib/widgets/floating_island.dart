@@ -39,7 +39,7 @@ const double _fieldWidth = 480;
 
 /// How long the island takes to grow or shrink: as long as pages take to come
 /// in, so both settle together.
-const _resizeDuration = Duration(milliseconds: 195);
+const _resizeDuration = Duration(milliseconds: 170);
 
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
