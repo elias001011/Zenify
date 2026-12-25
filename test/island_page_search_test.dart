@@ -144,6 +144,43 @@ void main() {
     page.dispose();
   });
 
+  testWidgets('the spinner sits centred in the space the button reserves', (
+    tester,
+  ) async {
+    // Desktop buttons are 40 wide, phone ones 48; the spinner takes the
+    // button's place, so it is that wide and centred on the same point.
+    for (final (tapTarget, width) in [
+      (MaterialTapTargetSize.shrinkWrap, 40.0),
+      (MaterialTapTargetSize.padded, 48.0),
+    ]) {
+      final page = _PageSearch();
+      page.loading.value = true;
+      await tester.pumpWidget(
+        localizedApp(
+          Theme(
+            data: ThemeData(materialTapTargetSize: tapTarget),
+            child: _page(page.value),
+          ),
+        ),
+      );
+      // The spinner itself never settles; the island resize does.
+      await tester.pump(const Duration(milliseconds: 300));
+      final island = tester.getRect(find.byType(FloatingSurface));
+      final spinner = find.byType(Spinner);
+      expect(spinner, findsOneWidget);
+      final box = find.ancestor(of: spinner, matching: find.byType(SizedBox));
+      expect(tester.getSize(box.first).width, width, reason: '$tapTarget');
+      // The reserved space ends 2 from the island's edge.
+      expect(
+        island.right - tester.getCenter(spinner).dx,
+        2 + width / 2,
+        reason: '$tapTarget',
+      );
+      await tester.pumpWidget(const SizedBox());
+      page.dispose();
+    }
+  });
+
   testWidgets(
     'the clear button empties the text, tells the page, keeps focus',
     (tester) async {

@@ -281,11 +281,21 @@ void main() {
   testWidgets('a title fades into an empty island, never over another text', (
     tester,
   ) async {
-    double opacity(String text) => tester
-        .widget<Opacity>(
-          find.ancestor(of: title(text), matching: find.byType(Opacity)).first,
-        )
-        .opacity;
+    // No Opacity over the title is full strength, with no tween running.
+    double opacity(String text) {
+      final fade = find.ancestor(
+        of: title(text),
+        matching: find.byType(Opacity),
+      );
+      return fade.evaluate().isEmpty
+          ? 1
+          : tester.widget<Opacity>(fade.first).opacity;
+    }
+
+    Finder tweens() => find.descendant(
+      of: island,
+      matching: find.byType(TweenAnimationBuilder<double>),
+    );
     // The page fills the island one frame after it is built.
     Future<void> open(String path) async {
       router.go(path);
@@ -296,6 +306,7 @@ void main() {
     await pumpApp(tester);
     await open('/library');
     expect(opacity('Library'), 1, reason: 'title to title');
+    expect(tweens(), findsNothing, reason: 'a suppressed fade does not run');
     await open('/home/recap');
     expect(opacity('Time machine and more'), 1, reason: 'title to title');
     await tester.pumpAndSettle();
@@ -308,6 +319,7 @@ void main() {
     await tester.pumpAndSettle();
     await open('/home');
     expect(opacity('Zenify'), 1, reason: 'the search field is text too');
+    expect(tweens(), findsNothing, reason: 'nor after the search field');
 
     // Liked songs shows no title until its header scrolls away.
     await open('/library/songs');
@@ -525,8 +537,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(island, findsNothing);
     await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    // The island was empty, so its title fades in like any other.
+    final fade = find.ancestor(
+      of: title('Settings'),
+      matching: find.byType(Opacity),
+    );
+    expect(fade, findsOneWidget, reason: 'back from an empty island');
+    expect(tester.widget<Opacity>(fade).opacity, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.widget<Opacity>(fade).opacity, inExclusiveRange(0, 1));
     await tester.pumpAndSettle();
     expect(title('Settings'), findsOneWidget);
+    expect(fade, findsNothing, reason: 'faded in, and the tween is done');
 
     // Outside the tabs, over them: its own island.
     Navigator.of(tester.element(find.text('Set')), rootNavigator: true).push(

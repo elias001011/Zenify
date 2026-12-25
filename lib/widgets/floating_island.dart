@@ -536,9 +536,10 @@ class _IslandState extends State<_Island> {
     return ValueListenableBuilder<bool>(
       valueListenable: loading,
       builder: (context, loading, _) => loading
-          ? const SizedBox(
-              width: 48,
-              child: Center(child: Spinner(size: 20, strokeWidth: 2)),
+          ? SizedBox(
+              // The button's own width, so its centre does not jump.
+              width: _ButtonSpace.width(context),
+              child: const Center(child: Spinner(size: 20, strokeWidth: 2)),
             )
           : button,
     );
@@ -630,7 +631,7 @@ class _IslandState extends State<_Island> {
 /// The island itself. Whatever changes in it, the page included, it grows or
 /// shrinks from the width it has: Back and the search button stay on its
 /// edges, and only what is between them fades from one to the next.
-class _IslandSurface extends StatelessWidget {
+class _IslandSurface extends StatefulWidget {
   const _IslandSurface({
     required this.text,
     required this.contentKey,
@@ -654,9 +655,49 @@ class _IslandSurface extends StatelessWidget {
   final double? width;
 
   @override
+  State<_IslandSurface> createState() => _IslandSurfaceState();
+}
+
+class _IslandSurfaceState extends State<_IslandSurface> {
+  // A field has text too: its own or its hint. The surface claims it for
+  // as long as it is the field, and lets go when it goes away, so an
+  // island that empties (a page with none) leaves no text behind.
+  @override
+  void initState() {
+    super.initState();
+    if (widget.width != null) widget.text._claim(this);
+  }
+
+  @override
+  void didUpdateWidget(_IslandSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) oldWidget.text._release(this);
+    if (widget.width != null) {
+      widget.text._claim(this);
+    } else if (oldWidget.width != null) {
+      // The title taking the field's place mounts this frame and must
+      // still see the field's text; drop the claim once it has, leaving
+      // the title's own. If an empty title took the place, the island
+      // is left with no text, as it should be.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.width == null) widget.text._release(this);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.text._release(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // A field has text too: its own or its hint.
-    if (width != null) text.shown = true;
+    final width = widget.width;
+    final contentKey = widget.contentKey;
+    final back = widget.back;
+    final content = widget.content;
+    final searchNeedsNetwork = widget.searchNeedsNetwork;
     return FloatingSurface(
       strongerTranslucentTint: true,
       borderRadius: const BorderRadius.all(Radius.circular(_islandHeight / 2)),
@@ -665,7 +706,7 @@ class _IslandSurface extends StatelessWidget {
         child: ValueListenableBuilder<bool>(
           valueListenable: offlineMode,
           builder: (context, offline, _) {
-            final search = searchNeedsNetwork && offline ? null : this.search;
+            final search = searchNeedsNetwork && offline ? null : widget.search;
             return Stack(
               fit: StackFit.passthrough,
               children: [
@@ -761,8 +802,17 @@ class _BeforeButton extends CustomClipper<Rect> {
 }
 
 /// Whether the island has text in it now, whichever page put it there.
+/// Claimed by the title or the field showing it and released when that
+/// goes away, so a copy still fading out can neither clear its
+/// successor's claim nor leave one behind in an empty island.
 class _IslandText {
-  bool shown = false;
+  final _owners = <Object>{};
+
+  bool get shown => _owners.isNotEmpty;
+
+  void _claim(Object owner) => _owners.add(owner);
+
+  void _release(Object owner) => _owners.remove(owner);
 }
 
 /// The title fades into an island with no text. In place of another text it is
@@ -789,20 +839,40 @@ class _IslandTitleState extends State<_IslandTitle> {
   double? _from;
 
   @override
+  void didUpdateWidget(_IslandTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) oldWidget.text._release(this);
+  }
+
+  @override
+  void dispose() {
+    widget.text._release(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
     valueListenable: widget.shown,
     child: widget.child,
     builder: (context, shown, child) {
       if (!shown || child == null) {
         _from = null;
-        widget.text.shown = false;
+        widget.text._release(this);
         return const SizedBox.shrink();
       }
+      // Decided before claiming: another text already there means this
+      // one takes its place at once, with no fade to run at all.
       final from = _from ??= widget.text.shown ? 1 : 0;
-      widget.text.shown = true;
+      widget.text._claim(this);
+      if (from == 1) return child;
       return TweenAnimationBuilder<double>(
         tween: Tween(begin: from, end: 1),
         duration: Motion.short,
+        // Once faded in, the plain title again: no tween left running
+        // over a title that only changes its words.
+        onEnd: () {
+          if (mounted && _from == 0) setState(() => _from = 1);
+        },
         builder: (context, opacity, child) =>
             Opacity(opacity: opacity, child: child),
         child: child,
