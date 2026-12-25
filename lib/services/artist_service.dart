@@ -149,7 +149,8 @@ Future<Map<String, dynamic>?> resolveArtist(
         stackTrace: stackTrace,
       );
     }
-  } else if (normalizedLookup != normalizedSourceSongId) {
+  } else if (normalizedLookup != normalizedSourceSongId &&
+      !isPlaceholderChannelId(normalizedLookup)) {
     addAliases(normalizedLookup);
   }
 
@@ -157,7 +158,10 @@ Future<Map<String, dynamic>?> resolveArtist(
     terms,
     trustedLookupId: normalizedLookup,
     preferredImage: preferredImage,
-    allowFirstResultForTrustedSeed: preferredVerified && displayName != null,
+    allowFirstResultForTrustedSeed:
+        preferredVerified &&
+        displayName != null &&
+        !isPlaceholderChannelId(normalizedLookup),
   );
 
   if (artist == null) {
@@ -248,7 +252,8 @@ String? getCachedArtistImageSync({
   }
 
   final box = Hive.isBoxOpen('cache') ? Hive.box('cache') : null;
-  final id = artistId?.trim() ?? '';
+  final rawId = artistId?.trim() ?? '';
+  final id = isPlaceholderChannelId(rawId) ? '' : rawId;
   if (id.isNotEmpty) {
     final cached = box?.get(_artistProfileCacheKey(id));
     if (cached is Map) {
@@ -319,21 +324,28 @@ Future<Map<String, dynamic>?> getArtistProfile(
   String? preferredImage,
   bool preferredVerified = false,
 }) {
+  // A placeholder id names no channel: the artist is known by name only,
+  // exactly as if no id had been saved with the song.
+  final trimmed = artistId.trim();
+  final name = preferredName?.trim() ?? '';
+  final lookup = isPlaceholderChannelId(trimmed) && name.isNotEmpty
+      ? name
+      : trimmed;
+  final verified = preferredVerified && !isPlaceholderChannelId(trimmed);
   Future<Map<String, dynamic>?> load() async {
-    final lookup = artistId.trim();
     if (!forceRefresh && !_isChannelId(lookup)) {
       final cached = await getCachedArtistProfileForSong(lookup, sourceSongId);
       if (cached != null) return cached;
     }
     final profile = await _getArtistProfile(
-      artistId,
+      lookup,
       forceRefresh: forceRefresh,
       cacheResult: cacheResult,
       sourceSongId: sourceSongId,
       sourceVideoAuthor: sourceVideoAuthor,
       preferredName: preferredName,
       preferredImage: preferredImage,
-      preferredVerified: preferredVerified,
+      preferredVerified: verified,
     );
     final resolvedId = profile?['ytid']?.toString();
     final alias = _isChannelId(lookup) ? preferredName?.trim() : lookup;
@@ -362,14 +374,13 @@ Future<Map<String, dynamic>?> getArtistProfile(
   }
 
   if (forceRefresh || !cacheResult) return load();
-  final lookup = artistId.trim();
   final key = (
     _isChannelId(lookup) ? lookup : lookup.toLowerCase(),
     sourceSongId,
     sourceVideoAuthor,
     preferredName,
     preferredImage,
-    preferredVerified,
+    verified,
   );
   final pending = _artistProfileRequests[key];
   if (pending != null) return pending;
@@ -1220,4 +1231,5 @@ String _canonicalArtistName(String value) {
   return lower.replaceAll(ArtistPatterns.multipleSpaces, '');
 }
 
-bool _isChannelId(String value) => ChannelId.validateChannelId(value);
+bool _isChannelId(String value) =>
+    !isPlaceholderChannelId(value) && ChannelId.validateChannelId(value);

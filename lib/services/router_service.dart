@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
+import 'package:musify/constants/artist_constants.dart';
 import 'package:musify/constants/version.dart';
 import 'package:musify/screens/about_page.dart';
 import 'package:musify/screens/artist_page.dart';
@@ -437,8 +438,9 @@ class NavigationManager {
     String sourceSongId = '',
     String videoAuthor = '',
   }) {
-    final lookup = artistId.isNotEmpty
-        ? artistId
+    final knownId = isPlaceholderChannelId(artistId) ? '' : artistId;
+    final lookup = knownId.isNotEmpty
+        ? knownId
         : name.isNotEmpty
         ? name
         : sourceSongId;
@@ -446,7 +448,7 @@ class NavigationManager {
     return (
       path: artistPath(context, lookup),
       extra: {
-        'ytid': artistId.isNotEmpty ? artistId : lookup,
+        'ytid': knownId.isNotEmpty ? knownId : lookup,
         if (name.isNotEmpty) 'title': name,
         if (sourceSongId.isNotEmpty) 'sourceSongId': sourceSongId,
         if (videoAuthor.isNotEmpty) 'videoAuthor': videoAuthor,
