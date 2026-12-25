@@ -61,6 +61,20 @@ void main() {
     // No frame of fade: the new title is fully there, the old one gone.
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('Home'), findsNothing);
+    // Nor any of its own: from the first frame on it is at full strength.
+    expect(
+      tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.text('Library'),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity,
+      1,
+    );
     expect(
       find.descendant(
         of: find.byType(FloatingSurface),

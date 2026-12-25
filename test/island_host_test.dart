@@ -278,6 +278,58 @@ void main() {
     }),
   );
 
+  testWidgets('a title fades into an empty island, never over another text', (
+    tester,
+  ) async {
+    double opacity(String text) => tester
+        .widget<Opacity>(
+          find.ancestor(of: title(text), matching: find.byType(Opacity)).first,
+        )
+        .opacity;
+    // The page fills the island one frame after it is built.
+    Future<void> open(String path) async {
+      router.go(path);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await pumpApp(tester);
+    await open('/library');
+    expect(opacity('Library'), 1, reason: 'title to title');
+    await open('/home/recap');
+    expect(opacity('Time machine and more'), 1, reason: 'title to title');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump();
+    expect(opacity('Zenify'), 1, reason: 'back to a title');
+    await tester.pumpAndSettle();
+    await open('/search');
+    await tester.pumpAndSettle();
+    await open('/home');
+    expect(opacity('Zenify'), 1, reason: 'the search field is text too');
+
+    // Liked songs shows no title until its header scrolls away.
+    await open('/library/songs');
+    await tester.pumpAndSettle();
+    expect(title('Liked songs'), findsNothing);
+    await open('/library');
+    expect(opacity('Library'), 0, reason: 'nothing to title');
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacity('Library'), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(opacity('Library'), 1);
+    await open('/library/songs');
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    for (var i = 0; i < 20 && title('Liked songs').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(opacity('Liked songs'), lessThan(1), reason: 'scrolled in');
+    await tester.pumpAndSettle();
+    expect(opacity('Liked songs'), 1);
+  });
+
   testWidgets('each tab keeps its page in the island', (tester) async {
     await pumpApp(tester);
     router.go('/home/recap');

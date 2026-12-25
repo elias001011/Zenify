@@ -110,6 +110,7 @@ class _IslandHostState extends State<IslandHost> {
   final _fronts = <NavigatorState, BuildContext>{};
   BuildContext? _page;
   Widget? _island;
+  final _text = _IslandText();
 
   /// Called by [page] each time it builds, which it also does when it comes
   /// to the front or leaves it: it reads its route and its tab's
@@ -401,6 +402,7 @@ class _IslandState extends State<_Island> {
   final _ownFocusNode = FocusNode();
   bool _searching = false;
   _IslandHostState? _host;
+  final _ownText = _IslandText();
 
   /// Whether the search button opens the search page, which needs a network.
   bool get _usesOnlineSearch =>
@@ -517,15 +519,17 @@ class _IslandState extends State<_Island> {
   @override
   Widget build(BuildContext context) {
     final field = widget.pageSearch != null || _searching;
+    final host = _host = IslandHost._of(context);
+    final text = host?._text ?? _ownText;
     final island = _IslandSurface(
+      text: text,
       contentKey: ValueKey((this, field)),
       back: _buildBack(context),
-      content: field ? _buildField(context) : _buildBar(context),
+      content: field ? _buildField(context) : _buildBar(context, text),
       search: _buildSearchButton(context, field),
       searchNeedsNetwork: _usesOnlineSearch,
       width: field ? _fieldWidth : null,
     );
-    final host = _host = IslandHost._of(context);
     host?._show(context, island);
 
     return PopScope(
@@ -580,7 +584,7 @@ class _IslandState extends State<_Island> {
     );
   }
 
-  Widget _buildBar(BuildContext context) {
+  Widget _buildBar(BuildContext context, _IslandText text) {
     final colorScheme = Theme.of(context).colorScheme;
 
     final titleText = Padding(
@@ -605,22 +609,14 @@ class _IslandState extends State<_Island> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (widget.title.isNotEmpty)
-          Flexible(
-            // Empty while hidden, so the island stays compact.
-            child: ValueListenableBuilder<bool>(
-              valueListenable: widget.titleShown,
-              builder: (context, titleShown, _) => titleShown
-                  ? TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: Motion.short,
-                      builder: (context, opacity, child) =>
-                          Opacity(opacity: opacity, child: child),
-                      child: titleText,
-                    )
-                  : const SizedBox.shrink(),
-            ),
+        Flexible(
+          // Empty while hidden, so the island stays compact.
+          child: _IslandTitle(
+            text: text,
+            shown: widget.titleShown,
+            child: widget.title.isEmpty ? null : titleText,
           ),
+        ),
         ...widget.actions,
       ],
     );
@@ -677,6 +673,7 @@ class _IslandState extends State<_Island> {
 /// edges, and only what is between them fades from one to the next.
 class _IslandSurface extends StatelessWidget {
   const _IslandSurface({
+    required this.text,
     required this.contentKey,
     required this.back,
     required this.content,
@@ -685,6 +682,7 @@ class _IslandSurface extends StatelessWidget {
     required this.width,
   });
 
+  final _IslandText text;
   final Key contentKey;
   final Widget? back;
   final Widget content;
@@ -698,6 +696,8 @@ class _IslandSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A field has text too: its own or its hint.
+    if (width != null) text.shown = true;
     return FloatingSurface(
       strongerTranslucentTint: true,
       borderRadius: const BorderRadius.all(Radius.circular(_islandHeight / 2)),
@@ -712,25 +712,33 @@ class _IslandSurface extends StatelessWidget {
               children: [
                 // Laid out at its final width at once; the island's own shape
                 // cuts what is still past its edge.
-                AnimatedSize(
-                  duration: _resizeDuration,
-                  curve: Motion.curve,
-                  alignment: AlignmentDirectional.centerStart,
-                  clipBehavior: Clip.none,
-                  child: SizedBox(
-                    key: contentKey,
-                    width: width,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (back != null) const _ButtonSpace(),
-                        Flexible(
-                          fit: width == null ? FlexFit.loose : FlexFit.tight,
-                          child: content,
-                        ),
-                        if (search != null) const _ButtonSpace(),
-                        const SizedBox(width: 2),
-                      ],
+                // While it grows, the title shows up to the search button, not
+                // under it.
+                ClipRect(
+                  clipper: _BeforeButton(
+                    search == null ? 0 : _ButtonSpace.width(context) + 2,
+                    Directionality.of(context),
+                  ),
+                  child: AnimatedSize(
+                    duration: _resizeDuration,
+                    curve: Motion.curve,
+                    alignment: AlignmentDirectional.centerStart,
+                    clipBehavior: Clip.none,
+                    child: SizedBox(
+                      key: contentKey,
+                      width: width,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (back != null) const _ButtonSpace(),
+                          Flexible(
+                            fit: width == null ? FlexFit.loose : FlexFit.tight,
+                            child: content,
+                          ),
+                          if (search != null) const _ButtonSpace(),
+                          const SizedBox(width: 2),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -765,11 +773,80 @@ class _ButtonSpace extends StatelessWidget {
   const _ButtonSpace();
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width:
-        Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded
-        ? kMinInteractiveDimension
-        : 40,
+  Widget build(BuildContext context) => SizedBox(width: width(context));
+
+  static double width(BuildContext context) =>
+      Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded
+      ? kMinInteractiveDimension
+      : 40;
+}
+
+/// Leaves out the [space] at the end, where the search button is.
+class _BeforeButton extends CustomClipper<Rect> {
+  const _BeforeButton(this.space, this.direction);
+
+  final double space;
+  final TextDirection direction;
+
+  @override
+  Rect getClip(Size size) =>
+      EdgeInsetsDirectional.only(end: space)
+          .resolve(direction)
+          .deflateRect(Offset.zero & size);
+
+  @override
+  bool shouldReclip(_BeforeButton oldClipper) =>
+      space != oldClipper.space || direction != oldClipper.direction;
+}
+
+/// Whether the island has text in it now, whichever page put it there.
+class _IslandText {
+  bool shown = false;
+}
+
+/// The title fades into an island with no text. In place of another text it is
+/// there at once, or the island would blink from page to page.
+class _IslandTitle extends StatefulWidget {
+  const _IslandTitle({
+    required this.text,
+    required this.shown,
+    required this.child,
+  });
+
+  final _IslandText text;
+  final ValueListenable<bool> shown;
+
+  /// Null for a page with no title.
+  final Widget? child;
+
+  @override
+  State<_IslandTitle> createState() => _IslandTitleState();
+}
+
+class _IslandTitleState extends State<_IslandTitle> {
+  /// Where the fade starts; null while there is no title.
+  double? _from;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.shown,
+    child: widget.child,
+    builder: (context, shown, child) {
+      if (!shown || child == null) {
+        _from = null;
+        widget.text.shown = false;
+        return const SizedBox.shrink();
+      }
+      final from = _from ??= widget.text.shown ? 1 : 0;
+      widget.text.shown = true;
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: from, end: 1),
+        duration: Motion.short,
+        builder: (context, opacity, child) =>
+            Opacity(opacity: opacity, child: child),
+        child: child,
+      );
+    },
   );
 }
 
