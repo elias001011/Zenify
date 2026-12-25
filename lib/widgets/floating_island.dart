@@ -120,7 +120,11 @@ class _IslandHostState extends State<IslandHost> {
               duration: Motion.short,
               transitionBuilder: (child, animation) =>
                   FadeTransition(opacity: animation, child: child),
+              // The layer anchors the island at the physical top left,
+              // in either direction; the copies keep that edge too, or
+              // in RTL a narrower one aligns to the wide copy's right.
               layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topLeft,
                 children: [
                   // A copy on its way out takes no taps.
                   for (final child in previous) IgnorePointer(child: child),

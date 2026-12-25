@@ -901,6 +901,57 @@ void main() {
     expect(title('Zenify'), findsOneWidget);
   });
 
+  testWidgets('right to left, a crossfading island keeps its left edge', (
+    tester,
+  ) async {
+    await pumpApp(tester, textDirection: TextDirection.rtl);
+    // A wide filter island, fading out for a page with none.
+    router.go('/library/songs');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(rect(tester).left, 12);
+    final wide = rect(tester).width;
+    router.go('/settings/license');
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Back mid-fade: the narrower Settings island crossfades with the
+    // wide copy on its way out, both anchored where the island sits.
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    expect(island, findsNWidgets(2), reason: 'outgoing and incoming');
+    final copies = [
+      for (final element in island.evaluate())
+        tester.getRect(find.byWidget(element.widget)),
+    ];
+    expect(
+      copies.map((copy) => copy.width).reduce((a, b) => a > b ? a : b),
+      wide,
+      reason: 'the wide copy is still there',
+    );
+    expect(
+      copies.map((copy) => copy.width).reduce((a, b) => a < b ? a : b),
+      lessThan(wide - 50),
+      reason: 'and the incoming one is much narrower',
+    );
+    for (final copy in copies) {
+      expect(copy.left, 12, reason: 'no copy shifted during the fade');
+      expect(copy.top, 12);
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+    for (final element in island.evaluate()) {
+      expect(tester.getRect(find.byWidget(element.widget)).left, 12);
+    }
+    await tester.pumpAndSettle();
+    expect(island, findsOneWidget);
+    expect(title('Settings'), findsOneWidget);
+    expect(rect(tester).left, 12);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the player over the pages leaves the island alone', (
     tester,
   ) async {
