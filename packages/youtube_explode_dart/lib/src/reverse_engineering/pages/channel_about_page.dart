@@ -128,9 +128,9 @@ class _InitialData extends InitialData {
   late final int? viewCount =
       content.getJson<String>('viewCountText/simpleText').parseInt();
 
-  late final String? joinDate = content
-      .getJson<List<dynamic>>('joinedDateText/runs')?[1]
-      .getT<String>('text');
+  // Local patch (M-R2): getT on a dynamic receiver throws.
+  late final String? joinDate =
+      content.getJson<String>('joinedDateText/runs/1/text');
 
   late final String title = content.getJson<String>('title/simpleText')!;
 
