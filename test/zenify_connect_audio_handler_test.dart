@@ -30,8 +30,34 @@ class _AudioHandler extends MusifyAudioHandler {
   ) {
     if (!sourceRequested.isCompleted) sourceRequested.complete();
     final ready = sourcesByYtid[song['ytid']];
-    if (ready != null) return Future.value(ready);
+    if (ready != null) {
+      // Tag the entry identity as the real buildAudioSource does.
+      return Future.value(_retag(ready, song['queueEntryId']?.toString()));
+    }
     return source.future;
+  }
+
+  AudioSource _retag(AudioSource source, String? entryId) {
+    if (entryId == null || entryId.isEmpty) return source;
+    Object? retag(Object? tag) => tag is MediaItem
+        ? tag.copyWith(extras: {...?tag.extras, 'queueEntryId': entryId})
+        : tag;
+    if (source is ClippingAudioSource) {
+      return ClippingAudioSource(
+        child: _retag(source.child, entryId) as UriAudioSource,
+        start: source.start,
+        end: source.end,
+        tag: retag(source.tag),
+      );
+    }
+    if (source is UriAudioSource) {
+      return AudioSource.uri(
+        source.uri,
+        headers: source.headers,
+        tag: retag(source.tag),
+      );
+    }
+    return source;
   }
 }
 

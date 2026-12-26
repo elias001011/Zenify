@@ -1199,19 +1199,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     final sourceTag = audioPlayer.sequenceState.currentSource?.tag;
     if (sourceTag is! MediaItem) return false;
 
-    final sourceYtid = sourceTag.extras?['ytid']?.toString();
-    final currentYtid = _queueList[_currentQueueIndex]['ytid']?.toString();
-    if (sourceYtid != null &&
-        sourceYtid.isNotEmpty &&
-        currentYtid != null &&
-        currentYtid.isNotEmpty) {
-      return sourceYtid == currentYtid;
-    }
-
-    final currentId = _queueList[_currentQueueIndex]['id']?.toString();
-    return currentId != null &&
-        currentId.isNotEmpty &&
-        sourceTag.id == currentId;
+    // Entry identity, not the song: the same song played outside the
+    // queue (a shared link) is not this entry, however equal the ytid.
+    final sourceEntryId = sourceTag.extras?['queueEntryId']?.toString();
+    return sourceEntryId != null &&
+        sourceEntryId.isNotEmpty &&
+        sourceEntryId ==
+            _queueEntryIds.ensureId(_queueList[_currentQueueIndex]);
   }
 
   /// The queue song, while it is what the player holds. When something else
@@ -3796,6 +3790,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     if (_isStaleTransition(transitionId)) return false;
     try {
       final songData = cloneMap(song);
+      // Only a queue load carries the entry identity; a song played on
+      // its own must not inherit one from the map it arrived in.
+      if (mediaId != null && mediaId.isNotEmpty) {
+        songData['queueEntryId'] = mediaId;
+      } else {
+        songData.remove('queueEntryId');
+      }
       if (_resumeEntryId != songData['queueEntryId']) {
         _resumeEntryId = null;
         _resumePosition = null;
@@ -4327,7 +4328,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     bool isOffline,
   ) async {
     try {
-      final tag = mapToMediaItem(song);
+      final entryId = song['queueEntryId']?.toString();
+      final baseTag = mapToMediaItem(song);
+      final tag = entryId == null || entryId.isEmpty
+          ? baseTag
+          : baseTag.copyWith(
+              extras: {...?baseTag.extras, 'queueEntryId': entryId},
+            );
 
       if (isOffline) {
         final fileSource = AudioSource.file(songUrl, tag: tag);

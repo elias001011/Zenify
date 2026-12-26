@@ -241,6 +241,26 @@ void main() {
     expect(handler.mediaItem.value?.extras?['ytid'], 'xxx');
   });
 
+  test(
+    'the same song outside the queue does not bring the queue back',
+    () async {
+      // A shared link for the song the queue is already on: same ytid,
+      // but not the queue entry.
+      await handler.playSong({
+        'ytid': 'aaa',
+        'title': 'Shared',
+        'artist': 'Artist',
+        'duration': 60,
+      });
+      await settle();
+      final loads = platform.loads.length;
+      await die();
+      expect(platform.loads, hasLength(loads));
+      expect(handler.mediaItem.value?.extras?['ytid'], 'aaa');
+      expect(handler.currentQueueIndex, 0);
+    },
+  );
+
   test('paused while dead, nothing is loaded', () async {
     platform.current!.emit(_spot, ProcessingStateMessage.idle, error: 0);
     await settle();

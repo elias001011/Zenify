@@ -415,10 +415,10 @@ void main() {
       // SponsorBlock cut 1:00-1:30 out: the second clip starts at 1:30,
       // and the player reports positions inside the clip alone.
       platform.songLength = const Duration(seconds: 300);
-      const item = MediaItem(
+      final item = MediaItem(
         id: 'entry-aaa',
         title: 'Song aaa',
-        extras: {'ytid': 'aaa'},
+        extras: {'ytid': 'aaa', 'queueEntryId': handler.queue.value[0].id},
       );
       final child = AudioSource.uri(
         Uri.parse('http://127.0.0.1/aaa.mp3'),
@@ -456,10 +456,10 @@ void main() {
       // 1:00-1:30 cut, 2:50 is 1:20 into the second clip; seeking the
       // player to a raw 2:50 would resume at 4:20 of the song.
       platform.songLength = const Duration(seconds: 300);
-      const item = MediaItem(
+      final item = MediaItem(
         id: 'entry-aaa',
         title: 'Song aaa',
-        extras: {'ytid': 'aaa'},
+        extras: {'ytid': 'aaa', 'queueEntryId': handler.queue.value[0].id},
       );
       final child = AudioSource.uri(
         Uri.parse('http://127.0.0.1/aaa.mp3'),
@@ -509,10 +509,10 @@ void main() {
         // of the song the player reports 1:00, inside the second clip.
         await startSong(1);
         platform.songLength = const Duration(seconds: 300);
-        const item = MediaItem(
+        final item = MediaItem(
           id: 'entry-bbb',
           title: 'Song bbb',
-          extras: {'ytid': 'bbb'},
+          extras: {'ytid': 'bbb', 'queueEntryId': handler.queue.value[1].id},
         );
         final child = AudioSource.uri(
           Uri.parse('http://127.0.0.1/bbb.mp3'),
@@ -580,10 +580,10 @@ void main() {
       Future<void> playCutSongAt(Duration clipPosition) async {
         await startSong(1);
         platform.songLength = const Duration(seconds: 300);
-        const item = MediaItem(
+        final item = MediaItem(
           id: 'entry-bbb',
           title: 'Song bbb',
-          extras: {'ytid': 'bbb'},
+          extras: {'ytid': 'bbb', 'queueEntryId': handler.queue.value[1].id},
         );
         final child = AudioSource.uri(
           Uri.parse('http://127.0.0.1/bbb.mp3'),
@@ -705,10 +705,10 @@ void main() {
     test('playing a clipped song again starts at its first clip', () async {
       await startSong(0);
       // The player is in the second SponsorBlock clip of the song.
-      const item = MediaItem(
+      final item = MediaItem(
         id: 'entry-aaa',
         title: 'Song aaa',
-        extras: {'ytid': 'aaa'},
+        extras: {'ytid': 'aaa', 'queueEntryId': handler.queue.value[0].id},
       );
       final child = AudioSource.uri(
         Uri.parse('http://127.0.0.1/aaa.mp3'),
