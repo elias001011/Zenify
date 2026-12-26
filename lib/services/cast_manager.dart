@@ -231,6 +231,10 @@ class CastManager {
       state.value == SessionState.playing ||
       state.value == SessionState.buffering;
 
+  /// The receiver itself reports a pause, whoever asked for it: a load
+  /// error's advance must not undo it by starting the next song there.
+  bool get isPaused => state.value == SessionState.paused;
+
   /// Whether [position] belongs to the entry [itemId]. While the next
   /// song loads on the receiver, the position still describes the one
   /// before it.

@@ -179,7 +179,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   bool _pendingForcedPlaybackStateUpdate = false;
   int _songTransitionCounter = 0;
   int _playbackRequest = 0;
+
+  /// The user's latest play or pause choice for the queue. It outlives a
+  /// load: a song that fails to load stops the player, so the player's own
+  /// playing flag no longer says whether the advance after the error may
+  /// start the next song or must land on it paused.
   bool _queuePlayWhenReady = true;
+
+  /// A failed song's advance to the next one is waiting out its delay:
+  /// play and pause in that interval still decide how it lands.
+  bool _errorAdvancePending = false;
   bool _completionEventPending = false;
   bool _completionHandlerLoadStarted = false;
   String? _lastError;
@@ -889,7 +898,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   bool get shouldContinuePlayback =>
       CastManager.activeSession?.isPlaying ??
-      (_currentLoadingIndex >= 0 ? _queuePlayWhenReady : audioPlayer.playing);
+      (_currentLoadingIndex >= 0 || _errorAdvancePending
+          ? _queuePlayWhenReady
+          : audioPlayer.playing);
 
   /// A song is being loaded to play as soon as it is ready: what the controls
   /// show meanwhile is playing, not a pause between two songs.
@@ -2074,15 +2085,26 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final entry = retryIndex >= 0 && retryIndex < _queueList.length
           ? _queueList[retryIndex]['queueEntryId']
           : null;
+      _errorAdvancePending = true;
       Future.delayed(_errorRetryDelay, () {
+        // A newer transition owns the pending flag now: a manual skip or
+        // an explicit play already replaced this advance.
+        if (_songTransitionCounter != transition) return;
+        _errorAdvancePending = false;
         if (!_playsRadio &&
-            _songTransitionCounter == transition &&
             _currentQueueIndex == currentIndexWhenFailed &&
             retryIndex >= 0 &&
             retryIndex < _queueList.length &&
             entry != null &&
             _queueList[retryIndex]['queueEntryId'] == entry) {
-          _skipToNextFrom(retryIndex);
+          // Read the choice at landing time, not at failure time: a pause
+          // during the load or in this delay (on the receiver too) lands
+          // on the next song paused instead of starting it.
+          final cast = CastManager.activeSession;
+          _skipToNextFrom(
+            retryIndex,
+            playWhenReady: _queuePlayWhenReady && !(cast?.isPaused ?? false),
+          );
         }
       });
     } else {
@@ -2398,6 +2420,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
     final request = beginPlaybackRequest();
     final transition = _startDirectTransition();
+    _queuePlayWhenReady = playing;
     bool ownsTransition() => !_isStaleTransition(transition);
     bool ownsRequest() => isCurrentPlaybackRequest(request) && ownsTransition();
     bool canLoad() =>
@@ -2945,6 +2968,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
     // Start new transition
     _reloadOnPlay = false;
+    _errorAdvancePending = false;
     _songTransitionCounter++;
     final currentTransitionId = _songTransitionCounter;
     _fadeInTransitionId = _advancingByItself ? currentTransitionId : -1;
@@ -3334,6 +3358,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> play() async {
+    _queuePlayWhenReady = true;
     final request = beginPlaybackRequest();
     if (CastManager.activeSession case final cast?) {
       await cast.setPlaying(true);
@@ -3438,6 +3463,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> pause() async {
+    // Recorded before the receiver is asked, and even with nothing
+    // loading: after a load error the player is already stopped, and
+    // this choice is what the pending advance reads when it lands.
+    _queuePlayWhenReady = false;
     beginPlaybackRequest();
     CastManager.noteConnectPause();
     if (CastManager.activeSession case final cast?) {
@@ -3454,10 +3483,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> _pauseLocalPlayback() async {
-    if (_currentLoadingIndex >= 0) {
-      _queuePlayWhenReady = false;
-      _updatePlaybackState();
-    }
+    // The play/pause choice is pause()'s to record: the cast handoff
+    // pauses the local player without the user pausing anything.
+    if (_currentLoadingIndex >= 0) _updatePlaybackState();
     try {
       final wasPlaying = audioPlayer.playing;
       await audioPlayer.pause();
@@ -3544,6 +3572,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> _stop() async {
+    _queuePlayWhenReady = false;
+    _errorAdvancePending = false;
     final transition = ++_songTransitionCounter;
     _debounceTimer?.cancel();
     _completionEventPending = false;
@@ -3772,6 +3802,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   int _startDirectTransition() {
     _reloadOnPlay = false;
+    _errorAdvancePending = false;
     _currentLoadingIndex = -1;
     return _currentLoadingTransitionId = ++_songTransitionCounter;
   }
@@ -3798,6 +3829,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             currentSong?['ytid'] == song['ytid'];
       }
       transitionId = _startDirectTransition();
+      _queuePlayWhenReady = playWhenReady;
     }
     if (CastManager.pendingConnectCleanup case final cleanup?) await cleanup;
     if (_isStaleTransition(transitionId)) return false;
@@ -4297,6 +4329,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     if (offlineMode.value) return false;
     final request = beginPlaybackRequest();
     final transition = _startDirectTransition();
+    _queuePlayWhenReady = true;
     try {
       if (CastManager.activeSession case final cast?
           when cast.isZenifyConnect) {
