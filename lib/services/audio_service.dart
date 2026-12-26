@@ -4150,6 +4150,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // A local file has no stream to fetch, and its id is never sent out.
     if (isLocalSongId(songId)) return false;
 
+    // Before the file too: refused even plainly, the stream lookup after
+    // it must not hand back the dead URL this retry came to replace.
+    if (invalidateCache) await invalidateSongStreamCache(songId);
+    if (_isStaleTransition(transitionId)) return false;
+
     // A downloaded song plays from its file, whatever path got here: a
     // stream lookup needs the network the file does not.
     if (preferDownloaded &&
@@ -4174,8 +4179,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         }
       }
     }
-
-    if (invalidateCache) await invalidateSongStreamCache(songId);
 
     if (_isStaleTransition(transitionId)) return false;
     final freshUrl = await fetchSongStreamUrl(songId, song['isLive'] ?? false);
