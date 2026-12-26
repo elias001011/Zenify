@@ -8,6 +8,7 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/common_services.dart' show userOfflineSongs;
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 
@@ -40,21 +41,25 @@ class _Player extends AudioPlayerPlatform {
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
 
-  void emit(Duration position, ProcessingStateMessage state, {int? error}) =>
-      _events.add(
-        PlaybackEventMessage(
-          processingState: state,
-          updateTime: DateTime.now(),
-          updatePosition: position,
-          bufferedPosition: position,
-          duration: const Duration(minutes: 1),
-          icyMetadata: null,
-          currentIndex: 0,
-          androidAudioSessionId: null,
-          errorCode: error,
-          errorMessage: error == null ? null : 'Source error',
-        ),
-      );
+  void emit(
+    Duration position,
+    ProcessingStateMessage state, {
+    int? error,
+    int index = 0,
+  }) => _events.add(
+    PlaybackEventMessage(
+      processingState: state,
+      updateTime: DateTime.now(),
+      updatePosition: position,
+      bufferedPosition: position,
+      duration: const Duration(minutes: 1),
+      icyMetadata: null,
+      currentIndex: index,
+      androidAudioSessionId: null,
+      errorCode: error,
+      errorMessage: error == null ? null : 'Source error',
+    ),
+  );
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
@@ -172,19 +177,22 @@ void main() {
   /// The stream is refused mid-song, as an expired URL is: the player goes
   /// idle and still says it is playing. As on Android, the error comes with
   /// the position of the last play, not with where the song died.
-  Future<void> die() async {
-    platform.current!.emit(_spot, ProcessingStateMessage.ready);
+  Future<void> dieAt(Duration spot, {int index = 0}) async {
+    platform.current!.emit(spot, ProcessingStateMessage.ready, index: index);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     platform.current!.emit(
       Duration.zero,
       ProcessingStateMessage.idle,
       error: 0,
+      index: index,
     );
     await settle();
     expect(handler.audioPlayer.playing, isTrue);
     await Future<void>.delayed(const Duration(milliseconds: 3500));
     await settle();
   }
+
+  Future<void> die() => dieAt(_spot);
 
   test('a refused stream is loaded again at the same spot', () async {
     final loads = platform.loads.length;
@@ -260,6 +268,109 @@ void main() {
       expect(handler.currentQueueIndex, 0);
     },
   );
+
+  test('a song outside the queue carrying a queue entry id inherited from '
+      'its map does not bring the queue back', () async {
+    // The map arrives with the current entry's identity in it, as a
+    // song copied out of the queue would: played on its own, it must
+    // not inherit that identity.
+    await handler.playSong({
+      'ytid': 'aaa',
+      'title': 'Shared',
+      'artist': 'Artist',
+      'duration': 60,
+      'queueEntryId': handler.currentSong!['queueEntryId'],
+    });
+    await settle();
+    final loads = platform.loads.length;
+    await die();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.mediaItem.value?.extras?['ytid'], 'aaa');
+    expect(handler.currentQueueIndex, 0);
+  });
+
+  test(
+    'the same song twice in the queue reloads the entry that died',
+    () async {
+      // Downloaded, so the reload needs no fresh URL lookup.
+      userOfflineSongs.value = [
+        {
+          'ytid': 'aaa',
+          'title': 'Song aaa',
+          'artist': 'Artist',
+          'audioPath': 'pubspec.yaml',
+        },
+      ];
+      addTearDown(() => userOfflineSongs.value = []);
+      await handler.addPlaylistToQueue(
+        [_songs[0], _songs[1], _songs[0]],
+        replace: true,
+        startIndex: 2,
+      );
+      await settle();
+      expect(handler.currentQueueIndex, 2);
+      expect(handler.currentSong?['ytid'], 'aaa');
+      // Two entries, one song: the identities differ, and the reload
+      // must land on the second entry, not the first with that ytid.
+      expect(
+        handler.browserQueue[2]['queueEntryId'],
+        isNot(handler.browserQueue[0]['queueEntryId']),
+      );
+      final loads = platform.loads.length;
+      await die();
+      expect(platform.loads, hasLength(loads + 1));
+      expect(platform.loads.last.initialPosition!.inSeconds, _spot.inSeconds);
+      expect(handler.currentQueueIndex, 2);
+      expect(
+        handler.mediaItem.value?.id,
+        handler.browserQueue[2]['queueEntryId'],
+      );
+    },
+  );
+
+  test('dying right after seeking back, or after a SponsorBlock segment '
+      'change, reloads the same entry at the new spot', () async {
+    // Seek back first: the reload keeps the seek target, not where
+    // the song was before the seek.
+    platform.current!.emit(
+      const Duration(seconds: 45),
+      ProcessingStateMessage.ready,
+    );
+    await settle();
+    await handler.seek(const Duration(seconds: 10));
+    await settle();
+    var loads = platform.loads.length;
+    await dieAt(const Duration(seconds: 10));
+    expect(platform.loads, hasLength(loads + 1));
+    expect(platform.loads.last.initialPosition!.inSeconds, 10);
+    expect(handler.currentQueueIndex, 0);
+
+    // Then with a SponsorBlock cut (0:10-0:20): dying in the second
+    // clip reloads that clip at its own spot, not the first clip or
+    // the whole-song time inside it.
+    sponsorBlockSupport.value = true;
+    userOfflineSongs.value = [
+      {
+        'ytid': 'aaa',
+        'title': 'Song aaa',
+        'artist': 'Artist',
+        'audioPath': 'pubspec.yaml',
+        'sponsorSegments': [
+          {'start': 10, 'end': 20},
+        ],
+      },
+    ];
+    addTearDown(() => userOfflineSongs.value = []);
+    await handler.skipToSong(0);
+    await settle();
+    loads = platform.loads.length;
+    await dieAt(const Duration(seconds: 5), index: 1);
+    expect(platform.loads, hasLength(loads + 1));
+    expect(platform.loads.last.initialIndex, 1);
+    expect(platform.loads.last.initialPosition!.inSeconds, 5);
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isTrue);
+  });
 
   test('paused while dead, nothing is loaded', () async {
     platform.current!.emit(_spot, ProcessingStateMessage.idle, error: 0);
