@@ -19,6 +19,7 @@ import 'support/app_harness.dart';
 class _Platform extends JustAudioPlatform {
   _Player? current;
   bool failLoads = false;
+  int failNextLoads = 0;
   final loads = <LoadRequest>[];
 
   @override
@@ -65,7 +66,8 @@ class _Player extends AudioPlayerPlatform {
   Future<LoadResponse> load(LoadRequest request) async {
     platform.loads.add(request);
     final position = request.initialPosition ?? Duration.zero;
-    if (platform.failLoads) {
+    if (platform.failLoads || platform.failNextLoads > 0) {
+      if (platform.failNextLoads > 0) platform.failNextLoads--;
       emit(position, ProcessingStateMessage.loading);
       await Future<void>.delayed(const Duration(milliseconds: 10));
       emit(position, ProcessingStateMessage.idle, error: 0);
@@ -205,6 +207,29 @@ void main() {
     // Idle would close the media session and the notification.
     expect(states, isNot(contains(AudioProcessingState.idle)));
     expect(platform.loads, hasLength(loads + 1));
+    expect(platform.loads.last.initialPosition!.inSeconds, _spot.inSeconds);
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a downloaded song whose reload fails retries the file', () async {
+    // The queue song plays from its downloaded file (see setUp). The
+    // watchdog reload is refused once, as a source error is: the retry
+    // must load the file again, not go looking for a stream URL.
+    final loads = platform.loads.length;
+    platform.failNextLoads = 1;
+    await die();
+    expect(platform.loads, hasLength(loads + 2));
+    String uriOf(AudioSourceMessage source) => switch (source) {
+      UriAudioSourceMessage(:final uri) => uri,
+      ConcatenatingAudioSourceMessage(:final children) => uriOf(children.first),
+      ClippingAudioSourceMessage(:final child) => uriOf(child),
+      _ => '',
+    };
+    expect(
+      uriOf(platform.loads.last.audioSourceMessage),
+      endsWith('pubspec.yaml'),
+    );
     expect(platform.loads.last.initialPosition!.inSeconds, _spot.inSeconds);
     expect(handler.currentQueueIndex, 0);
     expect(handler.audioPlayer.playing, isTrue);

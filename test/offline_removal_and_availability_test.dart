@@ -508,6 +508,34 @@ void main() {
     expect(offlinePlaylistService.isPlaylistDownloaded('pl_dup'), isTrue);
   });
 
+  test(
+    'a download is found where downloads go now, not only where it was saved',
+    () {
+      final root = Directory.systemTemp.createTempSync('zenify_download_paths');
+      addTearDown(() => root.deleteSync(recursive: true));
+      applicationDirPath = downloadsDirPath = root.path;
+      const id = 'aaaaaaaaaaa';
+      userOfflineSongs.value = [
+        {'ytid': id, 'audioPath': '/old/folder/tracks/$id.m4a'},
+        {'ytid': 'bbbbbbbbbbb'},
+      ];
+      addTearDown(() => userOfflineSongs.value = []);
+
+      expect(downloadedAudioPaths(id), [
+        '/old/folder/tracks/$id.m4a',
+        FilePaths.getAudioPath(id),
+      ]);
+      // An entry saved before paths were recorded still names its file.
+      expect(downloadedAudioPaths('bbbbbbbbbbb'), [
+        FilePaths.getAudioPath('bbbbbbbbbbb'),
+      ]);
+      // Nothing but a YouTube id names a download file.
+      expect(downloadedAudioPaths('../outside'), isEmpty);
+      // A file left behind by a removal is not a download again.
+      expect(downloadedAudioPaths('ccccccccccc'), isEmpty);
+    },
+  );
+
   test('POSIX literal backslash filename next to local_files is not treated as an internal copy', () {
     if (Platform.isWindows) return;
     final root = Directory.systemTemp.createTempSync('zenify_posix_bs');

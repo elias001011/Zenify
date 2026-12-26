@@ -695,6 +695,31 @@ Map<String, dynamic> getOfflineSongByYtid(String ytid) {
   }
 }
 
+/// Where a downloaded song's file may sit, best first: the path saved with
+/// the download, then the place downloads go now. An entry saved before
+/// paths were recorded, or before the downloads folder moved, names a
+/// place the file no longer is; the file itself is still on the device.
+List<String> downloadedAudioPaths(String ytid) {
+  final paths = <String>[];
+  final entry = getOfflineSongByYtid(ytid);
+  // No entry, no download: a file left behind by a removal must not
+  // come back as one.
+  if (entry.isEmpty) return paths;
+  final stored = entry['audioPath']?.toString();
+  if (stored != null && stored.isNotEmpty) paths.add(stored);
+  // Only a YouTube id names a download file; anything else could walk
+  // out of the tracks folder.
+  if (RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(ytid)) {
+    try {
+      final current = FilePaths.getAudioPath(ytid);
+      if (!paths.contains(current)) paths.add(current);
+    } catch (_) {
+      // The downloads folder is not known yet.
+    }
+  }
+  return paths;
+}
+
 Future<List<String>> getSearchSuggestions(String query) async {
   // Custom implementation:
 

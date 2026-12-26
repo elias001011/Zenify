@@ -871,8 +871,8 @@ class CastManager {
         : '$artist - ${item.title}';
 
     // A downloaded song or a local file is served by the device's own proxy.
-    final path = _storedPath(id);
-    if (path != null && await File(path).exists()) {
+    final path = await _storedPath(id);
+    if (path != null) {
       return CastMedia.file(
         filePath: path,
         type: mediaTypeFor(path),
@@ -899,10 +899,20 @@ class CastManager {
   }
 
   /// The file a song plays from without the network: a local file's copy, or
-  /// the download.
-  String? _storedPath(String id) {
-    if (isLocalSongId(id)) return localFileCopyPath(id);
-    return getOfflineSongByYtid(id)['audioPath']?.toString();
+  /// the download, wherever its file sits now.
+  Future<String?> _storedPath(String id) async {
+    final candidates = isLocalSongId(id)
+        ? [localFileCopyPath(id)]
+        : downloadedAudioPaths(id);
+    for (final path in candidates) {
+      if (path == null) continue;
+      try {
+        if (await File(path).exists()) return path;
+      } on FileSystemException {
+        // Not there: the next place may hold it.
+      }
+    }
+    return null;
   }
 
   Timer? _connectQueueSync;
