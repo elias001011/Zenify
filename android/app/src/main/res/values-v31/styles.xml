@@ -7,7 +7,7 @@
         <item name="android:windowDrawsSystemBarBackgrounds">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowSplashScreenBackground">#f9fafd</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_adaptive_fore</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
         <!-- The bars on the icon's black, as on the launcher; light blue alone fades into a light screen. -->
         <item name="android:windowSplashScreenIconBackgroundColor">#000000</item>
     </style>

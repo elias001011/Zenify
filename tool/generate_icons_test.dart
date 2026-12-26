@@ -158,6 +158,16 @@ void main() {
       );
     }
 
+    // The Android 12 splash shows its icon far larger than a launcher
+    // icon, so it gets the adaptive art rendered big instead of the
+    // launcher-sized PNG scaled up.
+    Directory('$res/drawable-nodpi').createSync(recursive: true);
+    await _write(
+      '$res/drawable-nodpi/ic_splash.png',
+      1024,
+      (c, s) => _adaptive(c, s, _Style.color),
+    );
+
     // The desktop icons must match the Android one byte for byte.
     final launcher = File('$res/mipmap-xxxhdpi/ic_launcher.png')
         .readAsBytesSync();
