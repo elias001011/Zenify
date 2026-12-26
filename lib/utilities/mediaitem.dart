@@ -48,14 +48,14 @@ Map mediaItemToMap(MediaItem mediaItem) {
 MediaItem mapToMediaItem(Map song) {
   final ytid = song['ytid']?.toString();
   final local = isLocalSongId(ytid);
-  final offlineSong = ytid != null && !local
-      ? getOfflineSongByYtid(ytid)
-      : <String, dynamic>{};
 
   final highRes = song['highResImage']?.toString();
+  // The downloaded cover comes from the index [offlineArtworkPath] keeps:
+  // rebuilding a queue asks once per song, and scanning every download
+  // (copying the entry found) made that quadratic in queue x downloads.
   final artworkPath = local
       ? localFileArtworkPath(song)
-      : offlineSong['artworkPath']?.toString();
+      : offlineArtworkPath(ytid);
   final artUri = artworkPath != null
       ? Uri.file(artworkPath)
       : local || highRes == null || highRes.isEmpty
@@ -79,6 +79,49 @@ MediaItem mapToMediaItem(Map song) {
       'artWorkPath': artworkPath ?? (local ? null : highRes) ?? '',
     },
   );
+}
+
+/// Whether two media items show the same thing. [MediaItem] equality is
+/// the id alone, so a rebuilt queue would look unchanged even with a new
+/// title, cover or duration; publishing compares the content instead, and
+/// a queue that did not change is not emitted again.
+bool mediaItemsEqual(MediaItem? a, MediaItem? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return a.id == b.id &&
+      a.title == b.title &&
+      a.artist == b.artist &&
+      a.album == b.album &&
+      a.genre == b.genre &&
+      a.artUri == b.artUri &&
+      a.duration == b.duration &&
+      a.playable == b.playable &&
+      a.displayTitle == b.displayTitle &&
+      a.displaySubtitle == b.displaySubtitle &&
+      a.displayDescription == b.displayDescription &&
+      a.rating == b.rating &&
+      a.isLive == b.isLive &&
+      _extrasEqual(a.extras, b.extras);
+}
+
+bool _extrasEqual(Map<String, dynamic>? a, Map<String, dynamic>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Whether two queues show the same items in the same order.
+bool mediaItemListsEqual(List<MediaItem>? a, List<MediaItem> b) {
+  if (a == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!mediaItemsEqual(a[i], b[i])) return false;
+  }
+  return true;
 }
 
 /// Supplies a native path for local files and the URL for online artwork.

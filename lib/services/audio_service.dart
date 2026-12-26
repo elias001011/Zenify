@@ -2834,7 +2834,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _queueEntryIds.ensureIds(_queueList);
 
       final mediaItems = _buildQueueMediaItems();
-      queue.add(mediaItems);
+      // A rebuild that shows the same queue is not published again: every
+      // listener downstream (notification, Android Auto, the UI) would
+      // redo its work for nothing.
+      if (!mediaItemListsEqual(queue.valueOrNull, mediaItems)) {
+        queue.add(mediaItems);
+      }
 
       _queueMapStream.add(List.unmodifiable(_queueList));
       _queueMemory.saveQueue(
@@ -2846,7 +2851,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
       if (_currentQueueIndex >= 0 && _currentQueueIndex < mediaItems.length) {
         final currentMediaItem = mediaItems[_currentQueueIndex];
-        mediaItem.add(currentMediaItem);
+        if (!mediaItemsEqual(mediaItem.valueOrNull, currentMediaItem)) {
+          mediaItem.add(currentMediaItem);
+        }
       }
     } catch (e, stackTrace) {
       logger.log(
