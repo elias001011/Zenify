@@ -479,7 +479,6 @@ class PlaylistBar extends StatelessWidget {
                 Navigator.pop(context);
                 showCreateFolderDialog(context, playlistToMove: playlistData);
               },
-              icon: const Icon(FluentIcons.add_24_regular, size: 18),
               label: context.l10n!.createFolder,
             ),
           ],
@@ -637,7 +636,6 @@ class PlaylistBar extends StatelessWidget {
       title: context.l10n!.editFolder,
       label: context.l10n!.folderName,
       initialName: playlistTitle,
-      confirmIcon: FluentIcons.save_20_regular,
       confirmLabel: context.l10n!.update,
       onSubmit: (dialogContext, name) {
         final result = renamePlaylistFolder(folderId, name, dialogContext);

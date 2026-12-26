@@ -130,7 +130,6 @@ class _EditPlaylistDialogState extends State<EditPlaylistDialog> {
               'image': _imageBase64 ?? _imageUrlController.text.trim(),
             });
           },
-          icon: const Icon(FluentIcons.save_20_regular),
           label: context.l10n!.update,
         ),
       ],

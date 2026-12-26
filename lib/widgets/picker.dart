@@ -33,7 +33,10 @@ Future<T?> showPicker<T>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(title),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      // The 16 below the content is the breathing room above Cancel: the
+      // actions carry no top padding of their own, so at 0 the list sat
+      // flush against the button.
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       // No stretch or glow: on a list that fits it moved for nothing.
       content: ScrollConfiguration(
         behavior: ScrollConfiguration.of(dialogContext)

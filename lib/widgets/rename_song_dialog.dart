@@ -130,16 +130,7 @@ class _RenameSongDialogState extends State<RenameSongDialog> {
       actionsAlignment: MainAxisAlignment.center,
       actions: <Widget>[
         const DialogCancel(),
-        FilledButton(
-          onPressed: _handleRename,
-          style: FilledButton.styleFrom(
-            backgroundColor: colorScheme.primary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: Text(context.l10n!.confirm),
-        ),
+        DialogConfirm(onPressed: _handleRename, label: context.l10n!.confirm),
       ],
     );
   }

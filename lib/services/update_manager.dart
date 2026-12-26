@@ -169,7 +169,6 @@ Future<void> checkAppUpdates({bool manual = false}) async {
                 launchURL(Uri.parse(downloadUrl));
                 Navigator.pop(context);
               },
-              icon: const Icon(FluentIcons.arrow_download_20_regular),
               label: context.l10n!.download,
             ),
           ],

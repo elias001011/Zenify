@@ -7,64 +7,60 @@ final _dialogButtonShape = RoundedRectangleBorder(
   borderRadius: BorderRadius.circular(12),
 );
 
-/// The confirming button of a dialog: filled, squared, radius 12, with an
-/// optional [icon]. A null [onPressed] disables it.
+/// The floor both buttons of a dialog share, so a short pair (No/Yes,
+/// Cancel/Create) comes out even. It is only a minimum: a long label keeps
+/// its natural width past it instead of the pair splitting into halves.
+/// The height is the Material default the buttons already had.
+const _dialogButtonMinimumSize = Size(112, 40);
+
+/// The confirming button of a dialog: filled, squared, radius 12, label
+/// alone (a decorative icon only inflated it past its pair). With
+/// [dangerous] it takes the error colour. A null [onPressed] disables it.
 class DialogConfirm extends StatelessWidget {
   const DialogConfirm({
     super.key,
     required this.label,
-    this.icon,
+    this.dangerous = false,
     this.onPressed,
   });
 
   final String label;
-  final Widget? icon;
+  final bool dangerous;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final style = FilledButton.styleFrom(shape: _dialogButtonShape);
-    final icon = this.icon;
-    return icon == null
-        ? FilledButton(onPressed: onPressed, style: style, child: Text(label))
-        : FilledButton.icon(
-            onPressed: onPressed,
-            style: style,
-            icon: icon,
-            label: Text(label),
-          );
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: dangerous ? Theme.of(context).colorScheme.error : null,
+        shape: _dialogButtonShape,
+        minimumSize: _dialogButtonMinimumSize,
+      ),
+      child: Text(label),
+    );
   }
 }
 
 /// The secondary button of a dialog, when it is not Cancel: outlined,
 /// squared, radius 12. A null [onPressed] disables it.
 class DialogSecondary extends StatelessWidget {
-  const DialogSecondary({
-    super.key,
-    required this.label,
-    this.icon,
-    this.onPressed,
-  });
+  const DialogSecondary({super.key, required this.label, this.onPressed});
 
   final String label;
-  final Widget? icon;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final style = OutlinedButton.styleFrom(
-      side: BorderSide(color: Theme.of(context).colorScheme.outline),
-      shape: _dialogButtonShape,
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: Theme.of(context).colorScheme.outline),
+        shape: _dialogButtonShape,
+        minimumSize: _dialogButtonMinimumSize,
+      ),
+      child: Text(label),
     );
-    final icon = this.icon;
-    return icon == null
-        ? OutlinedButton(onPressed: onPressed, style: style, child: Text(label))
-        : OutlinedButton.icon(
-            onPressed: onPressed,
-            style: style,
-            icon: icon,
-            label: Text(label),
-          );
   }
 }
 
@@ -87,6 +83,7 @@ class DialogCancel extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         side: BorderSide(color: colorScheme.outline),
         shape: _dialogButtonShape,
+        minimumSize: _dialogButtonMinimumSize,
       ),
       child: Text(context.l10n!.cancel),
     );
@@ -127,7 +124,7 @@ class DialogIconHeader extends StatelessWidget {
 }
 
 /// A dialog with one name field that starts as [initialName], headed by [icon]
-/// and [title], with Cancel and a confirm button ([confirmIcon], [confirmLabel]).
+/// and [title], with Cancel and a confirm button ([confirmLabel]).
 /// Confirming closes the dialog first, then calls [onSubmit] with the dialog's
 /// context and the trimmed name, which may be empty: refusing that is up to
 /// [onSubmit].
@@ -137,7 +134,6 @@ Future<void> showNameDialog(
   required String title,
   required String label,
   required String initialName,
-  required IconData confirmIcon,
   required String confirmLabel,
   required void Function(BuildContext dialogContext, String name) onSubmit,
 }) {
@@ -177,7 +173,6 @@ Future<void> showNameDialog(
               Navigator.pop(context);
               onSubmit(context, name.trim());
             },
-            icon: Icon(confirmIcon),
             label: confirmLabel,
           ),
         ],

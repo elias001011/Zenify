@@ -352,7 +352,6 @@ void showCreatePlaylistDialog(
                     );
                   }
                 },
-                icon: const Icon(FluentIcons.add_20_filled),
                 label: context.l10n!.add,
               ),
             ],
@@ -427,7 +426,6 @@ void showCreateFolderDialog(BuildContext context, {Map? playlistToMove}) {
               }
               Navigator.pop(context);
             },
-            icon: const Icon(FluentIcons.add_20_regular),
             label: context.l10n!.create,
           ),
         ],
@@ -611,7 +609,6 @@ void showAddToPlaylistDialog(
                 songsToAdd: songs,
               );
             },
-            icon: const Icon(FluentIcons.add_24_regular, size: 18),
             label: context.l10n!.addPlaylist,
           ),
         ],

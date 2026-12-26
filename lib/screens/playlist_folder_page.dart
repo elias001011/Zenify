@@ -336,7 +336,6 @@ class _PlaylistFolderPageState extends State<PlaylistFolderPage> {
       title: context.l10n!.editFolder,
       label: context.l10n!.folderName,
       initialName: _folderName,
-      confirmIcon: FluentIcons.save_20_filled,
       confirmLabel: context.l10n!.update,
       onSubmit: (dialogContext, name) {
         if (!mounted) return;

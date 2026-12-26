@@ -355,11 +355,7 @@ class _ConfigureMixDialogState extends State<_ConfigureMixDialog> {
       ),
       actions: [
         DialogCancel(enabled: !_saving),
-        DialogConfirm(
-          onPressed: _saving ? null : _save,
-          icon: const Icon(FluentIcons.checkmark_24_filled, size: 18),
-          label: l10n.save,
-        ),
+        DialogConfirm(onPressed: _saving ? null : _save, label: l10n.save),
       ],
     );
   }

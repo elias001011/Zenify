@@ -68,17 +68,10 @@ class ConfirmationDialog extends StatelessWidget {
       actionsAlignment: MainAxisAlignment.center,
       actions: <Widget>[
         DialogCancel(onPressed: onCancel),
-        FilledButton(
+        DialogConfirm(
           onPressed: onSubmit,
-          style: FilledButton.styleFrom(
-            backgroundColor: isDangerous
-                ? colorScheme.error
-                : colorScheme.primary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: Text(submitMessage),
+          dangerous: isDangerous,
+          label: submitMessage,
         ),
       ],
     );

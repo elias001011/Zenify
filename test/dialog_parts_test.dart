@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/theme/app_themes.dart';
+import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/dialog_parts.dart';
+import 'package:musify/widgets/picker.dart';
+import 'package:musify/widgets/rename_song_dialog.dart';
 
 import 'support/app_harness.dart';
 
@@ -95,11 +98,7 @@ void main() {
               children: [
                 DialogCancel(onPressed: () {}),
                 DialogSecondary(label: 'No', onPressed: () {}),
-                DialogConfirm(
-                  label: 'Yes',
-                  icon: const Icon(Icons.check),
-                  onPressed: () {},
-                ),
+                DialogConfirm(label: 'Yes', onPressed: () {}),
               ],
             ),
           ),
@@ -116,7 +115,8 @@ void main() {
       }
       final filled = tester.widget<FilledButton>(find.byType(FilledButton));
       expect(shapeOf(filled.style).borderRadius, BorderRadius.circular(12));
-      expect(find.byIcon(Icons.check), findsOneWidget);
+      // No decorative icon beside the label.
+      expect(find.byType(Icon), findsNothing);
     });
 
     testWidgets('a 360 wide phone leaves them 264 for one row', (tester) async {
@@ -143,6 +143,170 @@ void main() {
       expect(
         tester.getTopLeft(boxes.at(1)).dx,
         greaterThan(tester.getTopRight(boxes.at(0)).dx),
+      );
+    });
+
+    testWidgets('short labels share the 112 minimum, a long one grows', (
+      tester,
+    ) async {
+      await mount(tester);
+      await tester.pumpWidget(
+        localizedApp(
+          Scaffold(
+            body: Row(
+              children: [
+                DialogSecondary(label: 'No', onPressed: () {}),
+                DialogConfirm(label: 'Yes', onPressed: () {}),
+                DialogCancel(onPressed: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+      // The test font is wider than the real one, so Cancel already passes
+      // the minimum here; its style is what pins the shared floor.
+      expect(
+        tester.getSize(find.widgetWithText(OutlinedButton, 'No')).width,
+        112,
+      );
+      expect(
+        tester.getSize(find.widgetWithText(FilledButton, 'Yes')).width,
+        112,
+      );
+      for (final button in tester.widgetList<OutlinedButton>(
+        find.byType(OutlinedButton),
+      )) {
+        expect(button.style!.minimumSize!.resolve({}), const Size(112, 40));
+      }
+      expect(
+        tester
+            .widget<FilledButton>(find.byType(FilledButton))
+            .style!
+            .minimumSize!
+            .resolve({}),
+        const Size(112, 40),
+      );
+
+      // A long label keeps its natural width instead of matching its pair.
+      await tester.pumpWidget(
+        localizedApp(
+          Scaffold(
+            body: Row(
+              children: [
+                DialogSecondary(label: 'No', onPressed: () {}),
+                DialogConfirm(label: 'Create the folder now', onPressed: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+      final short = tester.getSize(find.byType(OutlinedButton)).width;
+      final long = tester.getSize(find.byType(FilledButton)).width;
+      expect(short, 112);
+      expect(long, greaterThan(short));
+    });
+
+    testWidgets('a long translation wraps on a 360 phone, also in RTL', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final direction in TextDirection.values) {
+        await tester.pumpWidget(
+          localizedApp(
+            Directionality(
+              textDirection: direction,
+              child: AlertDialog(
+                actions: [
+                  DialogSecondary(label: 'Abbrechen', onPressed: () {}),
+                  DialogConfirm(
+                    label: 'Wiedergabeliste erstellen',
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$direction');
+        final secondary = tester.getRect(find.byType(OutlinedButton));
+        final confirm = tester.getRect(find.byType(FilledButton));
+        // Neither is squeezed under the minimum nor past the dialog, and
+        // the pair stacks instead of overflowing the row.
+        expect(secondary.width, greaterThanOrEqualTo(112));
+        expect(confirm.width, greaterThanOrEqualTo(112));
+        expect(secondary.right, lessThanOrEqualTo(360));
+        expect(confirm.right, lessThanOrEqualTo(360));
+        expect(confirm.top, greaterThan(secondary.top), reason: '$direction');
+      }
+    });
+
+    testWidgets('the picker leaves breathing room above its Cancel', (
+      tester,
+    ) async {
+      await mount(tester);
+      unawaited(
+        showPicker<void>(
+          page,
+          title: 'Language',
+          content: const SizedBox(
+            key: ValueKey('picker-content'),
+            height: 100,
+            child: Text('content'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final gap =
+          tester.getTopLeft(find.byType(OutlinedButton)).dy -
+          tester.getBottomLeft(find.byKey(const ValueKey('picker-content'))).dy;
+      expect(gap, inInclusiveRange(12, 16));
+      expect(
+        tester.getSize(find.byType(OutlinedButton)).width,
+        greaterThanOrEqualTo(112),
+      );
+    });
+
+    testWidgets('confirmation and rename share the same minimum', (
+      tester,
+    ) async {
+      await mount(tester);
+      final scheme = Theme.of(page).colorScheme;
+      await tester.pumpWidget(
+        localizedApp(
+          ConfirmationDialog(
+            submitMessage: 'OK',
+            onCancel: () {},
+            onSubmit: () {},
+            isDangerous: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(FilledButton)).width, 112);
+      final dangerous = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(dangerous.style!.backgroundColor!.resolve({}), scheme.error);
+      expect(dangerous.style!.minimumSize!.resolve({}), const Size(112, 40));
+
+      await tester.pumpWidget(
+        localizedApp(
+          RenameSongDialog(
+            currentTitle: 'Song',
+            currentArtist: 'Artist',
+            onRename: (_, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(find.byType(FilledButton))
+            .style!
+            .minimumSize!
+            .resolve({}),
+        const Size(112, 40),
       );
     });
 
@@ -223,7 +387,6 @@ void main() {
           title: 'Edit folder',
           label: 'Folder name',
           initialName: initialName,
-          confirmIcon: Icons.save,
           confirmLabel: 'Update',
           onSubmit: (dialogContext, name) {
             expect(dialogContext.mounted, isTrue);
@@ -232,6 +395,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // The confirm label stands alone: no decorative icon inflating it.
+      expect(
+        find.descendant(
+          of: find.byType(FilledButton),
+          matching: find.byType(Icon),
+        ),
+        findsNothing,
+      );
     }
 
     testWidgets('starts with the name, and confirming hands it over trimmed', (
