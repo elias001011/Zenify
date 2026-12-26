@@ -1512,7 +1512,14 @@ Future<T> _sponsorSerialCall<T>(Future<T> Function() action) {
 /// is never fetched again.
 Future<void> cacheSponsorBlockSegments(String ytid) async {
   try {
-    if (offlineMode.value || isLocalSongId(ytid)) return;
+    // Off means off: a download does not ask SponsorBlock anything while
+    // it is off. Turning it on later looks the song up on its next play,
+    // like a song downloaded before segments were stored.
+    if (!sponsorBlockSupport.value ||
+        offlineMode.value ||
+        isLocalSongId(ytid)) {
+      return;
+    }
     if (getOfflineSongByYtid(ytid)['sponsorSegments'] != null) return;
 
     // Two attempts, spaced out by the queue above; a failure stores nothing so
@@ -1521,12 +1528,17 @@ Future<void> cacheSponsorBlockSegments(String ytid) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final segments = await _sponsorSerialCall(() async {
-          if (offlineMode.value) return null;
+          // Turned off (or offline) while this waited its turn: no fetch.
+          if (!sponsorBlockSupport.value || offlineMode.value) return null;
           final song = getOfflineSongByYtid(ytid);
           if (song.isEmpty || song['sponsorSegments'] != null) return null;
           return _fetchSkipSegments(ytid);
         });
-        if (segments == null || offlineMode.value) return;
+        if (segments == null ||
+            !sponsorBlockSupport.value ||
+            offlineMode.value) {
+          return;
+        }
         await _storeSponsorBlockSegments(ytid, segments);
         return;
       } catch (_) {
