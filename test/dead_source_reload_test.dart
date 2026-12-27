@@ -124,10 +124,10 @@ final _songs = [
     {'ytid': id, 'title': 'Song $id', 'artist': 'Artist', 'duration': 60},
 ];
 
-Future<void> _cacheUrl(String id) => addOrUpdateData<String>(
+Future<void> _cacheUrl(String id) => addOrUpdateData<Map>(
   'cache',
   'song_${id}_${audioQualitySetting.value}_url',
-  'http://127.0.0.1/$id.mp3',
+  {'url': 'http://127.0.0.1/$id.mp3', 'headers': <String, String>{}},
 );
 
 void main() {

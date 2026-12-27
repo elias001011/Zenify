@@ -164,10 +164,13 @@ void main() {
     wrappedEnabled.value = false;
     sponsorBlockSupport.value = false;
     for (final song in _songs) {
-      await addOrUpdateData<String>(
+      await addOrUpdateData<Map>(
         'cache',
         'song_${song['ytid']}_${audioQualitySetting.value}_url',
-        'http://127.0.0.1/${song['ytid']}.mp3',
+        {
+          'url': 'http://127.0.0.1/${song['ytid']}.mp3',
+          'headers': <String, String>{},
+        },
       );
     }
     // A new handler restores the queue the last one saved.

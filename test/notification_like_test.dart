@@ -130,10 +130,10 @@ void main() {
     wrappedEnabled.value = false;
     sponsorBlockSupport.value = false;
     userLikedSongsList.value = [];
-    await addOrUpdateData<String>(
+    await addOrUpdateData<Map>(
       'cache',
       'song_aaa_${audioQualitySetting.value}_url',
-      'http://127.0.0.1/aaa.mp3',
+      {'url': 'http://127.0.0.1/aaa.mp3', 'headers': <String, String>{}},
     );
     await Hive.box('userNoBackup').clear();
     audioHandler = handler = MusifyAudioHandler();
