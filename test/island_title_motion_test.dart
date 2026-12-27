@@ -84,4 +84,90 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('the island grows in 170 and shrinks back in 140', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      localizedApp(
+        IslandScaffold(
+          title: 'Library',
+          onFilter: (_) {},
+          body: const Text('body'),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    double islandWidth() =>
+        tester.getRect(find.byType(FloatingSurface).first).width;
+    final barWidth = islandWidth();
+
+    // Growing into the field is still under way at the way back's pace.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    final grownAt140 = islandWidth();
+    await tester.pump(const Duration(milliseconds: 60));
+    final fieldWidth = islandWidth();
+    expect(fieldWidth, greaterThan(barWidth));
+    expect(grownAt140, lessThan(fieldWidth));
+    expect(grownAt140, greaterThan(barWidth));
+
+    // Shrinking back is done at 140, and was still moving before it.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(islandWidth(), greaterThan(barWidth));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(islandWidth(), barWidth);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the title fade decelerates instead of running linear', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final header = GlobalKey();
+    await tester.pumpWidget(
+      localizedApp(
+        IslandScaffold(
+          title: 'Liked songs',
+          headerTitleKey: header,
+          body: ListView(
+            padding: const EdgeInsets.only(top: 60),
+            children: [
+              Text('Liked songs', key: header),
+              for (var i = 0; i < 40; i++)
+                SizedBox(height: 40, child: Text('$i')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    await tester.pump(const Duration(milliseconds: 45));
+    // Halfway through the 150 ms fade a decelerating curve is well past
+    // half strength; a linear one would sit at 0.5.
+    final opacity = tester.widget<Opacity>(
+      find.ancestor(
+        of: find.descendant(
+          of: find.byType(FloatingSurface),
+          matching: find.text('Liked songs'),
+        ),
+        matching: find.byType(Opacity),
+      ),
+    );
+    expect(opacity.opacity, greaterThan(0.6));
+    expect(opacity.opacity, lessThan(1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

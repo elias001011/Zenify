@@ -21,6 +21,7 @@
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show RenderAnimatedSize;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/motion.dart';
@@ -37,9 +38,11 @@ const double _islandMargin = FloatingSurface.edgeMargin;
 /// How wide the island is as a search field, room allowing.
 const double _fieldWidth = 480;
 
-/// How long the island takes to grow or shrink: as long as pages take to come
-/// in, so both settle together.
-const _resizeDuration = Duration(milliseconds: 170);
+/// How long the island takes to grow: as long as a page takes to come in,
+/// so both settle together. Shrinking takes the way back's pace, as a page
+/// leaving does.
+const _growDuration = Duration(milliseconds: 170);
+const _shrinkDuration = Duration(milliseconds: 140);
 
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
@@ -736,8 +739,7 @@ class _IslandSurfaceState extends State<_IslandSurface> {
                     search == null ? 0 : _ButtonSpace.width(context) + 2,
                     Directionality.of(context),
                   ),
-                  child: AnimatedSize(
-                    duration: _resizeDuration,
+                  child: _IslandSize(
                     curve: Motion.curve,
                     alignment: AlignmentDirectional.centerStart,
                     clipBehavior: Clip.none,
@@ -785,6 +787,102 @@ class _IslandSurfaceState extends State<_IslandSurface> {
   static Widget _button(Widget? button) => button == null
       ? const SizedBox.shrink()
       : Center(key: const ValueKey(true), widthFactor: 1, child: button);
+}
+
+/// [AnimatedSize] at the island's two paces: growing at [_growDuration],
+/// shrinking at [_shrinkDuration]. The stock widget only ever runs its
+/// clock forward, so its reverse duration never applies to a shrink; the
+/// direction has to be read from the sizes themselves, in layout, where
+/// every cause of a resize passes (a page change, the field closing, the
+/// title leaving on scroll) and no listener has to watch for it.
+class _IslandSize extends StatefulWidget {
+  const _IslandSize({
+    required this.curve,
+    required this.alignment,
+    required this.clipBehavior,
+    required this.child,
+  });
+
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+  final Widget child;
+
+  @override
+  State<_IslandSize> createState() => _IslandSizeState();
+}
+
+class _IslandSizeState extends State<_IslandSize>
+    with SingleTickerProviderStateMixin {
+  @override
+  Widget build(BuildContext context) => _IslandSizeRender(
+    vsync: this,
+    curve: widget.curve,
+    alignment: widget.alignment,
+    clipBehavior: widget.clipBehavior,
+    child: widget.child,
+  );
+}
+
+class _IslandSizeRender extends SingleChildRenderObjectWidget {
+  const _IslandSizeRender({
+    required this.vsync,
+    required this.curve,
+    required this.alignment,
+    required this.clipBehavior,
+    required super.child,
+  });
+
+  final TickerProvider vsync;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+
+  @override
+  _RenderIslandSize createRenderObject(BuildContext context) =>
+      _RenderIslandSize(
+        vsync: vsync,
+        curve: curve,
+        alignment: alignment,
+        textDirection: Directionality.maybeOf(context),
+        clipBehavior: clipBehavior,
+      );
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderIslandSize render) {
+    render
+      ..curve = curve
+      ..alignment = alignment
+      ..textDirection = Directionality.maybeOf(context)
+      ..clipBehavior = clipBehavior;
+  }
+}
+
+class _RenderIslandSize extends RenderAnimatedSize {
+  _RenderIslandSize({
+    required super.vsync,
+    required super.curve,
+    required super.alignment,
+    required super.textDirection,
+    required super.clipBehavior,
+  }) : super(duration: _growDuration);
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child != null && hasSize && !constraints.isTight) {
+      // The size it is heading for, laid out as the animation's own layout
+      // is about to: the second layout in super is the cached one. Mid
+      // flight the current width is where the island is, so an interrupted
+      // resize still takes the pace of the way it now moves. Setting the
+      // duration does not touch a clock already running; it is read when
+      // the next resize starts, in this same layout.
+      child.layout(constraints, parentUsesSize: true);
+      final target = constraints.constrain(child.size);
+      duration = target.width < size.width ? _shrinkDuration : _growDuration;
+    }
+    super.performLayout();
+  }
 }
 
 /// As wide as the [IconButton] over it: they are smaller on desktop.
@@ -885,6 +983,7 @@ class _IslandTitleState extends State<_IslandTitle> {
       return TweenAnimationBuilder<double>(
         tween: Tween(begin: from, end: 1),
         duration: Motion.short,
+        curve: Motion.curve,
         // Once faded in, the plain title again: no tween left running
         // over a title that only changes its words.
         onEnd: () {
