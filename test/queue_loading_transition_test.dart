@@ -374,6 +374,109 @@ void main() {
     expect(handler.audioPlayer.playing, isTrue);
   });
 
+  test('clearing the queue during a load does not replay the failed '
+      'song under repeat all', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.all;
+    platform
+      ..failNextLoads = 2
+      ..holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    handler.clearQueue();
+    expect(queueIds(), ['bbb']);
+
+    platform.heldLoad!.complete();
+    await skipping;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isFalse);
+
+    final loads = platform.loads.length;
+    await pastErrorDelay();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('removing the other songs during a load does not replay the '
+      'failed song under repeat all', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.all;
+    platform
+      ..failNextLoads = 2
+      ..holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.removeFromQueue(0);
+    await handler.removeFromQueue(1);
+    expect(queueIds(), ['bbb']);
+    expect(handler.currentQueueIndex, 0);
+
+    platform.heldLoad!.complete();
+    await skipping;
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+
+    final loads = platform.loads.length;
+    await pastErrorDelay();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('clearing the queue during a load does not replay the failed '
+      'song under repeat one', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    platform
+      ..failNextLoads = 2
+      ..holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+
+    handler.clearQueue();
+    expect(queueIds(), ['bbb']);
+
+    platform.heldLoad!.complete();
+    await skipping;
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+
+    final loads = platform.loads.length;
+    await pastErrorDelay();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('a lone song under repeat all stops retrying at the error '
+      'cap', () async {
+    handler.clearQueue();
+    expect(queueIds(), ['aaa']);
+    repeatNotifier.value = AudioServiceRepeatMode.all;
+    platform.failNextLoads = 20;
+    final loads = platform.loads.length;
+
+    await handler.skipToSong(0);
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+
+    // Two refused loads per attempt; the third failure stops instead
+    // of scheduling another retry.
+    await pastErrorDelay();
+    await pastErrorDelay();
+    expect(platform.loads, hasLength(loads + 6));
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await pastErrorDelay();
+    expect(platform.loads, hasLength(loads + 6));
+    expect(queueIds(), ['aaa']);
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
   test(
     'removing the loading song plays the one that takes its place',
     () async {

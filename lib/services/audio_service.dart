@@ -126,6 +126,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   int _currentQueueIndex = 0;
   int _currentLoadingIndex = -1;
   int _currentLoadingTransitionId = -1;
+
+  /// Whether the queue held another entry when the current load started,
+  /// tied to that load: clearing the queue or removing the others while
+  /// it loads must not make the song look like one that was alone all
+  /// along, which repeat all would retry after a failure.
+  ({int transitionId, String entryId, bool hadAnotherEntry})?
+  _loadingQueueShape;
   Completer<void>? _stagedConnectSource;
   bool Function()? zenifyConnectOwnsQueue;
   int zenifyConnectCompletedTracks = 0;
@@ -2089,7 +2096,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final currentEntry = currentSong == null
           ? null
           : _queueEntryIds.ensureId(currentSong!);
-      final hadAnotherEntry = _queueList.length > 1;
+      // Another entry now, or one when this load started: the queue may
+      // have been cleared down to the failed song while it loaded, and
+      // that is not a song that was alone from the start.
+      final loadShape = _loadingQueueShape;
+      final hadAnotherEntry =
+          _queueList.length > 1 ||
+          (loadShape != null &&
+              loadShape.transitionId == _currentLoadingTransitionId &&
+              loadShape.entryId == entry &&
+              loadShape.hadAnotherEntry);
       _errorAdvancePending = true;
       Future.delayed(_errorRetryDelay, () {
         // A newer transition owns the pending flag now: a manual skip or
@@ -3028,6 +3044,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // where the entry ends up is read back by identity, not remembered
     // as the place it started in.
     final entryId = _queueEntryIds.ensureId(_queueList[index]);
+    _loadingQueueShape = (
+      transitionId: currentTransitionId,
+      entryId: entryId,
+      hadAnotherEntry: _queueList.length > 1,
+    );
 
     try {
       final previousQueueIndex = _currentQueueIndex;
@@ -3123,6 +3144,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       if (currentTransitionId == _currentLoadingTransitionId) {
         _currentLoadingIndex = -1;
         _currentLoadingTransitionId = -1;
+        _loadingQueueShape = null;
         // A song that failed to load plays nothing: the controls follow.
         _updatePlaybackState();
         _updateSongFade();
