@@ -31,6 +31,7 @@ import 'package:musify/services/artist_service.dart';
 import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/moods/moods_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
+import 'package:musify/services/playlist_song_load.dart';
 import 'package:musify/services/proxy_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/app_utils.dart';
@@ -58,6 +59,9 @@ final pinnedPlaylistIds = ValueNotifier<List<String>>(
   ),
 );
 final onlinePlaylists = ValueNotifier<List<Map>>([]);
+
+/// Playlists whose last load came back partial; the next open retries.
+final _partialPlaylistSongIds = <String>{};
 
 bool isArtistPlaylist(dynamic playlist) =>
     PlaylistUtils.isArtistPlaylist(playlist);
@@ -1604,35 +1608,44 @@ Future<Map?> _fetchYouTubePlaylist(String id) async {
 
   // 4. Populate the song list if it is absent or empty.
   final list = playlist['list'];
-  if (list == null || (list is List && list.isEmpty)) {
-    playlist['list'] = await _loadSongsForPlaylist(playlist);
+  if (list == null ||
+      (list is List && list.isEmpty) ||
+      playlist['playlistSongsIncomplete'] == true ||
+      _partialPlaylistSongIds.contains(id)) {
+    await _loadSongsForPlaylist(playlist);
   }
 
   return playlist;
 }
 
-Future<List> _loadSongsForPlaylist(Map playlist) async {
+Future<void> _loadSongsForPlaylist(Map playlist) async {
   try {
     final playlistImage = playlist['isAlbum'] == true
         ? playlist['image'] as String?
         : null;
-    final songs = await getSongsFromPlaylist(
+    final result = await _getSongsFromPlaylist(
       playlist['ytid'],
       playlistImage: playlistImage,
+    );
+    applyPlaylistSongLoad(
+      playlist,
+      songs: result.songs,
+      isPartial: result.isPartial,
     );
     final playlistId = _playlistId(playlist['ytid']);
     if (playlistId != null &&
         !playlists.any((p) => _playlistId(p['ytid']) == playlistId)) {
       playlists.add(playlist);
     }
-    return songs;
   } catch (e, stackTrace) {
     logger.log(
       'Error fetching songs for playlist ${playlist['ytid']}',
       error: e,
       stackTrace: stackTrace,
     );
-    return [];
+    final playlistId = _playlistId(playlist['ytid']);
+    if (playlistId != null) _partialPlaylistSongIds.add(playlistId);
+    applyPlaylistSongLoad(playlist, songs: [], isPartial: true);
   }
 }
 
@@ -1660,11 +1673,23 @@ Future<List> getSongsFromPlaylist(
   dynamic playlistId, {
   String? playlistImage,
 }) async {
-  // A cached empty list is a playlist that really is empty, read and
-  // cached as such below: it stands until it expires, like any other
-  // cached list. Only a missing or unreadable entry is fetched.
+  final result = await _getSongsFromPlaylist(
+    playlistId,
+    playlistImage: playlistImage,
+  );
+  return result.songs;
+}
+
+Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
+  dynamic playlistId, {
+  String? playlistImage,
+}) async {
+  // A cached empty list is a playlist that really is empty; it stands.
   final cached = await getData('cache', 'playlistSongs$playlistId');
-  if (cached is List) return cached;
+  if (cached is List) {
+    _partialPlaylistSongIds.remove(playlistId.toString());
+    return (songs: cached, isPartial: false);
+  }
 
   // Fetch into a fresh list: a stream that fails halfway (a continuation
   // page answering an HTTP error, say) must not cache its partial songs,
@@ -1679,14 +1704,16 @@ Future<List> getSongsFromPlaylist(
       );
     }
     await _cachePlaylistSongs(playlistId.toString(), songList);
-    return songList;
+    return (songs: songList, isPartial: false);
   } catch (e, stackTrace) {
     logger.log(
       'Error fetching songs from playlist $playlistId',
       error: e,
       stackTrace: stackTrace,
     );
-    return [];
+    // Keep what arrived, marked partial so the next open retries.
+    _partialPlaylistSongIds.add(playlistId.toString());
+    return (songs: songList, isPartial: true);
   }
 }
 
@@ -1720,6 +1747,8 @@ Future updatePlaylistList(BuildContext context, String playlistId) async {
     // failing halfway leaves it as it was. The cache follows the new
     // list best effort, never the other way round.
     playlist['list'] = songList;
+    playlist.remove('playlistSongsIncomplete');
+    _partialPlaylistSongIds.remove(normalizedId);
     await _cachePlaylistSongs(normalizedId, songList);
     if (context.mounted) showToast(context, context.l10n!.playlistUpdated);
     return playlist;

@@ -153,7 +153,10 @@ class OfflinePlaylistService {
   }
 
   /// Marks [playlist] offline when all of its songs are available locally.
-  void checkAndAutoMarkOffline(Map playlist) => _autoMarkPlaylists([playlist]);
+  void checkAndAutoMarkOffline(Map playlist) {
+    if (playlist['playlistSongsIncomplete'] == true) return;
+    _autoMarkPlaylists([playlist]);
+  }
 
   void _autoMarkPlaylists(Iterable<Map> sources, {Set<String>? changedIds}) {
     final current = offlinePlaylists.value;
@@ -198,6 +201,7 @@ class OfflinePlaylistService {
     final added = <Map>[];
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final playlist in sources) {
+      if (playlist['playlistSongsIncomplete'] == true) continue;
       final id = playlist['ytid']?.toString();
       if (id == null || id.isEmpty || alreadyOfflineIds.contains(id)) {
         continue;
@@ -293,7 +297,7 @@ class OfflinePlaylistService {
     final progress = progressNotifier.value;
     final current = offlinePlaylists.value;
     final updated = List<dynamic>.of(current);
-    if (progress.isComplete) {
+    if (progress.isComplete && playlist['playlistSongsIncomplete'] != true) {
       final snapshot = {
         ...playlist,
         'ytid': playlistId,

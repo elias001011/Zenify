@@ -28,6 +28,7 @@ import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/flutter_toast.dart';
 import 'package:musify/utilities/offline_playlist_dialogs.dart';
+import 'package:musify/utilities/partial_playlist_dialog.dart';
 import 'package:musify/widgets/spinner.dart';
 
 /// Downloads a playlist for offline playback, showing the download progress
@@ -195,6 +196,9 @@ class _PlaylistDownloadButtonState extends State<PlaylistDownloadButton> {
       return;
     }
 
+    if (!await confirmPartialPlaylist(context, playlist) || !context.mounted) {
+      return;
+    }
     await offlinePlaylistService.downloadPlaylist(context, playlist);
   }
 }
