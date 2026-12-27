@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart' show audioHandler;
@@ -37,8 +36,8 @@ class _Handler extends BaseAudioHandler implements MusifyAudioHandler {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Just past the icon's change.
-const _settled = Duration(milliseconds: 155);
+/// Just past the icon's morph.
+const _settled = Duration(milliseconds: 175);
 
 void main() {
   for (final reducedMotion in [false, true]) {
@@ -79,16 +78,26 @@ void main() {
         await tester.pump(
           reducedMotion ? const Duration(milliseconds: 1) : _settled,
         );
-        expect(find.byIcon(FluentIcons.pause_24_filled), findsNothing);
-        expect(find.byIcon(FluentIcons.play_24_filled), findsOneWidget);
+        expect(find.byType(PlayPauseMorphIcon), findsOneWidget);
+        expect(
+          tester
+              .widget<PlayPauseMorphIcon>(find.byType(PlayPauseMorphIcon))
+              .playing,
+          isFalse,
+        );
         await tester.tap(find.byTooltip('Play'));
         await tester.pump();
         expect(find.byTooltip('Pause'), findsOneWidget);
         await tester.pump(
           reducedMotion ? const Duration(milliseconds: 1) : _settled,
         );
-        expect(find.byIcon(FluentIcons.play_24_filled), findsNothing);
-        expect(find.byIcon(FluentIcons.pause_24_filled), findsOneWidget);
+        expect(find.byType(PlayPauseMorphIcon), findsOneWidget);
+        expect(
+          tester
+              .widget<PlayPauseMorphIcon>(find.byType(PlayPauseMorphIcon))
+              .playing,
+          isTrue,
+        );
         handler.pauseAcknowledged.complete();
         await tester.pumpWidget(const SizedBox());
       },

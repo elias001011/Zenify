@@ -53,8 +53,211 @@ Stream<PlaybackState> settledPlaybackState() => audioHandler.playbackState
           : Stream<void>.value(null),
     );
 
-/// Cross-fades a play, pause or replay icon as the state it shows changes.
-/// `stateKey` names that state; the icon swaps when it changes.
+/// How long the play triangle takes to become the pause bars, and back:
+/// the pace a page comes in at, so the button settles with the rest.
+const _morphDuration = Duration(milliseconds: 170);
+
+/// The play/pause icon, drawn as one shape becoming the other instead of
+/// two glyphs cross-fading through each other. The proportions are the
+/// Fluent filled glyphs' own (the 24 set, or the heavier 16 set with
+/// [compact], as the mini player uses), so it keeps the weight of the
+/// skip icons beside it at every size it is drawn.
+class PlayPauseMorphIcon extends StatefulWidget {
+  const PlayPauseMorphIcon({
+    super.key,
+    required this.playing,
+    required this.size,
+    required this.color,
+    this.compact = false,
+  });
+
+  /// True shows the pause bars, false the play triangle.
+  final bool playing;
+  final double size;
+  final Color color;
+  final bool compact;
+
+  @override
+  State<PlayPauseMorphIcon> createState() => _PlayPauseMorphIconState();
+}
+
+class _PlayPauseMorphIconState extends State<PlayPauseMorphIcon>
+    with SingleTickerProviderStateMixin {
+  // Born in the state it shows: only a change morphs. The painter listens
+  // to the clock itself, so the morph adds no listener of its own; it
+  // takes the place of the switcher clock the cross-fade ran on.
+  late final _morph = AnimationController(
+    vsync: this,
+    duration: _morphDuration,
+    value: widget.playing ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(PlayPauseMorphIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing == oldWidget.playing) return;
+    final target = widget.playing ? 1.0 : 0.0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _morph.value = target;
+    } else {
+      _morph.animateTo(target, curve: Motion.curve);
+    }
+  }
+
+  @override
+  void dispose() {
+    _morph.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.square(widget.size),
+    painter: _PlayPausePainter(
+      progress: _morph,
+      color: widget.color,
+      compact: widget.compact,
+    ),
+  );
+}
+
+/// The two halves of the shape. The triangle is split where the left bar
+/// ends: the left half straightens into that bar, the right half (a
+/// triangle of its own, its tip doubled) opens into the other bar.
+class _PlayPausePainter extends CustomPainter {
+  _PlayPausePainter({
+    required this.progress,
+    required this.color,
+    required this.compact,
+  }) : super(repaint: progress);
+
+  /// 0 is the play triangle, 1 the pause bars.
+  final Animation<double> progress;
+  final Color color;
+  final bool compact;
+
+  // Corners of each half at both ends, as fractions of the icon box,
+  // measured from the Fluent glyphs: play_24/pause_24 filled, and with
+  // [compact] play_16/pause_16 filled.
+  static const _left24 = [
+    [
+      Offset(0.208, 0.125),
+      Offset(0.458, 0.258),
+      Offset(0.458, 0.742),
+      Offset(0.208, 0.875),
+    ],
+    [
+      Offset(0.166, 0.125),
+      Offset(0.458, 0.125),
+      Offset(0.458, 0.875),
+      Offset(0.166, 0.875),
+    ],
+  ];
+  static const _right24 = [
+    [
+      Offset(0.458, 0.258),
+      Offset(0.9105, 0.5),
+      Offset(0.9105, 0.5),
+      Offset(0.458, 0.742),
+    ],
+    [
+      Offset(0.542, 0.125),
+      Offset(0.834, 0.125),
+      Offset(0.834, 0.875),
+      Offset(0.542, 0.875),
+    ],
+  ];
+  static const _left16 = [
+    [
+      Offset(0.25, 0.125),
+      Offset(0.438, 0.227),
+      Offset(0.438, 0.773),
+      Offset(0.25, 0.875),
+    ],
+    [
+      Offset(0.124, 0.125),
+      Offset(0.438, 0.125),
+      Offset(0.438, 0.875),
+      Offset(0.124, 0.875),
+    ],
+  ];
+  static const _right16 = [
+    [
+      Offset(0.438, 0.227),
+      Offset(0.938, 0.5),
+      Offset(0.938, 0.5),
+      Offset(0.438, 0.773),
+    ],
+    [
+      Offset(0.562, 0.125),
+      Offset(0.876, 0.125),
+      Offset(0.876, 0.875),
+      Offset(0.562, 0.875),
+    ],
+  ];
+
+  List<Offset> _half(List<List<Offset>> ends, Size size, double t) => [
+    for (var i = 0; i < 4; i++)
+      Offset.lerp(ends[0][i], ends[1][i], t)!.scale(size.width, size.height),
+  ];
+
+  /// A polygon with its corners rounded by [radius], as the glyphs are.
+  Path _rounded(List<Offset> points, double radius) {
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final previous = points[(i - 1) % points.length];
+      final corner = points[i];
+      final next = points[(i + 1) % points.length];
+      Offset trimmed(Offset towards) {
+        final edge = towards - corner;
+        final length = edge.distance;
+        if (length == 0) return corner;
+        final trim = radius < length / 2 ? radius : length / 2;
+        return corner + edge / length * trim;
+      }
+
+      final start = trimmed(previous);
+      if (i == 0) {
+        path.moveTo(start.dx, start.dy);
+      } else {
+        path.lineTo(start.dx, start.dy);
+      }
+      final end = trimmed(next);
+      path.quadraticBezierTo(corner.dx, corner.dy, end.dx, end.dy);
+    }
+    return path..close();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress.value;
+    final paint = Paint()..color = color;
+    // The bars' corner radius in each glyph set, and the triangle's.
+    final radius = size.width * (compact ? 0.10 + 0.01 * t : 0.06 + 0.014 * t);
+    final right = _half(compact ? _right16 : _right24, size, t);
+    // Under the left half by a hair while they still touch, so the seam
+    // between the halves does not show through the antialiasing.
+    final overlap = (1 - t) * (size.width * 0.02).clamp(0.0, 1.0);
+    right[0] = right[0].translate(-overlap, 0);
+    right[3] = right[3].translate(-overlap, 0);
+    canvas
+      ..drawPath(_rounded(right, radius), paint)
+      ..drawPath(
+        _rounded(_half(compact ? _left16 : _left24, size, t), radius),
+        paint,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_PlayPausePainter oldPainter) =>
+      color != oldPainter.color ||
+      compact != oldPainter.compact ||
+      progress != oldPainter.progress;
+}
+
+/// Cross-fades a loading or replay icon as the state it shows changes.
+/// `stateKey` names that state; the icon swaps when it changes. Play and
+/// pause share one key, so the morph above is never swapped out.
 class PlaybackIconSwitcher extends StatelessWidget {
   const PlaybackIconSwitcher({
     super.key,
@@ -125,6 +328,9 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
         Widget iconWidget;
         VoidCallback? onPressed;
         String? semanticLabel;
+        // Play and pause are one state to the switcher: the morph between
+        // them is the icon's own, not a swap.
+        Object stateKey = 'play-pause';
 
         if (playbackState != null && isPlaybackLoading(playbackState)) {
           iconWidget = SizedBox(
@@ -137,6 +343,7 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
           );
           onPressed = null;
           semanticLabel = context.l10n!.loading;
+          stateKey = 'loading';
         } else if (processingState == AudioProcessingState.completed) {
           iconWidget = Icon(
             FluentIcons.arrow_counterclockwise_24_regular,
@@ -145,13 +352,12 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
           );
           onPressed = () => audioHandler.playAgain();
           semanticLabel = context.l10n!.replay;
+          stateKey = 'replay';
         } else {
-          iconWidget = Icon(
-            isPlaying
-                ? FluentIcons.pause_24_filled
-                : FluentIcons.play_24_filled,
-            color: iconColor,
+          iconWidget = PlayPauseMorphIcon(
+            playing: isPlaying,
             size: iconSize,
+            color: iconColor,
           );
           onPressed = isPlaying ? audioHandler.pause : audioHandler.play;
           semanticLabel = isPlaying ? context.l10n!.pause : context.l10n!.play;
@@ -174,10 +380,7 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
               side: BorderSide.none,
               shape: const CircleBorder(),
             ),
-            icon: PlaybackIconSwitcher(
-              stateKey: (processingState, isPlaying),
-              child: iconWidget,
-            ),
+            icon: PlaybackIconSwitcher(stateKey: stateKey, child: iconWidget),
           ),
         );
       },

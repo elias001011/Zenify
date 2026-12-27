@@ -19,6 +19,7 @@ import 'package:musify/widgets/now_playing/now_playing_artwork.dart';
 import 'package:musify/widgets/now_playing/now_playing_controls.dart';
 import 'package:musify/widgets/now_playing/player_actions.dart';
 import 'package:musify/widgets/now_playing/wave_visualizer.dart';
+import 'package:musify/widgets/playback_icon_button.dart';
 import 'package:musify/widgets/playlist_page/playlist_header.dart';
 import 'package:musify/widgets/position_slider.dart';
 import 'package:musify/widgets/queue_list_view.dart';
@@ -426,9 +427,7 @@ void main() {
             reason:
                 'Playback must fit the viewport without scrolling the controls',
           );
-          final play = tester.getCenter(
-            find.byIcon(FluentIcons.play_24_filled),
-          );
+          final play = tester.getCenter(find.byType(PlayPauseMorphIcon));
           for (final icon in [
             FluentIcons.previous_24_filled,
             FluentIcons.next_24_filled,
@@ -449,7 +448,7 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
           expect(
-            tester.getCenter(find.byIcon(FluentIcons.pause_24_filled)).dy,
+            tester.getCenter(find.byType(PlayPauseMorphIcon)).dy,
             closeTo(play.dy, 0.1),
           );
           // The volume is a button among the actions, like in every layout;
