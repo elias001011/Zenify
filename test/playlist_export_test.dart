@@ -173,6 +173,36 @@ void main() {
     },
   );
 
+  test(
+    'a partial playlist is counted failed, not exported truncated',
+    () async {
+      userCustomPlaylists.value = [
+        {
+          'ytid': 'customId-3',
+          'title': 'Partial',
+          'source': 'user-created',
+          'playlistSongsIncomplete': true,
+          'list': [
+            {'ytid': 'customcusto', 'title': 'Custom song', 'artist': 'You'},
+          ],
+        },
+      ];
+      final out = Directory('${directory.path}/partial-out');
+
+      final result = await writePlaylistCsvs([
+        (
+          id: 'customId-3',
+          title: 'Partial',
+          source: ExportSource.custom,
+          artwork: null,
+        ),
+      ], out);
+
+      expect(result.failed, 1);
+      expect(result.files, isEmpty);
+    },
+  );
+
   test('saved Zenify playlists are listed only with the Moods on', () async {
     userLikedSongsList.value = [];
     userCustomPlaylists.value = [];

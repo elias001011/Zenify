@@ -921,9 +921,9 @@
   "yes": "Sim",
   "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube",
   "partialPlaylistWarning": "Esta playlist não pôde ser carregada por completo. Algumas músicas podem estar faltando. Continuar mesmo assim?",
-  "backupRestoreChoice": "Choose how to restore",
-  "backupRestoreChoiceDescription": "Replace overwrites your library and settings. Merge adds liked songs, playlists, folders and pins without changing settings. Downloads and local files are not transferred. Playlists with different IDs remain separate, even if they have the same name.",
-  "backupRestoreReplace": "Replace",
-  "backupRestoreMerge": "Merge library",
-  "backupMergedSuccess": "Backup library merged successfully"
+  "backupRestoreChoice": "Escolha como restaurar",
+  "backupRestoreChoiceDescription": "Substituir sobrescreve sua biblioteca e suas configurações. Mesclar adiciona músicas curtidas, playlists, pastas e fixados sem alterar as configurações. Downloads e arquivos locais não são transferidos. Playlists com IDs diferentes continuam separadas, mesmo com o mesmo nome.",
+  "backupRestoreReplace": "Substituir",
+  "backupRestoreMerge": "Mesclar biblioteca",
+  "backupMergedSuccess": "Biblioteca do backup mesclada com sucesso"
 }

@@ -2198,7 +2198,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // A station whose stream ends is not a song of the queue: nothing follows.
     if (_playsRadio) return;
     try {
-      if (_hasCurrentQueueIndex) {
+      if (_hasCurrentQueueIndex && _playerSourceMatchesCurrentSong()) {
         _addToHistory(_queueList[_currentQueueIndex]);
       }
 
@@ -2528,6 +2528,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         entry,
         playback.songUrl,
         playback.isOffline,
+        headers: playback.headers,
       );
       if (source == null || !canLoad()) return false;
 
@@ -4982,7 +4983,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         index: audioPlayer.currentIndex == 0 ? null : 0,
       );
       if (transition != _songTransitionCounter) return;
-      final song = currentSong;
+      // A shared link plays outside the queue: credit the song the player
+      // holds, not the queue entry it never replaced.
+      final tag = audioPlayer.sequenceState.currentSource?.tag;
+      final song = _playerSourceMatchesCurrentSong()
+          ? currentSong
+          : (tag is MediaItem && !_playsRadio ? mediaItemToMap(tag) : null);
       if (song != null) {
         listeningStatsService.startListeningSession(
           song,

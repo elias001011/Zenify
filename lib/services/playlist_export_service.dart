@@ -97,7 +97,11 @@ Future<List<Map>?> exportSongs(ExportEntry entry) async {
             ? cached
             : (await moodsService.playlist(entry.id))?['list'] as List?;
       default:
-        songs = (await getPlaylistInfoForWidget(entry.id))?['list'] as List?;
+        final playlist = await getPlaylistInfoForWidget(entry.id);
+        // A partial list would export truncated and still report success.
+        songs = playlist?['playlistSongsIncomplete'] == true
+            ? null
+            : playlist?['list'] as List?;
     }
     return songs?.whereType<Map>().toList();
   } catch (_) {

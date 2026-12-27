@@ -128,6 +128,8 @@ void main() {
       }),
       // A 200 whose recognized container is simply empty.
       'token-emptycont' => _json(request, _continuationPage([])),
+      // A 200 whose container holds only values that are not items.
+      'token-junkcont' => _json(request, _continuationPage(['junk', 42, null])),
       _ when browseId.contains('PLmalformed') => _json(
         request,
         _musicFirstPage([
@@ -182,6 +184,13 @@ void main() {
         _musicFirstPage([
           _musicRow('aaaaaaaaaaa', 'Kept Song'),
           _continuationItem('token-emptycont'),
+        ]),
+      ),
+      _ when browseId.contains('PLjunkcont') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Kept Song'),
+          _continuationItem('token-junkcont'),
         ]),
       ),
       // No item container on the music first page nor on the web
@@ -264,6 +273,21 @@ void main() {
 
         expect(imported.rows, hasLength(1));
         expect(imported.rows.single.title, 'Kept Song');
+        expect(imported.truncated, isTrue);
+      },
+    );
+
+    test(
+      'a continuation page of only invalid values truncates the import',
+      () async {
+        final imported = await http.runWithClient(
+          () => importPlaylistFromUrl(
+            'https://www.youtube.com/playlist?list=PLjunkcontGuardGuard1',
+          ),
+          () => client,
+        );
+
+        expect(imported.rows, hasLength(1));
         expect(imported.truncated, isTrue);
       },
     );
