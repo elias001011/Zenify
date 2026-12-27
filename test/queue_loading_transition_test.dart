@@ -18,6 +18,8 @@ class _Platform extends JustAudioPlatform {
   _Player? current;
   int failNextLoads = 0;
   bool holdNextLoad = false;
+  bool holdNextPause = false;
+  Completer<void>? heldPause;
   Completer<void>? heldLoad;
   final heldLoads = <Completer<void>>[];
   final loads = <LoadRequest>[];
@@ -89,6 +91,12 @@ class _Player extends AudioPlayerPlatform {
 
   @override
   Future<PauseResponse> pause(PauseRequest request) async {
+    if (platform.holdNextPause) {
+      platform.holdNextPause = false;
+      final held = Completer<void>();
+      platform.heldPause = held;
+      await held.future;
+    }
     _playing?.complete();
     return PauseResponse();
   }
@@ -149,6 +157,12 @@ void main() {
 
   List<Object?> queueIds() =>
       handler.browserQueue.map((song) => song['ytid']).toList();
+
+  /// The song whose audio the player actually holds, whatever the
+  /// title on screen says.
+  Object? playerSourceId() =>
+      (handler.audioPlayer.sequenceState.currentSource?.tag as MediaItem?)
+          ?.extras?['ytid'];
 
   Future<void> addFourthSong() async {
     await handler.addToQueue({
@@ -631,6 +645,73 @@ void main() {
     await settle();
     expect(handler.currentQueueIndex, 1);
     expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('Next again while the last song loads stops on that song, and '
+      'Play loads it instead of the previous one', () async {
+    await handler.skipToSong(1);
+    await settle();
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(playerSourceId(), 'bbb');
+
+    // The last song is chosen and titled, but its load is still out:
+    // the player still holds 'bbb'. Online this window is the stream
+    // fetch; here the pause before the swap is held open instead.
+    platform.holdNextPause = true;
+    final first = handler.skipToNext();
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+    expect(playerSourceId(), 'bbb');
+
+    // A second Next in that window has nowhere to go and stops the
+    // player, which still holds 'bbb': the stop must not leave that
+    // song playable under the 'ccc' title.
+    final second = handler.skipToNext();
+    await settle();
+    platform.heldPause!.complete();
+    await first;
+    await second;
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('Play after Stop during the last song load plays that song, '
+      'not the previous one it replaced on screen', () async {
+    await handler.skipToSong(1);
+    await settle();
+    expect(playerSourceId(), 'bbb');
+
+    platform.holdNextPause = true;
+    final skipping = handler.skipToNext();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'bbb');
+
+    await handler.stop();
+    platform.heldPause!.complete();
+    await skipping;
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.mediaItem.value?.extras?['ytid'], 'ccc');
+
+    await handler.play();
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
     expect(handler.audioPlayer.playing, isTrue);
   });
 }

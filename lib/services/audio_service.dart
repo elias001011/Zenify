@@ -3832,6 +3832,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _debounceTimer?.cancel();
     _retireCompletionAdvance();
     _completionEventGeneration++;
+    // Stopped while a queue song was loading (Next again on the last one,
+    // or the notification's Stop): the player still holds the song before
+    // it, so Play has to load the one on screen instead of resuming that.
+    if (_currentLoadingIndex >= 0 &&
+        !_playsRadio &&
+        !CastManager.hasActiveSession) {
+      _reloadOnPlay = true;
+    }
     _currentLoadingIndex = -1;
     _currentLoadingTransitionId = -1;
     _lastError = null;

@@ -292,6 +292,26 @@ void main() {
     expect(handler.playbackState.value.playing, isFalse);
   });
 
+  test('Next past the end while the last song loads keeps that song', () async {
+    // Two quick taps on Next near the end: the second finds nothing after
+    // the song the first is still loading, and stops the player, which
+    // holds the song before it.
+    await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+    unawaited(handler.skipToNext());
+    await handler.skipToNext();
+    await settle();
+    expect(handler.mediaItem.value?.title, 'Next');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    final playing =
+        handler.audioPlayer.sequenceState.currentSource?.tag as MediaItem?;
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(handler.mediaItem.value?.title, 'Next');
+    expect(playing?.title, 'Next');
+  });
+
   test('a downloaded next song does not publish a loading state', () async {
     // The next song is a known download: it plays from its file, with
     // no network to wait for, so the switch must not flash the loading
