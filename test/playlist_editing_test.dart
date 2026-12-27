@@ -427,6 +427,25 @@ void main() {
     );
   });
 
+  test('reorder keeps a playlist that holds the same song twice', () {
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'b', 'a']),
+    ];
+    final songs = userCustomPlaylists.value.single['list'] as List;
+    expect(
+      reorderCustomPlaylist('source', [songs[1], songs[0], songs[2]]),
+      isTrue,
+    );
+    final stored = userCustomPlaylists.value.single['list'] as List;
+    expect(stored.map((s) => s['ytid']), ['b', 'a', 'a']);
+    // A different set of copies is still a stale request, not a reorder.
+    expect(
+      reorderCustomPlaylist('source', [songs[0], songs[0], songs[0]]),
+      isFalse,
+    );
+    expect(reorderCustomPlaylist('source', [songs[0], songs[1]]), isFalse);
+  });
+
   test('a saved playlist cover survives reopen and Local Sync', () async {
     const cover = 'data:image/jpeg;base64,AA==';
     final source = userCustomPlaylists.value.single;
@@ -537,6 +556,19 @@ void main() {
       );
     },
   );
+
+  test('moving a song that sits twice in the source moves one copy', () async {
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'b', 'a']),
+    ];
+    final source = userCustomPlaylists.value.single;
+    final songs = source['list'] as List;
+    expect(await moveSongsToCustomPlaylist('source', 'target', [songs[2]]), 1);
+    expect((source['list'] as List).map((s) => s['ytid']), ['a', 'b']);
+    final storedFolders = Hive.box('user').get('playlistFolders') as List;
+    final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
+    expect(targetSongs.map((s) => s['ytid']), ['b', 'a']);
+  });
 
   test(
     'a move whose source cannot be saved leaves the songs where they were',

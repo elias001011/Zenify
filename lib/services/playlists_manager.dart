@@ -356,6 +356,9 @@ String addSongsInCustomPlaylist(
 }
 
 /// Persist the destination before removing anything from the source.
+/// One occurrence moves per song handed over: a song that sits twice in
+/// the source keeps its other copy there, and the destination, which
+/// holds a song once, gains it only when it did not have it.
 Future<int> moveSongsToCustomPlaylist(
   String from,
   String to,
@@ -369,20 +372,25 @@ Future<int> moveSongsToCustomPlaylist(
       source.playlist['source'] != 'user-created' ||
       target.playlist['source'] != 'user-created')
     return 0;
-  final wanted = songs.map((song) => song['ytid']).toSet();
-  final original = List<dynamic>.of(source.playlist['list'] as List);
-  final moving = original
-      .where((song) => wanted.contains(song['ytid']))
-      .toList();
+  // The occurrences actually in the source, in selection order.
+  final remaining = List<dynamic>.of(source.playlist['list'] as List);
+  final moving = <Map>[];
+  for (final song in songs) {
+    var index = remaining.indexWhere((entry) => identical(entry, song));
+    if (index < 0) {
+      index = remaining.indexWhere((entry) => entry['ytid'] == song['ytid']);
+    }
+    if (index < 0) continue;
+    moving.add(remaining.removeAt(index) as Map);
+  }
   final destination = List<dynamic>.of(target.playlist['list'] as List);
   final present = destination.map((song) => song['ytid']).toSet();
   // Preserve the order of selection, including when the source is sorted.
-  final added = <dynamic>{};
-  for (final song in songs) {
-    if (moving.any((entry) => entry['ytid'] == song['ytid']) &&
-        present.add(song['ytid'])) {
+  final added = <Map>[];
+  for (final song in moving) {
+    if (present.add(song['ytid'])) {
       destination.add(song);
-      added.add(song['ytid']);
+      added.add(song);
     }
   }
   target.playlist['list'] = destination;
@@ -390,11 +398,16 @@ Future<int> moveSongsToCustomPlaylist(
   // Read the source again: an undo or another move may have changed it.
   final current = _findCustomPlaylist(from);
   if (current != null) {
-    final moved = moving.map((song) => song['ytid']).toSet();
     final before = List<dynamic>.of(current.playlist['list'] as List);
-    current.playlist['list'] = before
-        .where((song) => !moved.contains(song['ytid']))
-        .toList();
+    final after = List<dynamic>.of(before);
+    for (final song in moving) {
+      var index = after.indexWhere((entry) => identical(entry, song));
+      if (index < 0) {
+        index = after.indexWhere((entry) => entry['ytid'] == song['ytid']);
+      }
+      if (index >= 0) after.removeAt(index);
+    }
+    current.playlist['list'] = after;
     final inFolder = current.folderIndex != null;
     try {
       await _saveCustomPlaylist(inFolder);
@@ -405,12 +418,21 @@ Future<int> moveSongsToCustomPlaylist(
       } else {
         userCustomPlaylists.value = [...userCustomPlaylists.value];
       }
-      // The songs stay where they were, not in both playlists.
+      // The songs stay where they were, not in both playlists: only the
+      // copies this move added come back out of the destination.
       final back = _findCustomPlaylist(to);
       if (back != null && added.isNotEmpty) {
-        back.playlist['list'] = (back.playlist['list'] as List)
-            .where((song) => !added.contains(song['ytid']))
-            .toList();
+        final destination = List<dynamic>.of(back.playlist['list'] as List);
+        for (final song in added) {
+          var index = destination.indexWhere((entry) => identical(entry, song));
+          if (index < 0) {
+            index = destination.lastIndexWhere(
+              (entry) => entry['ytid'] == song['ytid'],
+            );
+          }
+          if (index >= 0) destination.removeAt(index);
+        }
+        back.playlist['list'] = destination;
         try {
           await _saveCustomPlaylist(back.folderIndex != null);
         } catch (_) {
@@ -566,17 +588,25 @@ Future<int> insertReviewedPlaylistSongs(
 }
 
 /// Reorder the full stored playlist, refusing a stale or filtered subset.
+/// The same song may sit in the playlist twice: the copies asked for must
+/// be the copies stored, each place taking the stored song, so metadata
+/// renamed since the request was taken is kept.
 bool reorderCustomPlaylist(String playlistId, List<dynamic> orderedSongs) {
   final found = _findCustomPlaylist(playlistId);
   if (found == null || found.playlist['source'] != 'user-created') return false;
   final current = found.playlist['list'] as List? ?? [];
-  final byId = {for (final song in current) song['ytid']: song};
-  final ids = orderedSongs.map((song) => song['ytid']).toList();
-  if (current.length != ids.length ||
-      ids.toSet().length != ids.length ||
-      !ids.every(byId.containsKey))
-    return false;
-  found.playlist['list'] = [for (final id in ids) byId[id]];
+  if (current.length != orderedSongs.length) return false;
+  final copies = <dynamic, List<dynamic>>{};
+  for (final song in current) {
+    (copies[song['ytid']] ??= []).add(song);
+  }
+  final reordered = <dynamic>[];
+  for (final song in orderedSongs) {
+    final stored = copies[song['ytid']];
+    if (stored == null || stored.isEmpty) return false;
+    reordered.add(stored.removeAt(0));
+  }
+  found.playlist['list'] = reordered;
   unawaited(_saveCustomPlaylist(found.folderIndex != null));
   return true;
 }
