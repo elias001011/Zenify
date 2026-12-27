@@ -3239,7 +3239,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // Don't attempt to preload while offline mode is enabled or no current song
     if (offlineMode.value || _currentQueueIndex < 0) return;
 
+    final generation = _preloadGeneration;
     Future.microtask(() async {
+      if (generation != _preloadGeneration) return;
       try {
         final songsToPreload = <Map>[];
 
@@ -3259,7 +3261,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           }
         }
 
-        await _preloadSongsSequentially(songsToPreload);
+        await _preloadSongsSequentially(songsToPreload, generation);
       } catch (e, stackTrace) {
         logger.log(
           'Error in _preloadUpcomingSongs',
@@ -3270,8 +3272,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     });
   }
 
-  Future<void> _preloadSongsSequentially(List<Map> songsToPreload) async {
-    final generation = _preloadGeneration;
+  Future<void> _preloadSongsSequentially(
+    List<Map> songsToPreload,
+    int generation,
+  ) async {
     for (final song in songsToPreload) {
       while (_activePreloadCount >= _maxConcurrentPreloads) {
         await Future.delayed(const Duration(milliseconds: 100));
@@ -4298,7 +4302,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
       _updatePlaybackState();
 
-      Future.delayed(const Duration(seconds: 2), _preloadUpcomingSongs);
+      // Captured now: a Stop or queue reset before it fires cancels it.
+      final preloadGeneration = _preloadGeneration;
+      Future.delayed(const Duration(seconds: 2), () {
+        if (preloadGeneration == _preloadGeneration) {
+          _preloadUpcomingSongs();
+        }
+      });
 
       return true;
     } catch (e, stackTrace) {

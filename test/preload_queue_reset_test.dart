@@ -157,6 +157,11 @@ void main() {
         {'ytid': id, 'title': 'Song $id', 'artist': 'Artist', 'duration': 60},
     ]);
     handler.browserQueue.first['audioPath'] = 'pubspec.yaml';
+    // A stream cached by an earlier test would be reused without asking
+    // for a manifest, hiding the preloads these tests count.
+    for (final id in ['bbb', 'ccc', 'ddd']) {
+      await invalidateSongStreamCache(id);
+    }
   });
 
   tearDown(() async {
@@ -204,4 +209,36 @@ void main() {
       await settle();
     },
   );
+
+  test('a preload scheduled before Stop does not fetch after it', () async {
+    // Starting the song schedules a preload two seconds out. Let the
+    // immediate preloads land and drop their stream cache, so a second
+    // round would have to ask for the manifests again.
+    await handler.skipToSong(0);
+    await settle();
+    expect(manifestCalls, ['bbb', 'ccc']);
+    completeManifest('bbb');
+    completeManifest('ccc');
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await settle();
+    expect(manifestCalls, ['bbb', 'ccc', 'ddd']);
+    completeManifest('ddd');
+    await settle();
+    for (final id in ['bbb', 'ccc', 'ddd']) {
+      await invalidateSongStreamCache(id);
+    }
+    manifestCalls.clear();
+
+    await handler.stop();
+    await Future<void>.delayed(const Duration(milliseconds: 2300));
+    await settle();
+    expect(manifestCalls, isEmpty);
+
+    for (final pending in pendingManifests.values) {
+      while (pending.isNotEmpty) {
+        pending.removeAt(0).complete(null);
+      }
+    }
+    await settle();
+  });
 }
