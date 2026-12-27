@@ -1233,7 +1233,10 @@ Future<List> getPlaylists({
           final playlistMap = {
             'ytid': playlist.id.toString(),
             'title': playlist.title,
-            'image': playlist.thumbnails.first.url.toString(),
+            // A playlist without thumbnails keeps its place with no
+            // cover, like a failed fetch does, instead of taking the
+            // whole section down with it.
+            'image': playlist.thumbnails.firstOrNull?.url.toString(),
             'source': 'youtube',
             'list': [],
           };
