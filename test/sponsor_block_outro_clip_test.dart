@@ -22,6 +22,33 @@ void main() {
     expect(clips.single.end, const Duration(seconds: 300));
   });
 
+  test('outro ending exactly at the duration leaves no tail clip', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 300, 'end': 308},
+    ], songDuration: const Duration(seconds: 308));
+
+    expect(clipsOf(built), hasLength(1));
+  });
+
+  test('a segment past the duration builds no clip beyond it', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 290, 'end': 309},
+      {'start': 311, 'end': 312},
+    ], songDuration: const Duration(seconds: 308));
+
+    final clips = clipsOf(built);
+    expect(clips, hasLength(1));
+    expect(clips.single.end, const Duration(seconds: 290));
+  });
+
+  test('a cut covering the whole song falls back to no clipping', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 0, 'end': 309},
+    ], songDuration: const Duration(seconds: 308));
+
+    expect(built, isNull);
+  });
+
   test('middle and intro cuts keep the tail clip', () {
     final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
       {'start': 0, 'end': 10},

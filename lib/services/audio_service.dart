@@ -4750,7 +4750,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     for (final segment in segments) {
       final start = segment['start'] ?? 0;
       final end = segment['end'] ?? 0;
-      if (start > lastEnd) {
+      if (start > lastEnd &&
+          (durationSeconds == null || lastEnd < durationSeconds)) {
         children.add(
           ClippingAudioSource(
             child: source,
@@ -4777,6 +4778,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         ),
       );
     }
+    // A cut covering the whole song leaves nothing to clip; the caller
+    // falls back to the plain source rather than an empty sequence.
     if (children.isEmpty) return null;
     if (children.length == 1) return children.first;
     // ignore: deprecated_member_use
