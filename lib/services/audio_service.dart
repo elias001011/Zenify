@@ -3911,7 +3911,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         playback.isOffline,
         mediaId: mediaId,
         transitionId: transitionId,
-        playWhenReady: playWhenReady,
       );
     } catch (e, stackTrace) {
       if (_isStaleTransition(transitionId)) return false;
@@ -4029,7 +4028,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     bool allowOnlineRetry = true,
     int offlineFileRetries = 0,
     int? transitionId,
-    bool playWhenReady = true,
   }) async {
     try {
       // Final staleness check before we touch the audio player.
@@ -4089,9 +4087,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _songFade.fadeIn = transitionId == _fadeInTransitionId;
       await _songFade.update();
       if (_isStaleTransition(transitionId)) return false;
-      final startPlayback = _currentLoadingIndex >= 0
-          ? _queuePlayWhenReady
-          : playWhenReady;
+      // The load recorded its intention in _queuePlayWhenReady when it
+      // started, queue and direct alike, and play()/pause() have kept
+      // it current since: the last choice is the one that lands.
+      final startPlayback = _queuePlayWhenReady;
       if (startPlayback && !CastManager.hasActiveSession)
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
@@ -4135,7 +4134,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             // on the device, when there is one.
             excludePath: offlineFileRetries == 1 ? songUrl : null,
             transitionId: transitionId,
-            playWhenReady: playWhenReady,
           );
         }
         // Even the plain file was refused: it is damaged, so the stream
@@ -4148,7 +4146,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             song,
             mediaId: mediaId,
             transitionId: transitionId,
-            playWhenReady: playWhenReady,
             preferDownloaded: false,
           );
         }
@@ -4165,7 +4162,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           song,
           mediaId: mediaId,
           transitionId: transitionId,
-          playWhenReady: playWhenReady,
           invalidateCache: true,
         );
       }
@@ -4179,7 +4175,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     Map song, {
     String? mediaId,
     int? transitionId,
-    bool playWhenReady = true,
     bool invalidateCache = false,
     bool preferDownloaded = true,
   }) async {
@@ -4213,7 +4208,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             true,
             mediaId: mediaId,
             transitionId: transitionId,
-            playWhenReady: playWhenReady,
           );
         }
       }
@@ -4237,7 +4231,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       mediaId: mediaId,
       allowOnlineRetry: false,
       transitionId: transitionId,
-      playWhenReady: playWhenReady,
     );
   }
 
@@ -4252,7 +4245,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     int retries = 1,
     String? excludePath,
     int? transitionId,
-    bool playWhenReady = true,
   }) async {
     if (_isStaleTransition(transitionId)) return false;
     final fileUrl =
@@ -4268,7 +4260,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           song,
           mediaId: mediaId,
           transitionId: transitionId,
-          playWhenReady: playWhenReady,
           preferDownloaded: false,
         );
       }
@@ -4283,7 +4274,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       allowOnlineRetry: allowOnlineRetry,
       offlineFileRetries: retries,
       transitionId: transitionId,
-      playWhenReady: playWhenReady,
     );
   }
 

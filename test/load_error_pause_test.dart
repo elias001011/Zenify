@@ -211,6 +211,29 @@ void main() {
     expect(handler.audioPlayer.playing, isTrue);
   });
 
+  test('pausing while a song played directly loads lands it paused', () async {
+    platform.holdNextLoad = true;
+    final playing = handler.playSong({
+      'ytid': 'ddd',
+      'title': 'Song ddd',
+      'artist': 'Artist',
+      'duration': 60,
+      'audioPath': 'pubspec.yaml',
+    });
+    await settle();
+    await handler.pause();
+    platform.heldLoad!.complete();
+    expect(await playing, isTrue);
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.shouldContinuePlayback, isFalse);
+
+    // The last choice wins the other way too: Play plays it.
+    await handler.play();
+    await settle();
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
   test('pausing after the failure keeps the error advance paused', () async {
     await failSecondSong();
     await handler.pause();
