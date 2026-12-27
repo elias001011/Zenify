@@ -178,6 +178,10 @@ Future<StreamManifest?> _fetchStreamManifest(String songId) async {
   }
 }
 
+/// Where stream manifests come from.
+@visibleForTesting
+var manifestOf = _fetchStreamManifest;
+
 /// Returns a cached song URL if present and still valid.
 Future<String?> _getCachedSongUrl(
   String songId,
@@ -864,13 +868,13 @@ _selectedAudioStreams = {};
 
 const _maxSelectedAudioStreams = 50;
 
-String _selectedAudioStreamKey(String songId) =>
-    '${songId}_${audioQualitySetting.value}';
+String _selectedAudioStreamKey(String songId, String quality) =>
+    '${songId}_$quality';
 
-/// Returns the stream resolved earlier for a song, unless it is old enough
-/// that its URL may have expired.
-AudioOnlyStreamInfo? _getSelectedAudioStream(String songId) {
-  final key = _selectedAudioStreamKey(songId);
+/// Returns the stream resolved earlier for a song at [quality], unless it
+/// is old enough that its URL may have expired.
+AudioOnlyStreamInfo? _getSelectedAudioStream(String songId, String quality) {
+  final key = _selectedAudioStreamKey(songId, quality);
   final entry = _selectedAudioStreams[key];
   if (entry == null) return null;
 
@@ -882,44 +886,84 @@ AudioOnlyStreamInfo? _getSelectedAudioStream(String songId) {
   return entry.stream;
 }
 
-void _cacheSelectedAudioStream(String songId, AudioOnlyStreamInfo stream) {
+void _cacheSelectedAudioStream(
+  String songId,
+  String quality,
+  AudioOnlyStreamInfo stream,
+) {
   if (_selectedAudioStreams.length >= _maxSelectedAudioStreams) {
     _selectedAudioStreams.remove(_selectedAudioStreams.keys.first);
   }
 
-  _selectedAudioStreams[_selectedAudioStreamKey(songId)] = (
+  _selectedAudioStreams[_selectedAudioStreamKey(songId, quality)] = (
     stream: stream,
     resolvedAt: DateTime.now(),
   );
 }
 
+/// Stream URL resolutions already under way, by song and quality (a live
+/// song has no quality to pick). A preload and the play that follows it
+/// ask for the same song at the same quality, so they share the one
+/// resolution instead of fetching the manifest twice. An entry lives
+/// only while its resolution runs: a caller giving up on it, like the
+/// preload timeout, neither cancels nor poisons it, and a failure is
+/// shared by the joiners and then forgotten, so the next ask retries.
+final Map<String, Future<String?>> _streamUrlsInFlight = {};
+
+/// Bumped when a song's stream is invalidated, so a resolution that
+/// started before it cannot put its URL back in either cache over the
+/// fresh one the retry resolves.
+final Map<String, int> _streamGenerations = {};
+
+int _streamGeneration(String songId) => _streamGenerations[songId] ?? 0;
+
 /// Drops both cached forms of a song's stream, so the next request resolves
-/// it again. Used when a cached URL turns out to be dead.
+/// it again. Used when a cached URL turns out to be dead. A resolution
+/// already under way is detached too: the retry must start a new one
+/// instead of joining the one that may be carrying the dead URL, and the
+/// detached one landing late must not cache its URL over the fresh one.
 Future<void> invalidateSongStreamCache(String songId) async {
-  _selectedAudioStreams.remove(_selectedAudioStreamKey(songId));
+  _streamGenerations[songId] = _streamGeneration(songId) + 1;
+  _streamUrlsInFlight.removeWhere((key, _) => key.startsWith('$songId|'));
+  _selectedAudioStreams.remove(
+    _selectedAudioStreamKey(songId, audioQualitySetting.value),
+  );
   final cacheKey = 'song_${songId}_${audioQualitySetting.value}_url';
   await _dropCachedStream(songId, cacheKey);
 }
 
-/// The best audio stream of a song. Throws what YouTube answered: a
+/// The best audio stream of a song at [quality], or the current setting
+/// when none is given. Throws what YouTube answered: a
 /// [VideoUnplayableException] means the song itself is unavailable.
 /// Throws what YouTube answered, or an [ArgumentError] for a local file.
-Future<AudioOnlyStreamInfo> resolveBestAudioStream(String songId) async {
+Future<AudioOnlyStreamInfo> resolveBestAudioStream(
+  String songId, {
+  String? quality,
+}) async {
   if (isLocalSongId(songId)) {
     throw ArgumentError.value(songId, 'songId', 'a local file has no stream');
   }
-  final cachedStream = _getSelectedAudioStream(songId);
+  final pickedQuality = quality ?? audioQualitySetting.value;
+  final cachedStream = _getSelectedAudioStream(songId, pickedQuality);
   if (cachedStream != null) return cachedStream;
 
-  final manifest = await _fetchStreamManifest(songId);
+  final generation = _streamGeneration(songId);
+  final manifest = await manifestOf(songId);
   if (manifest == null) throw StateError('No stream manifest for $songId');
   final selectedStream = manifest.audioOnly.isEmpty
       ? null
-      : selectAudioOnlyStreamForQuality(manifest.audioOnly);
+      : selectAudioOnlyStreamForQuality(
+          manifest.audioOnly,
+          quality: pickedQuality,
+        );
   if (selectedStream == null) {
     throw VideoUnavailableException('No audio streams for "$songId"');
   }
-  _cacheSelectedAudioStream(songId, selectedStream);
+  // Invalidated while this resolved: its caller still gets the stream,
+  // but the cache belongs to the fresh resolution the retry started.
+  if (generation == _streamGeneration(songId)) {
+    _cacheSelectedAudioStream(songId, pickedQuality, selectedStream);
+  }
   // It plays: whatever a download said before no longer holds.
   unavailableSongs.markAvailable(songId);
   return selectedStream;
@@ -927,13 +971,16 @@ Future<AudioOnlyStreamInfo> resolveBestAudioStream(String songId) async {
 
 /// Fetches the best available audio stream for a song, or null when it
 /// cannot be had.
-Future<AudioOnlyStreamInfo?> fetchBestAudioStream(String? songId) async {
+Future<AudioOnlyStreamInfo?> fetchBestAudioStream(
+  String? songId, {
+  String? quality,
+}) async {
   if (songId == null || songId.isEmpty) {
     logger.log('fetchBestAudioStream: songId is null or empty');
     return null;
   }
   try {
-    return await resolveBestAudioStream(songId);
+    return await resolveBestAudioStream(songId, quality: quality);
   } on TimeoutException catch (_) {
     logger.log('fetchBestAudioStream request timed out for $songId');
     return null;
@@ -948,31 +995,60 @@ Future<AudioOnlyStreamInfo?> fetchBestAudioStream(String? songId) async {
 }
 
 /// Resolves a playable stream URL for a song (cached when possible).
-Future<String?> fetchSongStreamUrl(String songId, bool isLive) async {
+/// Asks for the same song at the same quality while one is already
+/// resolving share that resolution, preload and play alike.
+Future<String?> fetchSongStreamUrl(String songId, bool isLive) {
   // A local file has no stream, and its id is never sent out.
-  if (isLocalSongId(songId)) return null;
-  try {
-    if (songId.isEmpty) {
-      logger.log('fetchSongStreamUrl: songId is empty');
-      return null;
+  if (isLocalSongId(songId)) return Future<String?>.value();
+  if (songId.isEmpty) {
+    logger.log('fetchSongStreamUrl: songId is empty');
+    return Future<String?>.value();
+  }
+
+  final quality = audioQualitySetting.value;
+  final key = isLive ? '$songId|live' : '$songId|$quality';
+  final inFlight = _streamUrlsInFlight[key];
+  if (inFlight != null) return inFlight;
+
+  final resolution = _resolveSongStreamUrl(songId, isLive, quality);
+  _streamUrlsInFlight[key] = resolution;
+  // Forgotten as soon as it settles, success or failure, unless an
+  // invalidation already detached it and a newer resolution took its
+  // place: that one is not this one's to remove.
+  void forget() {
+    if (identical(_streamUrlsInFlight[key], resolution)) {
+      _streamUrlsInFlight.remove(key);
     }
+  }
+
+  unawaited(resolution.then((_) => forget(), onError: (_) => forget()));
+  return resolution;
+}
+
+Future<String?> _resolveSongStreamUrl(
+  String songId,
+  bool isLive,
+  String quality,
+) async {
+  try {
     if (isLive) {
       final streamInfo = await ytClient.videos.streamsClient
           .getHttpLiveStreamUrl(VideoId(songId));
       return streamInfo;
     }
 
-    const _cacheDuration = Duration(hours: 3);
-    final cacheKey = 'song_${songId}_${audioQualitySetting.value}_url';
+    const cacheDuration = Duration(hours: 3);
+    final cacheKey = 'song_${songId}_${quality}_url';
+    final generation = _streamGeneration(songId);
 
     // Try to get from cache
-    final cachedUrl = await _getCachedSongUrl(songId, cacheKey, _cacheDuration);
+    final cachedUrl = await _getCachedSongUrl(songId, cacheKey, cacheDuration);
     if (cachedUrl != null) {
       return cachedUrl;
     }
 
     // Get fresh URL, reusing the stream already resolved for this song.
-    final selectedStream = await fetchBestAudioStream(songId);
+    final selectedStream = await fetchBestAudioStream(songId, quality: quality);
     if (selectedStream == null) {
       logger.log('fetchSongStreamUrl: no audio streams for $songId');
       return null;
@@ -980,8 +1056,13 @@ Future<String?> fetchSongStreamUrl(String songId, bool isLive) async {
 
     final url = selectedStream.url.toString();
 
-    unawaited(addOrUpdateData<String>('cache', cacheKey, url));
-    unawaited(_cacheStreamHeaders(songId, cacheKey));
+    // Invalidated while this resolved: the caller still gets its URL,
+    // but storing it would put back what the invalidation dropped, over
+    // the fresh URL the retry resolves.
+    if (generation == _streamGeneration(songId)) {
+      unawaited(addOrUpdateData<String>('cache', cacheKey, url));
+      unawaited(_cacheStreamHeaders(songId, cacheKey));
+    }
 
     return url;
   } on TimeoutException catch (_) {
@@ -1006,14 +1087,15 @@ Future<String?> fetchCastStreamUrl(
   bool preferMuxed = false,
 }) async {
   if (offlineMode.value || songId.isEmpty || isLocalSongId(songId)) return null;
+  final quality = audioQualitySetting.value;
   if (!preferMuxed) {
-    final cached = _getSelectedAudioStream(songId);
+    final cached = _getSelectedAudioStream(songId, quality);
     if (cached != null && _isMp4AudioStream(cached)) {
       return cached.url.toString();
     }
   }
   try {
-    final manifest = await _fetchStreamManifest(songId);
+    final manifest = await manifestOf(songId);
     if (manifest != null) {
       if (preferMuxed) {
         final muxedMp4 = [
@@ -1032,7 +1114,10 @@ Future<String?> fetchCastStreamUrl(
         for (final stream in manifest.audioOnly)
           if (_isMp4AudioStream(stream)) stream,
       ];
-      final chosen = selectAudioOnlyStreamForQuality(mp4Streams);
+      final chosen = selectAudioOnlyStreamForQuality(
+        mp4Streams,
+        quality: quality,
+      );
       if (chosen != null) return chosen.url.toString();
     }
   } catch (e, stackTrace) {
