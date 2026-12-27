@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart' show Scaffold;
 import 'package:musify/services/playlists_manager.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -47,7 +48,7 @@ Map<String, dynamic> _musicRow(String id, String title) => {
   },
 };
 
-Map<String, dynamic> _musicFirstPage() => {
+Map<String, dynamic> _musicFirstPage({bool continuation = true}) => {
   'contents': {
     'twoColumnBrowseResultsRenderer': {
       'secondaryContents': {
@@ -57,13 +58,14 @@ Map<String, dynamic> _musicFirstPage() => {
               'musicPlaylistShelfRenderer': {
                 'contents': [
                   _musicRow('aaaaaaaaaaa', 'Song A'),
-                  {
-                    'continuationItemRenderer': {
-                      'continuationEndpoint': {
-                        'continuationCommand': {'token': 'tok2'},
+                  if (continuation)
+                    {
+                      'continuationItemRenderer': {
+                        'continuationEndpoint': {
+                          'continuationCommand': {'token': 'tok2'},
+                        },
                       },
                     },
-                  },
                 ],
               },
             },
@@ -77,6 +79,10 @@ Map<String, dynamic> _musicFirstPage() => {
 /// A YouTube that serves one music playlist page and then fails the
 /// continuation, serves a titled empty playlist, or refuses the browse
 /// fallback, depending on the playlist id asked for.
+/// Browse requests by id, across every mock: the app's client keeps
+/// the first mock it was built with for the whole file.
+final _browses = <String, int>{};
+
 http.Client _youtube() => MockClient((request) async {
   if (request.method == 'GET') {
     final id = request.url.queryParameters['list'] ?? '';
@@ -110,6 +116,15 @@ http.Client _youtube() => MockClient((request) async {
     );
   }
   final browseId = body['browseId']?.toString() ?? '';
+  _browses[browseId] = (_browses[browseId] ?? 0) + 1;
+  if (browseId.startsWith('VLPLcachefail') ||
+      browseId.startsWith('VLPLupdatecachefail')) {
+    return http.Response(
+      jsonEncode(_musicFirstPage(continuation: false)),
+      200,
+      request: request,
+    );
+  }
   if (browseId.startsWith('VLPLpartial') || browseId.startsWith('VLPLupdate')) {
     return http.Response(jsonEncode(_musicFirstPage()), 200, request: request);
   }
@@ -229,6 +244,77 @@ void main() {
     expect(updated, isNull);
     expect(playlist['list'], oldSongs);
     expect(Hive.box('cache').get('playlistSongsPLupdate1'), oldSongs);
+    await tester.pump(const Duration(seconds: 4));
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a really empty playlist is served from its empty cache', () async {
+    _browses.clear();
+    final first = await http.runWithClient(
+      () => getSongsFromPlaylist('PLempty2'),
+      _youtube,
+    );
+    final second = await http.runWithClient(
+      () => getSongsFromPlaylist('PLempty2'),
+      _youtube,
+    );
+
+    expect(first, isEmpty);
+    expect(second, isEmpty);
+    expect(_browses['VLPLempty2'], 1);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a failing cache write does not discard the songs just read', () async {
+    playlistSongsCacheFault = (key) async => throw StateError('cache write');
+    addTearDown(() => playlistSongsCacheFault = null);
+
+    final songs = await http.runWithClient(
+      () => getSongsFromPlaylist('PLcachefail1'),
+      _youtube,
+    );
+
+    expect(songs, hasLength(1));
+    expect(songs.single['title'], 'Song A');
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('a failing cache write does not discard a playlist update', (
+    tester,
+  ) async {
+    final playlist = <String, dynamic>{
+      'ytid': 'PLupdatecachefail1',
+      'title': 'Old playlist',
+      'list': [
+        {'ytid': 'oldoldoldol', 'title': 'Old', 'artist': 'Artist'},
+      ],
+    };
+    playlists.add(playlist);
+    addTearDown(() => playlists.remove(playlist));
+    playlistSongsCacheFault = (key) async => throw StateError('cache write');
+    addTearDown(() => playlistSongsCacheFault = null);
+
+    late BuildContext context;
+    await tester.pumpWidget(
+      localizedApp(
+        Scaffold(
+          body: Builder(
+            builder: (ctx) {
+              context = ctx;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+
+    final updated = await tester.runAsync(
+      () => http.runWithClient(
+        () => updatePlaylistList(context, 'PLupdatecachefail1'),
+        _youtube,
+      ),
+    );
+
+    expect(updated, isNotNull);
+    expect(playlist['list'] as List, hasLength(1));
+    expect((playlist['list'] as List).single['title'], 'Song A');
     await tester.pump(const Duration(seconds: 4));
   }, timeout: const Timeout(Duration(seconds: 30)));
 

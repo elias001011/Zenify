@@ -1485,12 +1485,35 @@ Future<List> _loadSongsForPlaylist(Map playlist) async {
   }
 }
 
+/// Stands in for a failing cache write in tests.
+@visibleForTesting
+Future<void> Function(String key)? playlistSongsCacheFault;
+
+/// Caches [songs] for the next opening. Best effort: the songs are
+/// already read, and a cache that cannot be written must not throw
+/// them away with it.
+Future<void> _cachePlaylistSongs(String playlistId, List songs) async {
+  try {
+    await playlistSongsCacheFault?.call('playlistSongs$playlistId');
+    await addOrUpdateData<List>('cache', 'playlistSongs$playlistId', songs);
+  } catch (e, stackTrace) {
+    logger.log(
+      'Could not cache songs for playlist $playlistId',
+      error: e,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
 Future<List> getSongsFromPlaylist(
   dynamic playlistId, {
   String? playlistImage,
 }) async {
-  final cached = await getData('cache', 'playlistSongs$playlistId') ?? [];
-  if (cached.isNotEmpty) return cached;
+  // A cached empty list is a playlist that really is empty, read and
+  // cached as such below: it stands until it expires, like any other
+  // cached list. Only a missing or unreadable entry is fetched.
+  final cached = await getData('cache', 'playlistSongs$playlistId');
+  if (cached is List) return cached;
 
   // Fetch into a fresh list: a stream that fails halfway (a continuation
   // page answering an HTTP error, say) must not cache its partial songs,
@@ -1504,7 +1527,7 @@ Future<List> getSongsFromPlaylist(
         returnSongLayout(songList.length, song, playlistImage: playlistImage),
       );
     }
-    await addOrUpdateData<List>('cache', 'playlistSongs$playlistId', songList);
+    await _cachePlaylistSongs(playlistId.toString(), songList);
     return songList;
   } catch (e, stackTrace) {
     logger.log(
@@ -1542,14 +1565,11 @@ Future updatePlaylistList(BuildContext context, String playlistId) async {
       songList.add(returnSongLayout(songList.length, song));
     }
 
-    // Only a stream that completed replaces the previous list and its
-    // cache: a page failing halfway leaves both as they were.
-    await addOrUpdateData<List>(
-      'cache',
-      'playlistSongs$normalizedId',
-      songList,
-    );
+    // Only a stream that completed replaces the previous list: a page
+    // failing halfway leaves it as it was. The cache follows the new
+    // list best effort, never the other way round.
     playlist['list'] = songList;
+    await _cachePlaylistSongs(normalizedId, songList);
     if (context.mounted) showToast(context, context.l10n!.playlistUpdated);
     return playlist;
   } catch (e, stackTrace) {
