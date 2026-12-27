@@ -55,7 +55,7 @@ onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems[
   List<JsonMap>? _getCommentRenderers() {
     final endpoints =
         root.getJson<List<dynamic>>('onResponseReceivedEndpoints');
-    final endpoint = endpoints?.last as JsonMap?;
+    final endpoint = endpoints?.whereType<JsonMap>().lastOrNull;
     if (endpoint == null) {
       return null;
     }
@@ -65,36 +65,42 @@ onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems[
       'appendContinuationItemsAction/continuationItems',
     );
     final comments = continuationItems
-        ?.where((e) => e['commentRenderer'] != null)
+        ?.whereType<JsonMap>()
+        .where((e) => e.getJson<JsonMap>('commentRenderer') != null)
         .toList(growable: false);
 
     if (comments?.isNotEmpty ?? false) {
-      return comments?.cast<JsonMap>();
+      return comments;
     }
 
-    // This can probably be simplified.
     final cmd = endpoint.getJson<JsonMap>('reloadContinuationItemsCommand') ??
         endpoint.getJson<JsonMap>('appendContinuationItemsAction');
     final items = cmd?.getJson<List<dynamic>>('continuationItems') ??
         cmd?.getJson<List<dynamic>>('appendContinuationItemsAction');
+    // A thread whose renderer is missing or of another shape is
+    // skipped; the other comments still read.
     return items
-            ?.where((e) => e['commentThreadRenderer'] != null)
-            .map((e) =>
-                (e as JsonMap).getJson<JsonMap>('commentThreadRenderer')!)
+            ?.whereType<JsonMap>()
+            .map((e) => e.getJson<JsonMap>('commentThreadRenderer'))
+            .nonNulls
+            .where((e) =>
+                e.getJson<JsonMap>('commentRenderer') != null ||
+                e.getJson<JsonMap>('comment/commentRenderer') != null)
             .toList(growable: false) ??
         const [];
   }
 
   String? _getContinuationToken() {
     final endpoints =
-        root.getJson<List<dynamic>>('onResponseReceivedEndpoints')!;
-    final last = endpoints.last as JsonMap;
+        root.getJson<List<dynamic>>('onResponseReceivedEndpoints');
+    final last = endpoints?.whereType<JsonMap>().lastOrNull;
+    if (last == null) return null;
     final items = last.getJson<List<dynamic>>(
       'appendContinuationItemsAction/continuationItems',
     );
-    final item =
-        items?.firstWhereOrNull((e) => e['continuationItemRenderer'] != null)
-            as JsonMap?;
+    final item = items
+        ?.whereType<JsonMap>()
+        .firstWhereOrNull((e) => e['continuationItemRenderer'] != null);
     final token = item?.getJson<String>(
       'continuationItemRenderer/button/buttonRenderer/command/continuationCommand/token',
     ); /* Used for the replies */
@@ -105,8 +111,9 @@ onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems[
     final continuationItems =
         cmd?.getJson<List<dynamic>>('continuationItems') ??
             cmd?.getJson<List<dynamic>>('appendContinuationItemsAction');
-    final continuationItem = continuationItems?.firstWhereOrNull(
-        (e) => e['continuationItemRenderer'] != null) as JsonMap?;
+    final continuationItem = continuationItems
+        ?.whereType<JsonMap>()
+        .firstWhereOrNull((e) => e['continuationItemRenderer'] != null);
     return continuationItem?.getJson<String>(
       'continuationItemRenderer/continuationEndpoint/continuationCommand/token',
     );
@@ -115,10 +122,11 @@ onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems[
   // onResponseReceivedEndpoints[0].reloadContinuationItemsCommand.continuationItems[0].commentsHeaderRenderer
   int getCommentsCount() {
     final firstEndpoint = root
-        .getJson<List<dynamic>>('onResponseReceivedEndpoints')!
-        .first as JsonMap;
+        .getJson<List<dynamic>>('onResponseReceivedEndpoints')
+        ?.whereType<JsonMap>()
+        .firstOrNull;
     return firstEndpoint
-            .getJson<String>(
+            ?.getJson<String>(
               'reloadContinuationItemsCommand/continuationItems/0/commentsHeaderRenderer/commentsCount/runs/0/text',
             )
             ?.parseIntWithUnits() ??
@@ -141,7 +149,8 @@ class _Comment {
 
   late final JsonMap _commentRenderer =
       root.getJson<JsonMap>('commentRenderer') ??
-          root.getJson<JsonMap>('comment/commentRenderer')!;
+          root.getJson<JsonMap>('comment/commentRenderer') ??
+          const {};
 
   late final JsonMap? _commentRepliesRenderer =
       root.getJson<JsonMap>('replies/commentRepliesRenderer');
@@ -153,24 +162,31 @@ class _Comment {
 
   late final int? repliesCount = _commentRenderer.getT<int>('replyCount');
 
+  // Author, thumbnail and publish time are optional next to the
+  // comment itself: unreadable ones read as empty.
   late final String author =
-      _commentRenderer.getJson<String>('authorText/simpleText')!;
+      _commentRenderer.getJson<String>('authorText/simpleText') ?? '';
 
   late final String channelThumbnail = (_commentRenderer
-          .getJson<List<dynamic>>('authorThumbnail/thumbnails')!
-          .last as JsonMap)
-      .getT<String>('url')!;
+              .getJson<List<dynamic>>('authorThumbnail/thumbnails')
+              ?.whereType<JsonMap>()
+              .lastOrNull)
+          ?.getT<String>('url') ??
+      '';
 
   late final String channelId = _commentRenderer
-      .getJson<String>('authorEndpoint/browseEndpoint/browseId')!;
+          .getJson<String>('authorEndpoint/browseEndpoint/browseId') ??
+      '';
 
   late final String text = _commentRenderer
-      .getJson<List<dynamic>>('contentText/runs')!
-      .cast<Map<dynamic, dynamic>>()
-      .parseRuns();
+          .getJson<List<dynamic>>('contentText/runs')
+          ?.whereType<Map<dynamic, dynamic>>()
+          .toList()
+          .parseRuns() ??
+      '';
 
   late final String publishTime =
-      _commentRenderer.getJson<String>('publishedTimeText/runs/0/text')!;
+      _commentRenderer.getJson<String>('publishedTimeText/runs/0/text') ?? '';
 
   late final int? likeCount = _commentRenderer
       .getJson<String>('voteCount/simpleText')
@@ -193,12 +209,12 @@ extension _CommentsDataExtension on WatchPageInitialData {
       final contents = root.getJson<List<dynamic>>(
         'contents/twoColumnWatchNextResults/results/results/contents',
       );
-      final section =
-          contents?.lastWhereOrNull((e) => e['itemSectionRenderer'] != null)
-              as JsonMap?;
+      final section = contents
+          ?.whereType<JsonMap>()
+          .lastWhereOrNull((e) => e['itemSectionRenderer'] != null);
       final sectionContents =
           section?.getJson<List<dynamic>>('itemSectionRenderer/contents');
-      final first = sectionContents?.firstOrNull as JsonMap?;
+      final first = sectionContents?.whereType<JsonMap>().firstOrNull;
       return first?.getJson<JsonMap>(
         'continuationItemRenderer/continuationEndpoint/continuationCommand',
       );

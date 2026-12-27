@@ -243,62 +243,51 @@ extension UriUtility on Uri {
 }
 
 ///
+/// Reading a value of an unexpected type returns null, the same as a
+/// missing one: YouTube changes field shapes without notice, and one
+/// optional field arriving as a number instead of a string must not
+/// take the whole answer down with it. Callers that require a field
+/// still guard the item that lacks it.
 extension GetOrNullMap on Map {
   /// Get a map inside a map
   Map<String, dynamic>? get(String key, [String? orKey]) {
     final v = this[key] ?? (orKey == null ? null : this[orKey]);
-    if (v == null) {
-      return null;
-    }
-    return v;
+    return v is Map<String, dynamic> ? v : null;
   }
 
-  /// Get a value inside a map.
-  /// If it is null this returns null, or another type this throws.
+  /// Get a value inside a map, or null when it is missing or of
+  /// another type.
   T? getT<T extends Object>(String key) {
     final v = this[key];
-    if (v == null) {
-      return null;
-    }
-    if (v is! T) {
-      throw Exception('Invalid type: ${v.runtimeType} should be $T');
-    }
-    return v;
+    return v is T ? v : null;
   }
 
-  /// Get a [List<Map<String, dynamic>>>] from a map.
+  /// Get a [List<Map<String, dynamic>>>] from a map, dropping entries
+  /// that are not maps.
   List<Map<String, dynamic>>? getList(String key, [String? orKey]) {
     var v = this[key];
-    if (v == null) {
-      if (orKey != null) {
-        v = this[orKey];
-        if (v == null) {
-          return null;
-        }
-      } else {
-        return null;
-      }
+    if (v == null && orKey != null) {
+      v = this[orKey];
     }
     if (v is! List<dynamic>) {
-      throw Exception('Invalid type: ${v.runtimeType} should be of type List');
+      return null;
     }
 
-    return v.toList().cast<Map<String, dynamic>>();
+    return v.whereType<Map<String, dynamic>>().toList();
   }
 
-  /// Access a value by using the json selection, for example contents/column/1/id
+  /// Access a value by using the json selection, for example contents/column/1/id.
+  /// A step through a value of an unexpected shape, or a final value of
+  /// another type than [T], reads as null.
   T? getJson<T>(String jsonPath) {
     final parts = jsonPath.split('/');
     dynamic value = this;
     for (final part in parts) {
-      if (value is Map<String, dynamic>) {
+      if (value is Map) {
         value = value[part];
       } else if (value is List<dynamic>) {
         final index = int.tryParse(part);
-        if (index == null) {
-          return null;
-        }
-        if (index >= value.length) {
+        if (index == null || index < 0 || index >= value.length) {
           return null;
         }
         value = value[index];
@@ -306,7 +295,7 @@ extension GetOrNullMap on Map {
         return null;
       }
     }
-    return value as T?;
+    return value is T ? value : null;
   }
 }
 

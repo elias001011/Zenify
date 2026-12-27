@@ -139,22 +139,25 @@ class _InitialData extends InitialData {
 
   late final String? continuationToken = _getContinuationToken();
 
-  late final int estimatedResults =
-      int.parse(root.getT<String>('estimatedResults') ?? '0');
+  // Sent as a string, sometimes as a number, and only an estimate:
+  // anything unreadable reads as zero instead of breaking the search.
+  late final int estimatedResults = switch (root['estimatedResults']) {
+    final int value => value,
+    final String value => int.tryParse(value) ?? 0,
+    _ => 0,
+  };
 
   String _getChannelId(Map<String, dynamic> renderer) {
     final navEndpoint = renderer
-        .getJson<Map<String, dynamic>>('ownerText/runs/0/navigationEndpoint')!;
-
-    if (navEndpoint['browseEndpoint'] != null) {
-      return navEndpoint.getJson<String>('browseEndpoint/browseId')!;
-    }
-    if (navEndpoint['showDialogCommand'] != null) {
-      return navEndpoint.getJson<String>(
-          'showDialogCommand/panelLoadingStrategy/inlineContent/dialogViewModel/customContent/listViewModel/listItems/0/listItemViewModel/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId')!;
-    }
+        .getJson<Map<String, dynamic>>('ownerText/runs/0/navigationEndpoint');
+    final channelId = navEndpoint?.getJson<String>('browseEndpoint/browseId') ??
+        navEndpoint?.getJson<String>(
+            'showDialogCommand/panelLoadingStrategy/inlineContent/dialogViewModel/customContent/listViewModel/listItems/0/listItemViewModel/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId');
+    if (channelId != null && channelId.isNotEmpty) return channelId;
+    // The channel is optional metadata next to the video itself; the
+    // placeholder keeps the result playable instead of dropping it.
     _logger.warning('Could not parse channelId from search result');
-    return '';
+    return 'UC0000000000000000000000';
   }
 
   bool _hasVerifiedArtistBadge(JsonMap renderer) {
@@ -211,6 +214,35 @@ class _InitialData extends InitialData {
     return Uri.parse('https://$thumbnail');
   }
 
+  /// The text of a runs list, or empty when it is missing or of
+  /// another shape: a title or author in an unexpected shape must not
+  /// drop the whole result.
+  String _runsText(JsonMap renderer, String path) =>
+      renderer
+          .getJson<List<dynamic>>(path)
+          ?.whereType<Map<dynamic, dynamic>>()
+          .toList()
+          .parseRuns() ??
+      '';
+
+  /// The readable thumbnails of a list: one entry without a usable url
+  /// is dropped, not the result it belongs to.
+  List<Thumbnail> _thumbnails(List<dynamic>? entries,
+      {bool normalizeUrl = false}) {
+    final thumbnails = <Thumbnail>[];
+    for (final entry in entries ?? const []) {
+      if (entry is! Map) continue;
+      final url = entry['url'];
+      if (url is! String || url.isEmpty) continue;
+      thumbnails.add(Thumbnail(
+        normalizeUrl ? _parseThumbnailUri(url) : Uri.parse(url),
+        entry['height'] is int ? entry['height'] as int : 0,
+        entry['width'] is int ? entry['width'] as int : 0,
+      ));
+    }
+    return thumbnails;
+  }
+
   SearchResult? _parseContent(JsonMap? content) {
     if (content == null) {
       return null;
@@ -220,21 +252,9 @@ class _InitialData extends InitialData {
 
       return SearchVideo(
           VideoId(renderer.getT<String>('videoId')!),
-          renderer
-              .getJson<List<dynamic>>('title/runs')!
-              .cast<Map<dynamic, dynamic>>()
-              .parseRuns(),
-          renderer
-              .getJson<List<dynamic>>('ownerText/runs')!
-              .cast<Map<dynamic, dynamic>>()
-              .parseRuns(),
-          renderer
-                  .getJson<List<dynamic>>(
-                    'detailedMetadataSnippets/0/snippetText/runs',
-                  )
-                  ?.cast<Map<dynamic, dynamic>>()
-                  .parseRuns() ??
-              '',
+          _runsText(renderer, 'title/runs'),
+          _runsText(renderer, 'ownerText/runs'),
+          _runsText(renderer, 'detailedMetadataSnippets/0/snippetText/runs'),
           renderer.getJson<String>('lengthText/simpleText') ?? '',
           int.parse(
             renderer
@@ -249,15 +269,7 @@ class _InitialData extends InitialData {
                     .nullIfWhitespace ??
                 '0',
           ),
-          (renderer.getJson<List<dynamic>>('thumbnail/thumbnails') ?? const [])
-              .map(
-                (e) => Thumbnail(
-                  Uri.parse((e as Map)['url'] as String),
-                  (e)['height'],
-                  (e)['width'],
-                ),
-              )
-              .toList(),
+          _thumbnails(renderer.getJson<List<dynamic>>('thumbnail/thumbnails')),
           renderer.getJson<String>('publishedTimeText/simpleText'),
           renderer.getJson<String>('viewCountText/runs/1/text')?.trim() ==
               'watching',
@@ -274,20 +286,9 @@ class _InitialData extends InitialData {
               const [];
       return SearchPlaylist(
         PlaylistId(renderer.getT<String>('playlistId')!),
-        renderer.getJson<String>('title/simpleText')!,
-        renderer
-                .getJson<List<dynamic>>('videoCountText/runs')
-                ?.cast<Map<dynamic, dynamic>>()
-                .parseRuns()
-                .parseInt() ??
-            0,
-        thumbnails
-            .map((e) => Thumbnail(
-                  Uri.parse((e as Map)['url'] as String),
-                  (e)['height'],
-                  (e)['width'],
-                ))
-            .toList(),
+        renderer.getJson<String>('title/simpleText') ?? '',
+        _runsText(renderer, 'videoCountText/runs').parseInt() ?? 0,
+        _thumbnails(thumbnails),
       );
     }
     if (content['channelRenderer'] != null) {
@@ -295,17 +296,11 @@ class _InitialData extends InitialData {
 
       return SearchChannel(
         ChannelId(renderer.getT<String>('channelId')!),
-        renderer.getJson<String>('title/simpleText')!,
-        renderer
-                .getJson<List<dynamic>>('descriptionSnippet/runs')
-                ?.cast<Map<dynamic, dynamic>>()
-                .parseRuns() ??
-            '',
+        renderer.getJson<String>('title/simpleText') ?? '',
+        _runsText(renderer, 'descriptionSnippet/runs'),
         renderer.getJson<String>('videoCountText/runs/0/text').parseInt() ?? -1,
-        (renderer.getJson<List<dynamic>>('thumbnail/thumbnails') ?? const [])
-            .map((e) => Thumbnail(_parseThumbnailUri((e as Map)['url']),
-                (e)['height'], (e)['width']))
-            .toList(),
+        _thumbnails(renderer.getJson<List<dynamic>>('thumbnail/thumbnails'),
+            normalizeUrl: true),
         _hasVerifiedArtistBadge(renderer),
       );
     }
@@ -317,23 +312,18 @@ class _InitialData extends InitialData {
         return null;
       }
 
-      final thumbnails = viewModel
-          .getJson<List<dynamic>>(
-              'contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/image/sources')!
-          .cast<Map<String, dynamic>>();
       return SearchPlaylist(
           PlaylistId(viewModel.getT<String>('contentId')!),
           viewModel.getJson<String>(
-              'metadata/lockupMetadataViewModel/title/content')!,
+                  'metadata/lockupMetadataViewModel/title/content') ??
+              '',
           viewModel
                   .getJson<String>(
-                      'contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/overlays/0/thumbnailOverlayBadgeViewModel/thumbnailBadges/0/thumbnailBadgeViewModel/text')!
+                      'contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/overlays/0/thumbnailOverlayBadgeViewModel/thumbnailBadges/0/thumbnailBadgeViewModel/text')
                   .parseInt() ??
               0,
-          thumbnails
-              .map((e) =>
-                  Thumbnail(Uri.parse(e['url']), e['height'], e['width']))
-              .toList());
+          _thumbnails(viewModel.getJson<List<dynamic>>(
+              'contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/image/sources')));
     }
     // Here ignore 'horizontalCardListRenderer' & 'shelfRenderer'
     return null;
