@@ -54,8 +54,10 @@ import 'package:musify/widgets/choice_bar.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/custom_bar.dart';
 import 'package:musify/widgets/desktop_settings_section.dart';
+import 'package:musify/widgets/dialog_parts.dart';
 import 'package:musify/widgets/floating_island.dart';
 import 'package:musify/widgets/mini_player_bottom_space.dart';
+import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/picker.dart';
 import 'package:musify/widgets/section_header.dart';
 import 'package:musify/widgets/wave_reading_bar.dart';
@@ -422,14 +424,19 @@ class SettingsPage extends StatelessWidget {
           ValueListenableBuilder<bool>(
             valueListenable: sponsorBlockSupport,
             builder: (_, value, __) {
-              return CustomBar(
-                'SponsorBlock',
-                FluentIcons.cut_24_regular,
-                description: context.l10n!.sponsorBlockDescription,
-                trailing: Switch(
-                  value: value,
-                  onChanged: (value) => _toggleSponsorBlock(context, value),
-                ),
+              return Column(
+                children: [
+                  CustomBar(
+                    'SponsorBlock',
+                    FluentIcons.cut_24_regular,
+                    description: context.l10n!.sponsorBlockDescription,
+                    trailing: Switch(
+                      value: value,
+                      onChanged: (value) => _toggleSponsorBlock(context, value),
+                    ),
+                  ),
+                  if (value) _buildSponsorBlockPreparation(context),
+                ],
               );
             },
           ),
@@ -489,6 +496,84 @@ class SettingsPage extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+
+  /// Progress of checking the downloaded songs, under the SponsorBlock
+  /// switch. The state lives outside this screen, so leaving and coming
+  /// back shows the run as it stands.
+  Widget _buildSponsorBlockPreparation(BuildContext context) {
+    final l10n = context.l10n!;
+    return ValueListenableBuilder<SponsorBlockPreparationState>(
+      valueListenable: sponsorBlockPreparation,
+      builder: (context, state, _) => ValueListenableBuilder<List>(
+        valueListenable: userOfflineSongs,
+        builder: (context, _, _) {
+          final counts = sponsorBlockDownloadCounts;
+          final remaining = counts.total - counts.checked;
+          final colorScheme = Theme.of(context).colorScheme;
+          return MusicListSurface(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(78, 2, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.sponsorBlockPreparation,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      l10n.sponsorBlockPreparationProgress(
+                        counts.checked,
+                        counts.total,
+                      ),
+                      if (state.failed > 0 && !state.running && remaining > 0)
+                        l10n.sponsorBlockPreparationFailed(state.failed),
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: counts.total == 0
+                              ? 0
+                              : counts.checked / counts.total,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      if (state.running)
+                        TextButton(
+                          onPressed: cancelSponsorBlockPreparation,
+                          child: Text(l10n.cancel),
+                        )
+                      else if (remaining > 0)
+                        TextButton(
+                          onPressed: () =>
+                              unawaited(startSponsorBlockPreparation()),
+                          child: Text(l10n.sponsorBlockCheckRemaining),
+                        )
+                      else
+                        Icon(
+                          FluentIcons.checkmark_circle_24_regular,
+                          color: colorScheme.primary,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1027,6 +1112,8 @@ class SettingsPage extends StatelessWidget {
   void _toggleOfflineMode(BuildContext context, bool value) {
     addOrUpdateData<bool>('settings', 'offlineMode', value);
     offlineMode.value = value;
+    // Offline stops the preparation where it is; what was checked stays.
+    if (value) cancelSponsorBlockPreparation();
 
     // Trigger router refresh and notify about the change
     NavigationManager.refreshRouter();
@@ -1037,7 +1124,55 @@ class SettingsPage extends StatelessWidget {
   void _toggleSponsorBlock(BuildContext context, bool value) {
     addOrUpdateData<bool>('settings', 'sponsorBlockSupport', value);
     sponsorBlockSupport.value = value;
+    if (!value) {
+      // Off stops the preparation; the segments already stored stay.
+      cancelSponsorBlockPreparation();
+    }
     showToast(context, context.l10n!.settingChangedMsg);
+    if (value) _offerSponsorBlockPreparation(context);
+  }
+
+  /// Turning SponsorBlock on with downloaded songs it has not been asked
+  /// about offers to check them now, so their segments are there offline.
+  void _offerSponsorBlockPreparation(BuildContext context) {
+    final unchecked = sponsorBlockUncheckedDownloads;
+    if (unchecked == 0) return;
+    final l10n = context.l10n!;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: Icon(
+          FluentIcons.cut_24_regular,
+          color: Theme.of(dialogContext).colorScheme.primary,
+          size: 32,
+        ),
+        title: Text(
+          l10n.sponsorBlockPrepareDialogTitle,
+          style: TextStyle(
+            color: Theme.of(dialogContext).colorScheme.onSurface,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: Text(
+          l10n.sponsorBlockPrepareDialogMessage(unchecked),
+          style: TextStyle(
+            color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          const DialogCancel(),
+          DialogConfirm(
+            label: l10n.sponsorBlockPrepareNow,
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              unawaited(startSponsorBlockPreparation());
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   void _toggleAutoPlayNext(BuildContext context, bool value) {

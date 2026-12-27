@@ -1631,6 +1631,15 @@ Future<T> _sponsorSerialCall<T>(Future<T> Function() action) {
 /// Looked up once per song: a stored result — including a confirmed empty one —
 /// is never fetched again.
 Future<void> cacheSponsorBlockSegments(String ytid) async {
+  await _cacheSponsorBlockSegments(ytid);
+}
+
+/// True when the song ends up with stored segments, false when the lookup
+/// failed, was cancelled, or SponsorBlock went off meanwhile.
+Future<bool> _cacheSponsorBlockSegments(
+  String ytid, {
+  bool Function()? cancelled,
+}) async {
   try {
     // Off means off: a download does not ask SponsorBlock anything while
     // it is off. Turning it on later looks the song up on its next play,
@@ -1638,9 +1647,9 @@ Future<void> cacheSponsorBlockSegments(String ytid) async {
     if (!sponsorBlockSupport.value ||
         offlineMode.value ||
         isLocalSongId(ytid)) {
-      return;
+      return false;
     }
-    if (getOfflineSongByYtid(ytid)['sponsorSegments'] != null) return;
+    if (getOfflineSongByYtid(ytid)['sponsorSegments'] != null) return true;
 
     // Two attempts, spaced out by the queue above; a failure stores nothing so
     // it is not mistaken for a confirmed "no segments", and is looked up again
@@ -1648,19 +1657,25 @@ Future<void> cacheSponsorBlockSegments(String ytid) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final segments = await _sponsorSerialCall(() async {
-          // Turned off (or offline) while this waited its turn: no fetch.
-          if (!sponsorBlockSupport.value || offlineMode.value) return null;
+          // Turned off (or offline, or cancelled) while this waited its
+          // turn: no fetch.
+          if (!sponsorBlockSupport.value ||
+              offlineMode.value ||
+              (cancelled?.call() ?? false)) {
+            return null;
+          }
           final song = getOfflineSongByYtid(ytid);
           if (song.isEmpty || song['sponsorSegments'] != null) return null;
           return _fetchSkipSegments(ytid);
         });
-        if (segments == null ||
-            !sponsorBlockSupport.value ||
-            offlineMode.value) {
-          return;
+        if (segments == null) {
+          // Already stored by a lookup that ran first counts as checked;
+          // turned off or cancelled while waiting does not.
+          return getOfflineSongByYtid(ytid)['sponsorSegments'] != null;
         }
+        if (!sponsorBlockSupport.value || offlineMode.value) return false;
         await _storeSponsorBlockSegments(ytid, segments);
-        return;
+        return getOfflineSongByYtid(ytid)['sponsorSegments'] != null;
       } catch (_) {
         continue;
       }
@@ -1672,6 +1687,131 @@ Future<void> cacheSponsorBlockSegments(String ytid) async {
       stackTrace: stackTrace,
     );
   }
+  return false;
+}
+
+final _youtubeVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+
+/// How far checking the downloaded songs against SponsorBlock has got.
+/// [checked] of [total] downloaded songs with a YouTube id have stored
+/// segments; [failed] of the rest could not be checked on the last run.
+class SponsorBlockPreparationState {
+  const SponsorBlockPreparationState({
+    this.checked = 0,
+    this.total = 0,
+    this.running = false,
+    this.failed = 0,
+  });
+
+  final int checked;
+  final int total;
+  final bool running;
+  final int failed;
+
+  int get remaining => total - checked;
+}
+
+/// The preparation state, kept outside any screen: closing the dialog or
+/// leaving the settings keeps the run and its progress.
+final sponsorBlockPreparation = ValueNotifier<SponsorBlockPreparationState>(
+  const SponsorBlockPreparationState(),
+);
+
+({int checked, int total, List<String> unchecked})
+_sponsorBlockPreparationCounts() {
+  final seen = <String>{};
+  final unchecked = <String>[];
+  var checked = 0;
+  for (final song in userOfflineSongs.value.whereType<Map>()) {
+    final ytid = song['ytid'];
+    // A local file, or anything without a YouTube id, has nothing to ask
+    // SponsorBlock about and never enters the preparation.
+    if (ytid is! String || !_youtubeVideoId.hasMatch(ytid)) continue;
+    if (!seen.add(ytid)) continue;
+    if (song['sponsorSegments'] == null) {
+      unchecked.add(ytid);
+    } else {
+      checked++;
+    }
+  }
+  return (checked: checked, total: seen.length, unchecked: unchecked);
+}
+
+/// Downloaded songs SponsorBlock has not been asked about yet.
+int get sponsorBlockUncheckedDownloads =>
+    _sponsorBlockPreparationCounts().unchecked.length;
+
+/// Checked and total downloaded songs, counted from the downloads as they
+/// stand, so a screen opening after songs were added or removed is right.
+({int checked, int total}) get sponsorBlockDownloadCounts {
+  final counts = _sponsorBlockPreparationCounts();
+  return (checked: counts.checked, total: counts.total);
+}
+
+void _publishSponsorBlockPreparation({required bool running, int? failed}) {
+  final counts = _sponsorBlockPreparationCounts();
+  sponsorBlockPreparation.value = SponsorBlockPreparationState(
+    checked: counts.checked,
+    total: counts.total,
+    running: running,
+    failed: failed ?? sponsorBlockPreparation.value.failed,
+  );
+}
+
+var _sponsorBlockPreparationRun = 0;
+Future<void>? _sponsorBlockPreparationFuture;
+
+/// Checks every downloaded song without stored segments, one at a time
+/// through the same queue as the download and playback lookups. Songs
+/// already checked are never asked again, so running it after a failure
+/// retries only the songs that failed. Stops when cancelled, when
+/// SponsorBlock is turned off, or when offline mode starts; the segments
+/// already stored stay stored either way.
+Future<void> startSponsorBlockPreparation() {
+  if (sponsorBlockPreparation.value.running) {
+    return _sponsorBlockPreparationFuture ?? Future.value();
+  }
+  if (!sponsorBlockSupport.value || offlineMode.value) {
+    _publishSponsorBlockPreparation(running: false);
+    return Future.value();
+  }
+  final run = ++_sponsorBlockPreparationRun;
+  bool cancelled() => run != _sponsorBlockPreparationRun;
+  final future = () async {
+    var failed = 0;
+    _publishSponsorBlockPreparation(running: true, failed: 0);
+    for (final ytid in _sponsorBlockPreparationCounts().unchecked) {
+      if (cancelled() || !sponsorBlockSupport.value || offlineMode.value) {
+        break;
+      }
+      final checked = await _cacheSponsorBlockSegments(
+        ytid,
+        cancelled: cancelled,
+      );
+      if (cancelled()) return;
+      if (!checked &&
+          sponsorBlockSupport.value &&
+          !offlineMode.value &&
+          getOfflineSongByYtid(ytid)['sponsorSegments'] == null &&
+          getOfflineSongByYtid(ytid).isNotEmpty) {
+        failed++;
+      }
+      _publishSponsorBlockPreparation(running: true, failed: failed);
+    }
+    if (!cancelled()) {
+      _publishSponsorBlockPreparation(running: false, failed: failed);
+    }
+  }();
+  _sponsorBlockPreparationFuture = future;
+  return future;
+}
+
+/// Stops the preparation where it is; what was checked stays checked.
+void cancelSponsorBlockPreparation() {
+  _sponsorBlockPreparationRun++;
+  if (sponsorBlockPreparation.value.running) {
+    _publishSponsorBlockPreparation(running: false);
+  }
 }
 
 Future<void> _storeSponsorBlockSegments(
@@ -1682,17 +1822,27 @@ Future<void> _storeSponsorBlockSegments(
   // The song was removed while the lookup was in flight.
   if (index == -1) return;
 
-  final updatedOfflineSongs = List.from(userOfflineSongs.value);
+  final previousOfflineSongs = userOfflineSongs.value;
+  final updatedOfflineSongs = List.from(previousOfflineSongs);
   updatedOfflineSongs[index] = {
     ...Map<String, dynamic>.from(updatedOfflineSongs[index] as Map),
     'sponsorSegments': segments,
   };
   userOfflineSongs.value = updatedOfflineSongs;
-  await addOrUpdateData<List>(
-    'userNoBackup',
-    'offlineSongs',
-    userOfflineSongs.value,
-  );
+  try {
+    await addOrUpdateData<List>(
+      'userNoBackup',
+      'offlineSongs',
+      userOfflineSongs.value,
+    );
+  } catch (_) {
+    // Not saved, so not checked: a later save must not persist segments
+    // this write failed to store as if the lookup had landed.
+    if (identical(userOfflineSongs.value, updatedOfflineSongs)) {
+      userOfflineSongs.value = previousOfflineSongs;
+    }
+    rethrow;
+  }
 }
 
 /// The stored segments of a downloaded song, or null when it has none stored
