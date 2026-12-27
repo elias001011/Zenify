@@ -297,7 +297,13 @@ class OfflinePlaylistService {
     final progress = progressNotifier.value;
     final current = offlinePlaylists.value;
     final updated = List<dynamic>.of(current);
-    if (progress.isComplete && playlist['playlistSongsIncomplete'] != true) {
+    final songsList = playlist['list'] as List<dynamic>? ?? const [];
+    if (progress.isComplete &&
+        playlist['playlistSongsIncomplete'] != true &&
+        songsList.length == progress.total &&
+        songsList.every(
+          (song) => song is Map && isSongAlreadyOffline(song['ytid']),
+        )) {
       final snapshot = {
         ...playlist,
         'ytid': playlistId,
