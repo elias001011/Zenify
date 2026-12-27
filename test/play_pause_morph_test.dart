@@ -28,11 +28,10 @@ Widget _icon({
   ),
 );
 
-/// How much of the icon box is painted, and whether the point at the given
-/// fractions of the box is.
-Future<({double coverage, bool Function(double, double) painted})> _paint(
-  WidgetTester tester,
-) async {
+/// How much of the icon box is painted, the painted bounds as fractions of
+/// the box, and whether the point at the given fractions of the box is.
+Future<({double coverage, Rect bounds, bool Function(double, double) painted})>
+_paint(WidgetTester tester) async {
   late ByteData bytes;
   late int width;
   await tester.runAsync(() async {
@@ -51,10 +50,27 @@ Future<({double coverage, bool Function(double, double) painted})> _paint(
   }
 
   var count = 0;
-  for (var i = 3; i < bytes.lengthInBytes; i += 4) {
-    if (bytes.getUint8(i) > 128) count++;
+  var minX = width, minY = width, maxX = -1, maxY = -1;
+  for (var y = 0; y < width; y++) {
+    for (var x = 0; x < width; x++) {
+      if (bytes.getUint8((y * width + x) * 4 + 3) <= 128) continue;
+      count++;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
   }
-  return (coverage: count / (width * width), painted: painted);
+  return (
+    coverage: count / (width * width),
+    bounds: Rect.fromLTRB(
+      minX / width,
+      minY / width,
+      (maxX + 1) / width,
+      (maxY + 1) / width,
+    ),
+    painted: painted,
+  );
 }
 
 void main() {
@@ -64,10 +80,11 @@ void main() {
     // The triangle: solid through the middle, empty at the corners and
     // past its tip.
     expect(play.painted(0.3, 0.5), isTrue);
-    expect(play.painted(0.85, 0.5), isTrue);
+    expect(play.painted(0.82, 0.5), isTrue);
     expect(play.painted(0.3, 0.16), isFalse);
-    expect(play.painted(0.95, 0.5), isFalse);
-    expect(play.painted(0.18, 0.5), isFalse);
+    expect(play.painted(0.87, 0.5), isFalse);
+    expect(play.painted(0.18, 0.5), isTrue);
+    expect(play.painted(0.14, 0.5), isFalse);
 
     await tester.pumpWidget(_icon(playing: true));
     await tester.pump(const Duration(milliseconds: 200));
@@ -90,7 +107,10 @@ void main() {
     await tester.pumpWidget(_icon(playing: false, size: 22, compact: true));
     final play = await _paint(tester);
     expect(play.painted(0.3, 0.5), isTrue);
-    expect(play.painted(0.2, 0.5), isFalse);
+    expect(play.painted(0.18, 0.5), isTrue);
+    expect(play.painted(0.1, 0.5), isFalse);
+    expect(play.painted(0.75, 0.5), isTrue);
+    expect(play.painted(0.87, 0.5), isFalse);
 
     await tester.pumpWidget(_icon(playing: true, size: 22, compact: true));
     await tester.pump(const Duration(milliseconds: 200));
@@ -100,6 +120,46 @@ void main() {
     expect(pause.painted(0.82, 0.5), isTrue);
     expect(pause.painted(0.5, 0.5), isFalse);
     expect(pause.coverage, greaterThan(play.coverage));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('both ends sit centred in the box, like the skip icons', (
+    tester,
+  ) async {
+    // The Fluent play glyph's own bounds sit right of centre (its left edge
+    // leaves a wider gap than its tip), while the pause bars and the skip
+    // glyphs beside it are centred: shown as measured, the triangle hangs
+    // right of the button and drifts left as it morphs. Both ends, in both
+    // glyph sets, must paint centred, with the same centre.
+    for (final (size, compact, tolerance) in [
+      (48.0, false, 0.015),
+      (22.0, true, 0.025),
+    ]) {
+      await tester.pumpWidget(
+        _icon(playing: false, size: size, compact: compact),
+      );
+      final play = await _paint(tester);
+      await tester.pumpWidget(
+        _icon(playing: true, size: size, compact: compact),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      final pause = await _paint(tester);
+      for (final (name, end) in [('play', play), ('pause', pause)]) {
+        expect(
+          end.bounds.center.dx,
+          closeTo(0.5, tolerance),
+          reason:
+              '$name (compact: $compact) bounds ${end.bounds} '
+              'centre ${end.bounds.center.dx}',
+        );
+        expect(end.bounds.center.dy, closeTo(0.5, tolerance));
+      }
+      expect(
+        play.bounds.center.dx,
+        closeTo(pause.bounds.center.dx, tolerance),
+        reason: 'the morph must not drift sideways (compact: $compact)',
+      );
+    }
     await tester.pumpWidget(const SizedBox());
   });
 

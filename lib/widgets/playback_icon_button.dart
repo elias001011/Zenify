@@ -138,13 +138,19 @@ class _PlayPausePainter extends CustomPainter {
 
   // Corners of each half at both ends, as fractions of the icon box,
   // measured from the Fluent glyphs: play_24/pause_24 filled, and with
-  // [compact] play_16/pause_16 filled.
+  // [compact] play_16/pause_16 filled. The triangle alone is shifted left
+  // of its glyph (0.059 of the box in the 24 set, 0.094 in the 16): the
+  // glyph's painted bounds sit right of centre while the bars' and the
+  // skip glyphs' are centred, so as measured the triangle hung right of
+  // its button, with a wider gap on its left, and drifted left as it
+  // morphed. Shifted, its painted bounds centre in the box like the
+  // bars', gaps and all, at both ends of the morph.
   static const _left24 = [
     [
-      Offset(0.208, 0.125),
-      Offset(0.458, 0.258),
-      Offset(0.458, 0.742),
-      Offset(0.208, 0.875),
+      Offset(0.149, 0.125),
+      Offset(0.399, 0.258),
+      Offset(0.399, 0.742),
+      Offset(0.149, 0.875),
     ],
     [
       Offset(0.166, 0.125),
@@ -155,10 +161,10 @@ class _PlayPausePainter extends CustomPainter {
   ];
   static const _right24 = [
     [
-      Offset(0.458, 0.258),
-      Offset(0.9105, 0.5),
-      Offset(0.9105, 0.5),
-      Offset(0.458, 0.742),
+      Offset(0.399, 0.258),
+      Offset(0.851, 0.5),
+      Offset(0.851, 0.5),
+      Offset(0.399, 0.742),
     ],
     [
       Offset(0.542, 0.125),
@@ -169,10 +175,10 @@ class _PlayPausePainter extends CustomPainter {
   ];
   static const _left16 = [
     [
-      Offset(0.25, 0.125),
-      Offset(0.438, 0.227),
-      Offset(0.438, 0.773),
-      Offset(0.25, 0.875),
+      Offset(0.156, 0.125),
+      Offset(0.344, 0.227),
+      Offset(0.344, 0.773),
+      Offset(0.156, 0.875),
     ],
     [
       Offset(0.124, 0.125),
@@ -183,10 +189,10 @@ class _PlayPausePainter extends CustomPainter {
   ];
   static const _right16 = [
     [
-      Offset(0.438, 0.227),
-      Offset(0.938, 0.5),
-      Offset(0.938, 0.5),
-      Offset(0.438, 0.773),
+      Offset(0.344, 0.227),
+      Offset(0.844, 0.5),
+      Offset(0.844, 0.5),
+      Offset(0.344, 0.773),
     ],
     [
       Offset(0.562, 0.125),
