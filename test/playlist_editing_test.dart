@@ -446,6 +446,45 @@ void main() {
     expect(reorderCustomPlaylist('source', [songs[0], songs[1]]), isFalse);
   });
 
+  test('reorder moves the duplicate copy that was dragged', () {
+    userCustomPlaylists.value = [
+      {
+        'ytid': 'source',
+        'title': 'Playlist source',
+        'source': 'user-created',
+        'list': [
+          {'ytid': 'a', 'title': 'First copy', 'artist': 'Artist'},
+          {'ytid': 'b', 'title': 'Track b', 'artist': 'Artist'},
+          {'ytid': 'a', 'title': 'Second copy', 'artist': 'Artist'},
+        ],
+      },
+    ];
+    final songs = userCustomPlaylists.value.single['list'] as List;
+    List<String> titles() => [
+      for (final song in userCustomPlaylists.value.single['list'] as List)
+        song['title'] as String,
+    ];
+
+    // Dragging the last copy to the front keeps that copy first.
+    expect(
+      reorderCustomPlaylist('source', [songs[2], songs[0], songs[1]]),
+      isTrue,
+    );
+    expect(titles(), ['Second copy', 'First copy', 'Track b']);
+
+    // An older snapshot holds copies of the maps, not the maps themselves:
+    // the copies are still told apart, and stored metadata wins.
+    final snapshot = [
+      for (final song in songs) Map<String, dynamic>.from(song as Map),
+    ];
+    (songs[0] as Map)['title'] = 'Renamed copy';
+    expect(
+      reorderCustomPlaylist('source', [snapshot[1], snapshot[2], snapshot[0]]),
+      isTrue,
+    );
+    expect(titles(), ['Track b', 'Second copy', 'Renamed copy']);
+  });
+
   test('a saved playlist cover survives reopen and Local Sync', () async {
     const cover = 'data:image/jpeg;base64,AA==';
     final source = userCustomPlaylists.value.single;
@@ -590,6 +629,41 @@ void main() {
       final storedFolders = Hive.box('user').get('playlistFolders') as List;
       final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
       // It already listed b before the move; only c was added and taken back.
+      expect(targetSongs.map((s) => s['ytid']), ['b']);
+    },
+  );
+
+  test(
+    'a move whose destination cannot be saved leaves no ghost copy',
+    () async {
+      final source = userCustomPlaylists.value.single;
+      final songs = source['list'] as List;
+      final target =
+          (userPlaylistFolders.value.single['playlists'] as List).single as Map;
+      // Storage cannot encode the folders, so saving the destination fails.
+      userPlaylistFolders.value = [
+        ...userPlaylistFolders.value,
+        {'id': 'unwritable', 'playlists': [], 'bad': Object()},
+      ];
+
+      await expectLater(
+        moveSongsToCustomPlaylist('source', 'target', [songs[1], songs[2]]),
+        throwsA(anything),
+      );
+
+      expect((source['list'] as List).map((s) => s['ytid']), ['a', 'b', 'c']);
+      // It already listed b before the move; c must not stay behind in the
+      // published destination, or a later save would persist the ghost.
+      expect((target['list'] as List).map((s) => s['ytid']), ['b']);
+      final published =
+          (userPlaylistFolders.value.first['playlists'] as List).single as Map;
+      expect((published['list'] as List).map((s) => s['ytid']), ['b']);
+
+      // A later successful save writes the destination without the ghost.
+      userPlaylistFolders.value = [userPlaylistFolders.value.first];
+      expect(await replaceCustomPlaylist('target', {...target}), isTrue);
+      final storedFolders = Hive.box('user').get('playlistFolders') as List;
+      final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
       expect(targetSongs.map((s) => s['ytid']), ['b']);
     },
   );

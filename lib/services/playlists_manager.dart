@@ -394,7 +394,34 @@ Future<int> moveSongsToCustomPlaylist(
     }
   }
   target.playlist['list'] = destination;
-  await _saveCustomPlaylist(target.folderIndex != null);
+  try {
+    await _saveCustomPlaylist(target.folderIndex != null);
+  } catch (_) {
+    // The destination was already published with the added songs: take
+    // back out only the copies this move added, and publish that, so a
+    // later save does not persist a ghost copy of a move that failed.
+    final back = _findCustomPlaylist(to);
+    if (back != null && added.isNotEmpty) {
+      final restored = List<dynamic>.of(back.playlist['list'] as List);
+      for (final song in added) {
+        var index = restored.indexWhere((entry) => identical(entry, song));
+        if (index < 0) {
+          index = restored.lastIndexWhere(
+            (entry) => entry['ytid'] == song['ytid'],
+          );
+        }
+        if (index >= 0) restored.removeAt(index);
+      }
+      back.playlist['list'] = restored;
+      try {
+        await _saveCustomPlaylist(back.folderIndex != null);
+      } catch (_) {
+        // Saving is what just failed; the published list is corrected
+        // either way, which is what a later save would write.
+      }
+    }
+    rethrow;
+  }
   // Read the source again: an undo or another move may have changed it.
   final current = _findCustomPlaylist(from);
   if (current != null) {
@@ -596,15 +623,51 @@ bool reorderCustomPlaylist(String playlistId, List<dynamic> orderedSongs) {
   if (found == null || found.playlist['source'] != 'user-created') return false;
   final current = found.playlist['list'] as List? ?? [];
   if (current.length != orderedSongs.length) return false;
-  final copies = <dynamic, List<dynamic>>{};
-  for (final song in current) {
-    (copies[song['ytid']] ??= []).add(song);
+  // Stored copies indexed three ways, each queue in stored order: the very
+  // map, the metadata it carries, and its id. Taking a copy marks its
+  // place, so the other queues skip it.
+  final byIdentity = Map<dynamic, List<int>>.identity();
+  final byMetadata = <(dynamic, dynamic, dynamic), List<int>>{};
+  final byId = <dynamic, List<int>>{};
+  for (final (index, song) in current.indexed) {
+    (byIdentity[song] ??= []).add(index);
+    (byMetadata[(song['ytid'], song['title'], song['artist'])] ??= []).add(
+      index,
+    );
+    (byId[song['ytid']] ??= []).add(index);
   }
+  final taken = List<bool>.filled(current.length, false);
+  final asked = Set<dynamic>.identity();
+  int? take(List<int>? queue) {
+    if (queue == null) return null;
+    for (final index in queue) {
+      if (!taken[index]) {
+        taken[index] = true;
+        return index;
+      }
+    }
+    return null;
+  }
+
   final reordered = <dynamic>[];
   for (final song in orderedSongs) {
-    final stored = copies[song['ytid']];
-    if (stored == null || stored.isEmpty) return false;
-    reordered.add(stored.removeAt(0));
+    // The very copy that was dragged, when it is still stored: with the
+    // same song twice under different titles, taking the first copy by id
+    // would put the wrong occurrence where the dragged one was dropped.
+    var index = take(byIdentity[song]);
+    if (index == null && asked.contains(song)) {
+      // The same occurrence asked for twice is a stale request, not a
+      // reorder of the copies that are stored.
+      return false;
+    }
+    // An older snapshot holds copies of the maps: tell its duplicates
+    // apart by the metadata they carried, and keep the stored song, so
+    // a rename since the snapshot is not written back over it.
+    index ??= take(byMetadata[(song['ytid'], song['title'], song['artist'])]);
+    index ??= take(byId[song['ytid']]);
+    if (index == null) return false;
+    asked.add(song);
+    reordered.add(current[index]);
   }
   found.playlist['list'] = reordered;
   unawaited(_saveCustomPlaylist(found.folderIndex != null));
