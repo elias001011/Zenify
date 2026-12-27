@@ -149,5 +149,11 @@ class PlaylistClient {
       }
       page = await page.nextPage(_httpClient);
     }
+    if (encounteredVideoIds.isNotEmpty && emittedVideoIds.isEmpty) {
+      // Rows arrived but none could be read: not a confirmed empty
+      // playlist, so callers retry instead of caching the emptiness.
+      throw TransientFailureException(
+          'No readable videos in playlist ${id.value}.');
+    }
   }
 }

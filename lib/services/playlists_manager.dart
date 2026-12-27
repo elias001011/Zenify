@@ -1658,8 +1658,17 @@ Future<void> Function(String key)? playlistSongsCacheFault;
 /// them away with it.
 Future<void> _cachePlaylistSongs(String playlistId, List songs) async {
   try {
-    await playlistSongsCacheFault?.call('playlistSongs$playlistId');
-    await addOrUpdateData<List>('cache', 'playlistSongs$playlistId', songs);
+    final key = 'playlistSongs$playlistId';
+    await playlistSongsCacheFault?.call(key);
+    await addOrUpdateData<List>('cache', key, songs);
+    // Only a completed stream reaches this cache, so an empty list here
+    // is a playlist confirmed empty. The marker tells it apart from an
+    // empty result whose rows were all discarded, which never caches.
+    if (songs.isEmpty) {
+      await addOrUpdateData<bool>('cache', '${key}_emptyConfirmed', true);
+    } else {
+      await deleteData('cache', '${key}_emptyConfirmed');
+    }
   } catch (e, stackTrace) {
     logger.log(
       'Could not cache songs for playlist $playlistId',
@@ -1684,9 +1693,16 @@ Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
   dynamic playlistId, {
   String? playlistImage,
 }) async {
-  // A cached empty list is a playlist that really is empty; it stands.
+  // A cached empty list only stands when it was confirmed empty; an
+  // unmarked one may be rows that were all discarded, so it refetches.
   final cached = await getData('cache', 'playlistSongs$playlistId');
-  if (cached is List) {
+  if (cached is List &&
+      (cached.isNotEmpty ||
+          await getData(
+                'cache',
+                'playlistSongs${playlistId}_emptyConfirmed',
+              ) ==
+              true)) {
     _partialPlaylistSongIds.remove(playlistId.toString());
     return (songs: cached, isPartial: false);
   }
