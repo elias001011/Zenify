@@ -568,6 +568,15 @@ Future<String?> initialisation() async {
       await Hive.initFlutter();
     }
 
+    // A backup restore interrupted mid-swap leaves the library beside a
+    // missing box file; put a valid copy back before Hive opens an empty
+    // box in its place.
+    await recoverInterruptedRestore(
+      isDesktopPlatform
+          ? applicationDirPath
+          : (await getApplicationDocumentsDirectory()).path,
+    );
+
     await Future.wait([
       Hive.openBox('settings'),
       Hive.openBox('user'),

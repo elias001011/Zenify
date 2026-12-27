@@ -541,7 +541,21 @@ Future<void> validateHiveBackup(String boxName, Uint8List bytes) async {
 Future<Map<String, dynamic>> _decodeHiveBackup(
   String boxName,
   Uint8List bytes,
-) => Isolate.run(() {
+) async {
+  final values = await Isolate.run(() => _parseHiveFrames(boxName, bytes));
+  if (boxName == 'user' && values.isEmpty) {
+    throw const FormatException('Empty backup: user');
+  }
+  return {
+    for (final entry in values.entries)
+      if (entry.key is String) entry.key as String: entry.value,
+  };
+}
+
+/// Every frame of a Hive box file, applied in order. Throws on a truncated
+/// or corrupt frame instead of recovering what is readable, so callers can
+/// tell a whole file from a cut-off one.
+Map<Object, dynamic> _parseHiveFrames(String boxName, Uint8List bytes) {
   final reader = BinaryReaderImpl(bytes, HiveImpl());
   final values = <Object, dynamic>{};
   while (reader.availableBytes > 0) {
@@ -553,14 +567,79 @@ Future<Map<String, dynamic>> _decodeHiveBackup(
       values[frame.key] = frame.value;
     }
   }
-  if (boxName == 'user' && values.isEmpty) {
-    throw const FormatException('Empty backup: user');
+  return values;
+}
+
+/// Puts back a library box whose restore was interrupted mid-swap.
+///
+/// [_replaceHiveFile] renames the live file to `.restore.bak` before the
+/// restored `.restore.tmp` takes its place; a process death between the two
+/// renames leaves no box file at all, and Hive would open a fresh empty box
+/// next to the intact copies. Call this before opening the boxes: when the
+/// box file is missing (or the zero-byte file such a startup already
+/// created), a valid copy is renamed into place — the `.restore.tmp` first,
+/// as it was validated before the swap and completing it is the restore the
+/// user asked for, then the `.restore.bak` library from before it. A box
+/// file that is present is never overwritten, and a copy that is not a
+/// whole Hive file is left where it is rather than deleted.
+Future<void> recoverInterruptedRestore(String directoryPath) async {
+  for (final boxName in _libraryBoxes) {
+    try {
+      await _recoverInterruptedRestore(directoryPath, boxName);
+    } catch (e, stackTrace) {
+      // Startup must go on either way; the copies stay for the next try.
+      logger.log(
+        'Failed to recover interrupted restore of $boxName',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
   }
-  return {
-    for (final entry in values.entries)
-      if (entry.key is String) entry.key as String: entry.value,
-  };
-});
+}
+
+Future<void> _recoverInterruptedRestore(
+  String directoryPath,
+  String boxName,
+) async {
+  final targetFile = File('$directoryPath/$boxName.hive');
+  if (await targetFile.exists() && await targetFile.length() > 0) return;
+
+  for (final suffix in const ['restore.tmp', 'restore.bak']) {
+    final candidate = File('${targetFile.path}.$suffix');
+    if (!await _isRecoverableCopy(boxName, candidate, suffix)) continue;
+    // Only the zero-byte placeholder can be in the way here, and a rename
+    // cannot replace an existing file on Windows. Dying between the delete
+    // and the rename just leaves the copy for the next startup.
+    if (await targetFile.exists()) await targetFile.delete();
+    await candidate.rename(targetFile.path);
+    logger.log('Recovered $boxName from interrupted restore ($suffix)');
+    return;
+  }
+}
+
+Future<bool> _isRecoverableCopy(
+  String boxName,
+  File candidate,
+  String suffix,
+) async {
+  try {
+    if (!await candidate.exists()) return false;
+    final bytes = await candidate.readAsBytes();
+    if (bytes.isEmpty) return false;
+    if (suffix == 'restore.tmp') {
+      // Held to the same bar as the backup it came from: a user library
+      // with nothing in it is not a restore worth completing.
+      await _decodeHiveBackup(boxName, bytes);
+    } else {
+      // The library from before the restore, which may legitimately hold
+      // nothing anymore; it only has to be a whole Hive file.
+      await Isolate.run(() => _parseHiveFrames(boxName, bytes));
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 Future<void> _replaceHiveFile(String targetPath, Uint8List bytes) async {
   final targetFile = File(targetPath);
