@@ -23,11 +23,12 @@ class PlaylistPage extends YoutubePage<_InitialData> {
   final String? _visitorData;
   final bool _useMusicClient;
 
-  /// Whether the video list could not be read: the playlist is gone, or
-  /// the browse fallback that would have listed its videos failed. An
-  /// empty [videos] with this set is a failed request, not an empty
-  /// playlist, and must not be cached as one. The metadata (title and
-  /// friends) may still be readable.
+  /// Whether the video list could not be read: the playlist is gone,
+  /// the browse fallback that would have listed its videos failed, or
+  /// neither the page nor that fallback carried a recognized item
+  /// container. An empty [videos] with this set is a failed request,
+  /// not an empty playlist, and must not be cached as one. The
+  /// metadata (title and friends) may still be readable.
   final bool videosUnavailable;
 
   late final List<_Video> videos = initialData.playlistVideos;
@@ -38,6 +39,14 @@ class PlaylistPage extends YoutubePage<_InitialData> {
     final token = initialData.continuationToken;
     return token != null && token.isNotEmpty;
   }
+
+  /// Whether this page carries a recognized item container holding
+  /// zero items: a playlist known to be empty, as opposed to one
+  /// whose list could not be read at all (no container).
+  bool get hasEmptyItemList => initialData.hasEmptyVideoItems;
+
+  /// Whether the playlist is there at all, as opposed to gone.
+  bool get exists => initialData.exists;
 
   late final String? title = initialData.title;
   late final String? description = initialData.description;
@@ -137,19 +146,42 @@ class PlaylistPage extends YoutubePage<_InitialData> {
         final browsePage = PlaylistPage.id(
             id, _InitialData(data), page.initialData.visitorData);
         if (browsePage.videos.isNotEmpty) return browsePage;
+        // No readable rows yet, but another page can be asked for:
+        // the readable rows may sit on a later page, and a later page
+        // without a container throws instead of ending the list.
+        if (page.hasContinuation) return page;
+        if (browsePage.hasContinuation) return browsePage;
         if (!page.initialData.exists || (page.videoCount ?? 0) > 0) {
           // Gone, or it says it has videos but none could be read:
           // not an empty playlist.
           return PlaylistPage.id(
               id, page.initialData, page.initialData.visitorData, false, true);
         }
+        if (page.hasEmptyItemList || browsePage.hasEmptyItemList) {
+          // A recognized container holding zero items, on the page or
+          // on the browse answer: the playlist really is empty.
+          return page;
+        }
+        // Neither the page nor the browse answer carried a recognized
+        // item container (a title with no count and a 200 with no list,
+        // say): the list could not be read, and returning it as empty
+        // would cache that emptiness over the songs already known.
+        return PlaylistPage.id(
+            id, page.initialData, page.initialData.visitorData, false, true);
       } catch (_) {
+        if (page.initialData.exists &&
+            (page.hasContinuation ||
+                ((page.videoCount ?? 0) == 0 && page.hasEmptyItemList))) {
+          // The page itself already showed where the list continues,
+          // or a recognized empty list: the browse failure does not
+          // turn either into an error.
+          return page;
+        }
         // The metadata above may still be readable, but the video list
         // is not known to be empty.
         return PlaylistPage.id(
             id, page.initialData, page.initialData.visitorData, false, true);
       }
-      return page;
     });
   }
 }
@@ -272,6 +304,10 @@ class _InitialData extends InitialData {
   /// one holding zero items. Without one, an empty [playlistVideos]
   /// means the list could not be read, not that it ended.
   bool get hasVideoItems => _videoItems != null;
+
+  /// Whether the response carries a recognized item container holding
+  /// zero items: known empty, not merely unreadable.
+  bool get hasEmptyVideoItems => _videoItems?.isEmpty ?? false;
 
   /// The flat list of items (videos + continuation marker) for the current page.
   /// Handles both continuation responses and initial page loads.

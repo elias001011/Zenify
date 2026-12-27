@@ -43,7 +43,10 @@ class PlaylistClient {
   /// throws instead of ending the stream as if the playlist were
   /// complete, so callers never cache a partial list over a good one;
   /// a caller that wants the partial list can keep what arrived before
-  /// the error.
+  /// the error. A first page whose list could not be read at all (no
+  /// recognized item container on either client) throws the same way;
+  /// only a recognized container holding zero items ends the stream
+  /// empty.
   Stream<Video> getVideos(dynamic id) async* {
     id = PlaylistId.fromString(id);
     final encounteredVideoIds = <String>{};
@@ -55,7 +58,28 @@ class PlaylistClient {
     // client. A music page with no readable rows but a continuation is
     // still paginated: the readable rows may sit on a later page.
     if (page == null || (page.videos.isEmpty && !page.hasContinuation)) {
-      page = await PlaylistPage.get(_httpClient, id.value);
+      final musicPage = page;
+      try {
+        page = await PlaylistPage.get(_httpClient, id.value);
+      } catch (_) {
+        // The web first page could not be read at all. A recognized
+        // empty music list still stands; anything else is a failure,
+        // not an empty playlist.
+        if (musicPage == null || !musicPage.hasEmptyItemList) rethrow;
+        page = musicPage;
+      }
+      if (page.videosUnavailable &&
+          musicPage != null &&
+          musicPage.hasEmptyItemList &&
+          page.exists &&
+          (page.videoCount ?? 0) == 0) {
+        // The web fallback could not read the list, but the music
+        // page already showed a recognized empty one and the web page
+        // does not contradict it (not gone, no positive count): the
+        // playlist really is empty, and the fallback failing must not
+        // turn that into an error.
+        page = musicPage;
+      }
     }
     if (page.videosUnavailable) {
       // Not an empty playlist: the request failed, or it is gone.

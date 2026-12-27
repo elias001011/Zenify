@@ -184,6 +184,18 @@ void main() {
           _continuationItem('token-emptycont'),
         ]),
       ),
+      // No item container on the music first page nor on the web
+      // browse fallback: the list could not be read at all.
+      _ when browseId.contains('PLfirststructure') => _json(
+        request,
+        <String, dynamic>{},
+      ),
+      // A recognized empty container on the music first page; the web
+      // browse fallback (the plain id) falls through to the 403 below.
+      _ when browseId.contains('VLPLfirstempty') => _json(
+        request,
+        _musicFirstPage([]),
+      ),
       _ => _json(request, {
         'error': {'code': 403, 'message': 'forbidden'},
       }, 403),
@@ -267,6 +279,44 @@ void main() {
       expect(imported.rows, hasLength(1));
       expect(imported.rows.single.title, 'Kept Song');
       expect(imported.truncated, isFalse);
+    });
+
+    test('a first page without an item container fails the import, '
+        'not as an empty playlist', () async {
+      await expectLater(
+        http.runWithClient(
+          () => importPlaylistFromUrl(
+            'https://www.youtube.com/playlist?list=PLfirststructureGuard1',
+          ),
+          () => client,
+        ),
+        throwsA(
+          isA<PlaylistUrlImportException>().having(
+            (e) => e.code,
+            'code',
+            PlaylistUrlImportErrorCode.networkFailed,
+          ),
+        ),
+      );
+    });
+
+    test('a recognized empty first page imports as an empty playlist '
+        'even when the web browse fallback fails', () async {
+      await expectLater(
+        http.runWithClient(
+          () => importPlaylistFromUrl(
+            'https://www.youtube.com/playlist?list=PLfirstemptyGuardGuard1',
+          ),
+          () => client,
+        ),
+        throwsA(
+          isA<PlaylistUrlImportException>().having(
+            (e) => e.code,
+            'code',
+            PlaylistUrlImportErrorCode.emptyPlaylist,
+          ),
+        ),
+      );
     });
 
     test('a first page failure still fails the import', () async {
