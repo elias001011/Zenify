@@ -136,6 +136,23 @@ void main() {
     });
   });
 
+  test('backup merge brings saved Moods playlists as local edits', () async {
+    final user = Hive.box('user');
+    await user.put('savedZenifyPlaylists', ['zenify:daily']);
+    await LibraryMergeService.exportLibrary();
+    final baseline = Hive.box('userNoBackup').get('localSyncBaselineV2');
+
+    await LibraryMergeService.mergeBackup({
+      'savedZenifyPlaylists': ['zenify:daily', 'zenify:new'],
+    });
+
+    expect(user.get('savedZenifyPlaylists'), ['zenify:daily', 'zenify:new']);
+    expect(Hive.box('userNoBackup').get('localSyncBaselineV2'), baseline);
+    final exported = await LibraryMergeService.exportLibrary();
+    final merged = SyncDocument.fromMap(exported['document']).materialize();
+    expect(merged['savedZenifyPlaylists'], ['zenify:daily', 'zenify:new']);
+  });
+
   test('a library that went missing is not synced as deleted', () async {
     await Hive.box('user').put('likedSongs', [song('a')]);
     await LibraryMergeService.exportLibrary();

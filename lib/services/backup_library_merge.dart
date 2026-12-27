@@ -7,6 +7,7 @@ const backupLibraryKeys = [
   'customPlaylists',
   'playlistFolders',
   'pinnedPlaylistIds',
+  'savedZenifyPlaylists',
 ];
 
 const _deviceOnlyKeys = {
@@ -78,7 +79,11 @@ Map<String, dynamic> mergeBackupLibrary(
 ) {
   final result = <String, dynamic>{
     'likedSongs': _mergeSongs(current['likedSongs'], incoming['likedSongs']),
-    for (final key in ['playlists', 'pinnedPlaylistIds'])
+    for (final key in [
+      'playlists',
+      'pinnedPlaylistIds',
+      'savedZenifyPlaylists',
+    ])
       key: _mergeIds(current[key], incoming[key], key),
   };
 
