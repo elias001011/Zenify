@@ -49,7 +49,12 @@ class PlaylistClient {
   /// empty.
   Stream<Video> getVideos(dynamic id) async* {
     id = PlaylistId.fromString(id);
+    // Every id a page showed, readable or not: this is what tells the
+    // pagination whether a page added anything. Only ids actually
+    // emitted are kept apart, so a malformed row cannot hide a readable
+    // row for the same video later in the playlist.
     final encounteredVideoIds = <String>{};
+    final emittedVideoIds = <String>{};
     PlaylistPage? page;
     try {
       page = await PlaylistPage.getViaMusicClient(_httpClient, id.value);
@@ -95,9 +100,9 @@ class PlaylistClient {
       for (final video in page.videos) {
         // Track every ID we've seen, even filtered ones, so the loop
         // terminates.
-        if (video.id.isEmpty || !encounteredVideoIds.add(video.id)) {
-          continue;
-        }
+        if (video.id.isEmpty) continue;
+        encounteredVideoIds.add(video.id);
+        if (emittedVideoIds.contains(video.id)) continue;
         if (video.channelId.isEmpty) continue;
 
         // One row with an unusable id or channel is skipped; the rest
@@ -122,7 +127,10 @@ class PlaylistClient {
         } catch (_) {
           readable = null;
         }
-        if (readable != null) yield readable;
+        if (readable != null) {
+          emittedVideoIds.add(video.id);
+          yield readable;
+        }
       }
 
       if (!page.hasContinuation) break;
