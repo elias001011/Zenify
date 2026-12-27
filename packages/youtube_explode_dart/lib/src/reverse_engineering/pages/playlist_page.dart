@@ -80,6 +80,14 @@ class PlaylistPage extends YoutubePage<_InitialData> {
             validate: true);
 
     final newInitialData = _InitialData(data);
+    // A 200 with no recognized item container is not an empty final
+    // page: the list could not be read, and ending here would cache
+    // the partial list as the whole playlist. A recognized container
+    // with zero items is a real end and passes.
+    if (!newInitialData.hasVideoItems) {
+      throw TransientFailureException(
+          'Playlist continuation page had no readable item list.');
+    }
     // Guard against infinite loops with a stuck token. Throwing keeps
     // the partial list from being cached as the whole playlist.
     if (newInitialData.continuationToken == token) {
@@ -259,6 +267,11 @@ class _InitialData extends InitialData {
 
     return null;
   }
+
+  /// Whether the response carries a recognized item container, even
+  /// one holding zero items. Without one, an empty [playlistVideos]
+  /// means the list could not be read, not that it ended.
+  bool get hasVideoItems => _videoItems != null;
 
   /// The flat list of items (videos + continuation marker) for the current page.
   /// Handles both continuation responses and initial page loads.

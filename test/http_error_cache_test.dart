@@ -48,7 +48,11 @@ Map<String, dynamic> _musicRow(String id, String title) => {
   },
 };
 
-Map<String, dynamic> _musicFirstPage({bool continuation = true}) => {
+Map<String, dynamic> _musicFirstPage({
+  bool continuation = true,
+  String token = 'tok2',
+  bool empty = false,
+}) => {
   'contents': {
     'twoColumnBrowseResultsRenderer': {
       'secondaryContents': {
@@ -57,12 +61,12 @@ Map<String, dynamic> _musicFirstPage({bool continuation = true}) => {
             {
               'musicPlaylistShelfRenderer': {
                 'contents': [
-                  _musicRow('aaaaaaaaaaa', 'Song A'),
+                  if (!empty) _musicRow('aaaaaaaaaaa', 'Song A'),
                   if (continuation)
                     {
                       'continuationItemRenderer': {
                         'continuationEndpoint': {
-                          'continuationCommand': {'token': 'tok2'},
+                          'continuationCommand': {'token': token},
                         },
                       },
                     },
@@ -107,6 +111,30 @@ http.Client _youtube() => MockClient((request) async {
   }
   final body = jsonDecode(request.body) as Map<String, dynamic>;
   if (body.containsKey('continuation')) {
+    // A 200 whose body carries no item container at all, and a 200
+    // whose recognized container is simply empty.
+    if (body['continuation'] == 'tok-structure') {
+      return http.Response(
+        jsonEncode({'responseContext': <String, dynamic>{}}),
+        200,
+        request: request,
+      );
+    }
+    if (body['continuation'] == 'tok-empty') {
+      return http.Response(
+        jsonEncode({
+          'onResponseReceivedActions': [
+            {
+              'appendContinuationItemsAction': {
+                'continuationItems': <dynamic>[],
+              },
+            },
+          ],
+        }),
+        200,
+        request: request,
+      );
+    }
     return http.Response(
       jsonEncode({
         'error': {'code': 403, 'message': 'Forbidden'},
@@ -117,6 +145,27 @@ http.Client _youtube() => MockClient((request) async {
   }
   final browseId = body['browseId']?.toString() ?? '';
   _browses[browseId] = (_browses[browseId] ?? 0) + 1;
+  if (browseId.startsWith('VLPLfirstempty')) {
+    return http.Response(
+      jsonEncode(_musicFirstPage(continuation: false, empty: true)),
+      200,
+      request: request,
+    );
+  }
+  if (browseId.startsWith('VLPLstructure')) {
+    return http.Response(
+      jsonEncode(_musicFirstPage(token: 'tok-structure')),
+      200,
+      request: request,
+    );
+  }
+  if (browseId.startsWith('VLPLemptycont')) {
+    return http.Response(
+      jsonEncode(_musicFirstPage(token: 'tok-empty')),
+      200,
+      request: request,
+    );
+  }
   if (browseId.startsWith('VLPLcachefail') ||
       browseId.startsWith('VLPLupdatecachefail')) {
     return http.Response(
@@ -161,6 +210,98 @@ void main() {
 
       expect(songs, isEmpty);
       expect(Hive.box('cache').containsKey('playlistSongsPLpartial1'), isFalse);
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  test('a continuation page without an item container does not cache '
+      'the partial playlist', () async {
+    final songs = await http.runWithClient(
+      () => getSongsFromPlaylist('PLstructure1'),
+      _youtube,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(songs, isEmpty);
+    expect(Hive.box('cache').containsKey('playlistSongsPLstructure1'), isFalse);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets(
+    'a continuation page without an item container keeps the previous '
+    'list and cache',
+    (tester) async {
+      const oldSongs = [
+        {'ytid': 'oldoldoldol', 'title': 'Old', 'artist': 'Artist'},
+      ];
+      final playlist = <String, dynamic>{
+        'ytid': 'PLstructureupdate1',
+        'title': 'Old playlist',
+        'list': oldSongs,
+      };
+      playlists.add(playlist);
+      addTearDown(() => playlists.remove(playlist));
+      await tester.runAsync(
+        () =>
+            Hive.box('cache').put('playlistSongsPLstructureupdate1', oldSongs),
+      );
+
+      late BuildContext context;
+      await tester.pumpWidget(
+        localizedApp(
+          Builder(
+            builder: (ctx) {
+              context = ctx;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+
+      final updated = await tester.runAsync(
+        () => http.runWithClient(
+          () => updatePlaylistList(context, 'PLstructureupdate1'),
+          _youtube,
+        ),
+      );
+
+      expect(updated, isNull);
+      expect(playlist['list'], oldSongs);
+      expect(
+        Hive.box('cache').get('playlistSongsPLstructureupdate1'),
+        oldSongs,
+      );
+      await tester.pump(const Duration(seconds: 4));
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  test(
+    'a recognized empty continuation page ends the playlist normally',
+    () async {
+      final songs = await http.runWithClient(
+        () => getSongsFromPlaylist('PLemptycont1'),
+        _youtube,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(songs, hasLength(1));
+      expect(songs.single['title'], 'Song A');
+      expect(Hive.box('cache').get('playlistSongsPLemptycont1'), hasLength(1));
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  test(
+    'a first page with a recognized empty container is cached as empty',
+    () async {
+      final songs = await http.runWithClient(
+        () => getSongsFromPlaylist('PLfirstempty1'),
+        _youtube,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(songs, isEmpty);
+      expect(Hive.box('cache').get('playlistSongsPLfirstempty1'), isEmpty);
     },
     timeout: const Timeout(Duration(seconds: 30)),
   );

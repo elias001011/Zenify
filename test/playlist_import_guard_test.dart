@@ -122,6 +122,12 @@ void main() {
       'token-partial' => _json(request, {
         'error': {'code': 403, 'message': 'forbidden'},
       }, 403),
+      // A 200 whose body carries no item container at all.
+      'token-structure' => _json(request, {
+        'responseContext': <String, dynamic>{},
+      }),
+      // A 200 whose recognized container is simply empty.
+      'token-emptycont' => _json(request, _continuationPage([])),
       _ when browseId.contains('PLmalformed') => _json(
         request,
         _musicFirstPage([
@@ -162,6 +168,20 @@ void main() {
         _musicFirstPage([
           _musicRow('aaaaaaaaaaa', 'Kept Song'),
           _continuationItem('token-partial'),
+        ]),
+      ),
+      _ when browseId.contains('PLstructure') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Kept Song'),
+          _continuationItem('token-structure'),
+        ]),
+      ),
+      _ when browseId.contains('PLemptycont') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Kept Song'),
+          _continuationItem('token-emptycont'),
         ]),
       ),
       _ => _json(request, {
@@ -218,6 +238,35 @@ void main() {
       expect(imported.rows, hasLength(1));
       expect(imported.rows.single.title, 'Kept Song');
       expect(imported.truncated, isTrue);
+    });
+
+    test(
+      'a continuation page without an item container truncates the import',
+      () async {
+        final imported = await http.runWithClient(
+          () => importPlaylistFromUrl(
+            'https://www.youtube.com/playlist?list=PLstructureGuardGuard1',
+          ),
+          () => client,
+        );
+
+        expect(imported.rows, hasLength(1));
+        expect(imported.rows.single.title, 'Kept Song');
+        expect(imported.truncated, isTrue);
+      },
+    );
+
+    test('a recognized empty continuation page completes the import', () async {
+      final imported = await http.runWithClient(
+        () => importPlaylistFromUrl(
+          'https://www.youtube.com/playlist?list=PLemptycontGuardGuard1',
+        ),
+        () => client,
+      );
+
+      expect(imported.rows, hasLength(1));
+      expect(imported.rows.single.title, 'Kept Song');
+      expect(imported.truncated, isFalse);
     });
 
     test('a first page failure still fails the import', () async {
