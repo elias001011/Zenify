@@ -27,23 +27,34 @@ class PlaylistClient {
       response.title ?? '',
       response.author ?? '',
       response.description ?? '',
-      ThumbnailSet(response.videos.firstOrNull?.id ?? id.value),
+      ThumbnailSet(
+        response.videos
+            .map((e) => e.id)
+            .firstWhere((e) => e.isNotEmpty, orElse: () => id.value),
+      ),
       Engagement(response.viewCount ?? 0, null, null),
       response.videoCount,
     );
   }
 
   /// Enumerates videos included in the specified playlist.
+  ///
+  /// Malformed rows are skipped, not fatal. A continuation failure
+  /// throws instead of ending the stream as if the playlist were
+  /// complete, so callers never cache a partial list over a good one;
+  /// a caller that wants the partial list can keep what arrived before
+  /// the error.
   Stream<Video> getVideos(dynamic id) async* {
     id = PlaylistId.fromString(id);
     final encounteredVideoIds = <String>{};
-    var prevLength = 0;
     PlaylistPage? page;
     try {
       page = await PlaylistPage.getViaMusicClient(_httpClient, id.value);
     } catch (_) {}
-    // Uploads, mixes and similar playlists are not served by the music client.
-    if (page == null || page.videos.isEmpty) {
+    // Uploads, mixes and similar playlists are not served by the music
+    // client. A music page with no readable rows but a continuation is
+    // still paginated: the readable rows may sit on a later page.
+    if (page == null || (page.videos.isEmpty && !page.hasContinuation)) {
       page = await PlaylistPage.get(_httpClient, id.value);
     }
     if (page.videosUnavailable) {
@@ -54,32 +65,56 @@ class PlaylistClient {
           'Could not read the videos of playlist ${id.value}.', 0);
     }
 
+    var pagesWithoutNewVideos = 0;
     while (page != null) {
+      final before = encounteredVideoIds.length;
       for (final video in page.videos) {
-        // Track every ID we've seen, even filtered ones, so the loop terminates.
-        if (!encounteredVideoIds.add(video.id)) continue;
+        // Track every ID we've seen, even filtered ones, so the loop
+        // terminates.
+        if (video.id.isEmpty || !encounteredVideoIds.add(video.id)) {
+          continue;
+        }
         if (video.channelId.isEmpty) continue;
 
-        yield Video(
-          VideoId(video.id),
-          video.title,
-          video.author,
-          ChannelId(video.channelId),
-          video.uploadDateRaw.toDateTime(),
-          video.uploadDateRaw,
-          null,
-          video.description,
-          video.duration,
-          ThumbnailSet(video.id),
-          null,
-          Engagement(video.viewCount, null, null),
-          false,
-        );
+        // One row with an unusable id or channel is skipped; the rest
+        // of the playlist still reads.
+        Video? readable;
+        try {
+          readable = Video(
+            VideoId(video.id),
+            video.title,
+            video.author,
+            ChannelId(video.channelId),
+            video.uploadDateRaw.toDateTime(),
+            video.uploadDateRaw,
+            null,
+            video.description,
+            video.duration,
+            ThumbnailSet(video.id),
+            null,
+            Engagement(video.viewCount, null, null),
+            false,
+          );
+        } catch (_) {
+          readable = null;
+        }
+        if (readable != null) yield readable;
       }
 
-      // If this page added no new IDs we've reached the end.
-      if (encounteredVideoIds.length == prevLength) break;
-      prevLength = encounteredVideoIds.length;
+      if (!page.hasContinuation) break;
+      // A page that added nothing readable (malformed rows, duplicates)
+      // is not the end while a continuation exists, but pages that keep
+      // adding nothing must not paginate forever either. Throwing keeps
+      // the partial list from being cached as the whole playlist.
+      if (encounteredVideoIds.length == before) {
+        pagesWithoutNewVideos++;
+        if (pagesWithoutNewVideos > 3) {
+          throw TransientFailureException(
+              'Playlist pages stopped adding videos.');
+        }
+      } else {
+        pagesWithoutNewVideos = 0;
+      }
       page = await page.nextPage(_httpClient);
     }
   }

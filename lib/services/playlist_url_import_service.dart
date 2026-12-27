@@ -209,17 +209,30 @@ Future<ImportedUrlPlaylist> _importYoutube(
         }),
       ),
   ]).doOnData((expired) => timedOut = expired);
-  final videos = await ytClient.playlists
-      .getVideos(listId)
-      .takeUntil(stop)
-      .take(_maxTracks + 1)
-      .toList();
+  // Collect as they arrive: a continuation failing halfway must not
+  // lose the tracks that already came in. The partial list goes back
+  // marked truncated, and the caller asks before using it.
+  final videos = <Video>[];
+  Object? streamError;
+  try {
+    await for (final video
+        in ytClient.playlists
+            .getVideos(listId)
+            .takeUntil(stop)
+            .take(_maxTracks + 1)) {
+      videos.add(video);
+    }
+  } catch (e) {
+    streamError = e;
+  }
   if (aborted) throw http.RequestAbortedException();
+  if (streamError != null && videos.isEmpty) throw streamError;
   return _youtubeTracks(
     title: playlist.title,
     artwork: playlist.thumbnails.highResUrl,
     videos: videos,
     timedOut: timedOut,
+    partial: streamError != null,
     expectedTracks: playlist.videoCount,
   );
 }
@@ -243,6 +256,7 @@ ImportedUrlPlaylist _youtubeTracks({
   required String? artwork,
   required List<Video> videos,
   bool timedOut = false,
+  bool partial = false,
   int? expectedTracks,
 }) {
   final songsById = <String, Map<String, dynamic>>{};
@@ -261,7 +275,7 @@ ImportedUrlPlaylist _youtubeTracks({
   }
   if (rows.isEmpty) {
     throw PlaylistUrlImportException(
-      timedOut
+      timedOut || partial
           ? PlaylistUrlImportErrorCode.networkFailed
           : PlaylistUrlImportErrorCode.emptyPlaylist,
     );
@@ -272,6 +286,7 @@ ImportedUrlPlaylist _youtubeTracks({
     rows: rows,
     truncated:
         timedOut ||
+        partial ||
         videos.length > _maxTracks ||
         (expectedTracks ?? 0) > rows.length,
     songsById: songsById,

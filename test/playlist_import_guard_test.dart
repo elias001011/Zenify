@@ -1,0 +1,235 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:musify/services/playlist_url_import_service.dart';
+import 'package:musify/services/proxy_manager.dart' show ytClient;
+
+import 'support/app_harness.dart';
+
+Map<String, dynamic> _musicRow(String id, String title) => {
+  'musicResponsiveListItemRenderer': {
+    'playlistItemData': {'videoId': id},
+    'flexColumns': [
+      {
+        'musicResponsiveListItemFlexColumnRenderer': {
+          'text': {
+            'runs': [
+              {'text': title},
+            ],
+          },
+        },
+      },
+      {
+        'musicResponsiveListItemFlexColumnRenderer': {
+          'text': {
+            'runs': [
+              {'text': 'Artist'},
+            ],
+          },
+        },
+      },
+    ],
+  },
+};
+
+Map<String, dynamic> _continuationItem(String token) => {
+  'continuationItemRenderer': {
+    'continuationEndpoint': {
+      'continuationCommand': {'token': token},
+    },
+  },
+};
+
+Map<String, dynamic> _musicFirstPage(List<Object?> items) => {
+  'contents': {
+    'twoColumnBrowseResultsRenderer': {
+      'secondaryContents': {
+        'sectionListRenderer': {
+          'contents': [
+            {
+              'musicPlaylistShelfRenderer': {'contents': items},
+            },
+          ],
+        },
+      },
+    },
+  },
+};
+
+Map<String, dynamic> _continuationPage(List<Object?> items) => {
+  'onResponseReceivedActions': [
+    {
+      'appendContinuationItemsAction': {'continuationItems': items},
+    },
+  ],
+};
+
+http.Response _json(http.Request request, Object body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status, request: request);
+
+/// Serves the playlist metadata page for the import's title lookup.
+http.Response _metadata(http.Request request) => http.Response(
+  '<script id="yt-initial-data">${jsonEncode({
+    'metadata': {
+      'playlistMetadataRenderer': {'title': 'Guard Playlist'},
+    },
+  })}</script>',
+  200,
+  request: request,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  useAppSettings(inMemory: true);
+
+  // ytClient is a process-wide singleton whose HTTP client is bound to
+  // the zone of its first use, so every test shares one MockClient and
+  // routes by playlist id / continuation token.
+  var browseCalls = 0;
+  final client = MockClient((request) async {
+    if (request.method == 'GET') {
+      final id = request.url.queryParameters['list'] ?? '';
+      if (id.startsWith('PLfail')) {
+        return http.Response('', 403, request: request);
+      }
+      return _metadata(request);
+    }
+    browseCalls++;
+    final body = jsonDecode(request.body) as Map<String, dynamic>;
+    final browseId = body['browseId']?.toString() ?? '';
+    return switch (body['continuation']) {
+      'token-page1' => _json(
+        request,
+        _continuationPage([
+          {'musicResponsiveListItemRenderer': 'broken'},
+          'junk',
+          _continuationItem('token-page2'),
+        ]),
+      ),
+      'token-page2' => _json(
+        request,
+        _continuationPage([_musicRow('bbbbbbbbbbb', 'Last Page')]),
+      ),
+      'token-loop' => _json(
+        request,
+        _continuationPage([
+          _musicRow('aaaaaaaaaaa', 'Only Page'),
+          _continuationItem('token-loop'),
+        ]),
+      ),
+      'token-partial' => _json(request, {
+        'error': {'code': 403, 'message': 'forbidden'},
+      }, 403),
+      _ when browseId.contains('PLmalformed') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Good One'),
+          'junk',
+          {
+            'musicResponsiveListItemRenderer': {
+              'flexColumns': 'broken',
+              'playlistItemData': {'videoId': 42},
+            },
+          },
+          {'musicResponsiveListItemRenderer': 'broken'},
+          {
+            'lockupViewModel': {
+              'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+              'contentId': 42,
+            },
+          },
+          _musicRow('bbbbbbbbbbb', 'Good Two'),
+        ]),
+      ),
+      _ when browseId.contains('PLpages') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'First Page'),
+          _continuationItem('token-page1'),
+        ]),
+      ),
+      _ when browseId.contains('PLloop') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Only Page'),
+          _continuationItem('token-loop'),
+        ]),
+      ),
+      _ when browseId.contains('PLpartial') => _json(
+        request,
+        _musicFirstPage([
+          _musicRow('aaaaaaaaaaa', 'Kept Song'),
+          _continuationItem('token-partial'),
+        ]),
+      ),
+      _ => _json(request, {
+        'error': {'code': 403, 'message': 'forbidden'},
+      }, 403),
+    };
+  });
+
+  Future<List<String>> titlesOf(String playlistId) =>
+      http.runWithClient(() async {
+        final videos = await ytClient.playlists
+            .getVideos(playlistId)
+            .toList()
+            .timeout(const Duration(seconds: 10));
+        return videos.map((v) => v.title).toList();
+      }, () => client);
+
+  group('playlist item guard', () {
+    test('malformed items are skipped and the rest is kept', () async {
+      expect(await titlesOf('PLmalformedGuardGuard1'), [
+        'Good One',
+        'Good Two',
+      ]);
+    });
+
+    test('a page of only malformed items does not end the playlist', () async {
+      browseCalls = 0;
+      expect(await titlesOf('PLpagesGuardGuardGuard1'), [
+        'First Page',
+        'Last Page',
+      ]);
+      expect(browseCalls, 3);
+    });
+
+    test('a repeated continuation token fails instead of looping', () async {
+      // Throwing (not ending cleanly) is what keeps a partial list from
+      // being cached as the whole playlist; the import below is the
+      // caller that turns a mid-stream failure into a partial import.
+      browseCalls = 0;
+      await expectLater(titlesOf('PLloopGuardGuardGuard12'), throwsA(anything));
+      expect(browseCalls, lessThanOrEqualTo(3));
+    });
+  });
+
+  group('partial playlist import', () {
+    test('a failing continuation keeps what already arrived', () async {
+      final imported = await http.runWithClient(
+        () => importPlaylistFromUrl(
+          'https://www.youtube.com/playlist?list=PLpartialGuardGuard12',
+        ),
+        () => client,
+      );
+
+      expect(imported.rows, hasLength(1));
+      expect(imported.rows.single.title, 'Kept Song');
+      expect(imported.truncated, isTrue);
+    });
+
+    test('a first page failure still fails the import', () async {
+      await expectLater(
+        http.runWithClient(
+          () => importPlaylistFromUrl(
+            'https://www.youtube.com/playlist?list=PLfailGuardGuardGuard1',
+          ),
+          () => client,
+        ),
+        throwsA(isA<PlaylistUrlImportException>()),
+      );
+    });
+  });
+}
