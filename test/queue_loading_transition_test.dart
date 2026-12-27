@@ -19,6 +19,7 @@ class _Platform extends JustAudioPlatform {
   int failNextLoads = 0;
   bool holdNextLoad = false;
   Completer<void>? heldLoad;
+  final heldLoads = <Completer<void>>[];
   final loads = <LoadRequest>[];
 
   @override
@@ -56,13 +57,19 @@ class _Player extends AudioPlayerPlatform {
     ),
   );
 
+  /// The playing song reaches its end, as the player reports it.
+  void complete() => _emit(ProcessingStateMessage.completed);
+
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     platform.loads.add(request);
     if (platform.holdNextLoad) {
       platform.holdNextLoad = false;
       _emit(ProcessingStateMessage.loading);
-      await (platform.heldLoad = Completer<void>()).future;
+      final held = Completer<void>();
+      platform.heldLoad = held;
+      platform.heldLoads.add(held);
+      await held.future;
     }
     if (platform.failNextLoads > 0) {
       platform.failNextLoads--;
@@ -143,6 +150,25 @@ void main() {
   List<Object?> queueIds() =>
       handler.browserQueue.map((song) => song['ytid']).toList();
 
+  Future<void> addFourthSong() async {
+    await handler.addToQueue({
+      'ytid': 'ddd',
+      'title': 'Song ddd',
+      'artist': 'Artist',
+      'duration': 60,
+      'audioPath': 'pubspec.yaml',
+    });
+    await settle();
+    expect(queueIds(), ['aaa', 'bbb', 'ccc', 'ddd']);
+    expect(handler.currentSong?['ytid'], 'aaa');
+  }
+
+  void releaseHeldLoads() {
+    for (final held in platform.heldLoads) {
+      if (!held.isCompleted) held.complete();
+    }
+  }
+
   setUp(() async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -168,9 +194,7 @@ void main() {
   });
 
   tearDown(() async {
-    if (platform.heldLoad case final held? when !held.isCompleted) {
-      held.complete();
-    }
+    releaseHeldLoads();
     await handler.stop();
     await handler.audioPlayer.dispose();
     JustAudioPlatform.instance = previousPlatform;
@@ -514,6 +538,99 @@ void main() {
     await settle();
     expect(handler.currentQueueIndex, 1);
     expect(handler.currentSong?['ytid'], 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a second manual choice replaces the first while the automatic '
+      'next song is still loading', () async {
+    await addFourthSong();
+
+    // 'aaa' ends and the automatic advance to 'bbb' loads slowly.
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    final loads = platform.loads.length;
+
+    // The user picks 'ccc' instead, and that load is slow too.
+    platform.holdNextLoad = true;
+    final choosingC = handler.skipToSong(2);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(platform.loads, hasLength(loads + 1));
+
+    // Picking 'ddd' while both loads are still out is the latest
+    // choice, not a duplicate of the automatic advance.
+    final choosingD = handler.skipToSong(3);
+    await settle();
+    expect(platform.loads, hasLength(loads + 2));
+    expect(handler.currentQueueIndex, 3);
+    expect(handler.currentSong?['ytid'], 'ddd');
+    expect(handler.audioPlayer.playing, isTrue);
+
+    // The stale 'bbb' and 'ccc' loads landing late do not take the
+    // queue back from 'ddd'.
+    releaseHeldLoads();
+    await choosingC;
+    await choosingD;
+    await settle();
+    expect(handler.currentQueueIndex, 3);
+    expect(handler.currentSong?['ytid'], 'ddd');
+    expect(handler.mediaItem.value?.extras?['ytid'], 'ddd');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('Previous replaces a manual choice made while the automatic '
+      'next song is still loading', () async {
+    await addFourthSong();
+
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    platform.holdNextLoad = true;
+    final choosingC = handler.skipToNext();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'ccc');
+
+    final goingBack = handler.skipToPrevious();
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+
+    releaseHeldLoads();
+    await choosingC;
+    await goingBack;
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a repeated completion while the automatic next song loads '
+      'does not advance again', () async {
+    await addFourthSong();
+
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    final loads = platform.loads.length;
+
+    // The same end reported again is the duplicate the completion
+    // guard exists for: no second automatic load, no skip to 'ccc'.
+    platform.current!.complete();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
     expect(handler.audioPlayer.playing, isTrue);
   });
 }

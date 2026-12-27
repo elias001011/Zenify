@@ -196,8 +196,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// A failed song's advance to the next one is waiting out its delay:
   /// play and pause in that interval still decide how it lands.
   bool _errorAdvancePending = false;
+
+  /// A song ended and its automatic advance has not landed yet. The
+  /// advance may start one load; a manual choice replaces it instead
+  /// of queueing behind it, and the generation keeps the replaced
+  /// advance from clearing a later song's end when its load lands.
   bool _completionEventPending = false;
   bool _completionHandlerLoadStarted = false;
+  int _completionEventGeneration = 0;
   String? _lastError;
   void Function()? onLocalFileUnavailable;
   int _consecutiveErrors = 0;
@@ -2006,6 +2012,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// volume controls.
   void notifyCastVolumeChanged() => _syncEffectiveVolume();
 
+  /// The ended song's advance is done, landed or replaced: the next
+  /// song's end is a new one, not a duplicate of this one.
+  void _retireCompletionAdvance() {
+    _completionEventPending = false;
+    _completionHandlerLoadStarted = false;
+  }
+
   void _handleProcessingStateChange(ProcessingState state) {
     try {
       if (state == ProcessingState.completed) {
@@ -2025,10 +2038,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
         if (!sleepTimerExpired && !_completionEventPending) {
           _completionEventPending = true;
+          _completionHandlerLoadStarted = false;
+          final generation = ++_completionEventGeneration;
 
           Future.microtask(() async {
             try {
-              if (!sleepTimerExpired && _completionEventPending) {
+              if (!sleepTimerExpired &&
+                  generation == _completionEventGeneration &&
+                  _completionEventPending) {
                 if (_receivingConnectQueue) {
                   zenifyConnectCompletedTracks++;
                   if (zenifyConnectSleepAtTrackEnd) {
@@ -2040,17 +2057,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
                 await _handleSongCompletion();
               }
             } finally {
-              // Only reset if still marked as pending (another event didn't override)
-              if (_completionEventPending) {
-                _completionEventPending = false;
-                _completionHandlerLoadStarted = false;
+              // Only this end's handler clears its flags: a manual
+              // choice may have replaced it, and a later song may
+              // have ended while its load was still out.
+              if (generation == _completionEventGeneration) {
+                _retireCompletionAdvance();
               }
             }
           });
         }
       } else if (state == ProcessingState.ready) {
-        _completionEventPending = false;
-        _completionHandlerLoadStarted = false;
+        _retireCompletionAdvance();
 
         // Clear the expired flag so future song completions are not
         // blocked after a sleep timer fired in a previous session.
@@ -2234,7 +2251,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // Determine what to play next based on queue position and repeat mode
       if (_playbackRepeatMode == AudioServiceRepeatMode.one) {
         // Repeat single song - play current song again
-        await _repeatCurrentSong();
+        await _repeatCurrentSong(completionAdvance: true);
       } else {
         // For all other cases (next song, repeat all, auto-play), skipToNext handles it.
         // It starts its transition before it first waits: that one is the
@@ -3108,30 +3125,36 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   /// [stayOnFailure] stops at a song that fails to load instead of going on
   /// to the next: it was playing until the network went away.
+  /// [completionAdvance] marks the ended song's own advance: it may
+  /// start one load, and only while nothing has replaced it. Any
+  /// other load replaces that advance instead of queueing behind it,
+  /// however slow the advance's load is.
   Future<void> _playFromQueue(
     int index, {
     bool playWhenReady = true,
     bool stayOnFailure = false,
+    bool completionAdvance = false,
   }) async {
     if (index < 0 || index >= _queueList.length) {
       logger.log('Invalid queue index: $index');
       return;
     }
 
-    // If already loading any song, skip the request
-    // UNLESS we're in the middle of handling a completion event (allow one load attempt)
-    if (_currentLoadingIndex == index && !_completionEventPending) {
+    if (completionAdvance) {
+      if (!_completionEventPending || _completionHandlerLoadStarted) {
+        return;
+      }
+      _completionHandlerLoadStarted = true;
+    }
+
+    // Asking again for the song already loading is a duplicate, not
+    // a new choice: its load stands, the advance's included.
+    if (_currentLoadingIndex == index) {
       return;
     }
 
-    if (_currentLoadingIndex >= 0 &&
-        _completionEventPending &&
-        !_completionHandlerLoadStarted) {
-      _completionHandlerLoadStarted = true;
-    } else if (_currentLoadingIndex >= 0 &&
-        _completionEventPending &&
-        _completionHandlerLoadStarted) {
-      return;
+    if (!completionAdvance && _completionEventPending) {
+      _retireCompletionAdvance();
     }
 
     // Start new transition
@@ -3798,7 +3821,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _errorAdvancePending = false;
     final transition = ++_songTransitionCounter;
     _debounceTimer?.cancel();
-    _completionEventPending = false;
+    _retireCompletionAdvance();
+    _completionEventGeneration++;
     _currentLoadingIndex = -1;
     _currentLoadingTransitionId = -1;
     _lastError = null;
@@ -4849,7 +4873,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     if (!_advancingByItself) beginPlaybackRequest();
     return _playsRadio
         ? _skipRadio(1)
-        : _skipToNextFrom(_currentQueueIndex, playWhenReady: playWhenReady);
+        : _skipToNextFrom(
+            _currentQueueIndex,
+            playWhenReady: playWhenReady,
+            // The ended song's own advance is the one call made
+            // while _advancingByItself stands; every other Next is
+            // a manual choice that replaces it.
+            completionAdvance: _advancingByItself,
+          );
   }
 
   /// Switches to the station [step] places on in the list the playing one was
@@ -4884,13 +4915,35 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
-  Future<void> _skipToNextFrom(int index, {bool playWhenReady = true}) async {
+  Future<void> _skipToNextFrom(
+    int index, {
+    bool playWhenReady = true,
+    bool completionAdvance = false,
+  }) async {
+    if (completionAdvance) {
+      // A manual choice already replaced this advance: its
+      // end-of-queue branches must not stop or extend the queue
+      // under the song the user picked instead.
+      if (!_completionEventPending || _completionHandlerLoadStarted) {
+        return;
+      }
+    } else if (_completionEventPending) {
+      _retireCompletionAdvance();
+    }
     try {
       if (index < _queueList.length - 1) {
-        await _playFromQueue(index + 1, playWhenReady: playWhenReady);
+        await _playFromQueue(
+          index + 1,
+          playWhenReady: playWhenReady,
+          completionAdvance: completionAdvance,
+        );
       } else if (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) {
-        await _playFromQueue(0, playWhenReady: playWhenReady);
+        await _playFromQueue(
+          0,
+          playWhenReady: playWhenReady,
+          completionAdvance: completionAdvance,
+        );
       } else if (_receivingConnectQueue) {
         if (audioPlayer.processingState == ProcessingState.completed) {
           await pause();
@@ -5003,7 +5056,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     return _repeatCurrentSong(playWhenReady: playWhenReady);
   }
 
-  Future<void> _repeatCurrentSong({bool playWhenReady = true}) async {
+  Future<void> _repeatCurrentSong({
+    bool playWhenReady = true,
+    bool completionAdvance = false,
+  }) async {
+    if (completionAdvance &&
+        (!_completionEventPending || _completionHandlerLoadStarted)) {
+      return;
+    }
     if (_reloadOnPlay ||
         _resumeEntryId != null ||
         audioPlayer.audioSource == null) {
@@ -5011,10 +5071,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _resumeEntryId = null;
       _resumePosition = null;
       if (_hasCurrentQueueIndex) {
-        await _playFromQueue(_currentQueueIndex, playWhenReady: playWhenReady);
+        await _playFromQueue(
+          _currentQueueIndex,
+          playWhenReady: playWhenReady,
+          completionAdvance: completionAdvance,
+        );
       }
       return;
     }
+    if (completionAdvance) _completionHandlerLoadStarted = true;
     final transition = _songTransitionCounter;
     try {
       listeningStatsService.finishListeningSession(
