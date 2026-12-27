@@ -15,6 +15,8 @@ import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart'
     show YoutubeHttpClient;
+import 'package:youtube_music_explode_dart/youtube_music_explode_dart.dart'
+    show MusicMood;
 
 import 'support/app_harness.dart';
 
@@ -201,6 +203,28 @@ void main() {
     expect(await real.mood(Mood.chill), isEmpty);
     expect(readings, 2);
   });
+
+  test(
+    'a good moods catalog in hand is not read again on the next mood',
+    () async {
+      var readings = 0;
+      final real = MoodsService(
+        catalogReader: () async {
+          readings++;
+          // A catalog without Chill: the pool comes back empty, but the
+          // catalog itself is good and stands for the session.
+          return const [
+            MusicMood(title: 'Feel good', params: 'p', isGenre: false),
+          ];
+        },
+      );
+      addTearDown(real.dispose);
+
+      expect(await real.mood(Mood.chill), isEmpty);
+      expect(await real.mood(Mood.chill), isEmpty);
+      expect(readings, 1);
+    },
+  );
 
   test('a mood leans on the stale genre cache instead of waiting for its '
       'weekly re-reading, which still starts in the background', () async {

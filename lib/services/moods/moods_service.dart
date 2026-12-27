@@ -726,11 +726,16 @@ class MoodsService {
   /// again at most once a session.
   Future<List<MusicMood>>? _catalog;
   Future<List<MusicMood>> _moods() {
+    // Only a missing catalog starts a reading: one created next to a
+    // catalog already in hand would re-read it for nobody, and its
+    // error would have no owner.
+    final cached = _catalog;
+    if (cached != null) return cached;
     final generation = _generation;
     final region = country;
     final reader = _catalogReader;
     final reading = reader != null ? reader() : _run(_moodsTask(region));
-    return _catalog ??= reading
+    return _catalog = reading
         .then((moods) {
           // The catalog is never really empty: an empty answer is a
           // request that failed without saying so, and keeping it
