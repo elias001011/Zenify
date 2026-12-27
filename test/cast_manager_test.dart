@@ -141,19 +141,17 @@ void main() {
     test('returns playback headers for googlevideo.com stream URLs', () {
       final headers = CastManager.headersForStreamUrl(
         'https://rr1---sn-abc.googlevideo.com/videoplayback?id=1',
-        'dQw4w9WgXcQ',
+        {'user-agent': 'MintingClient/1.0'},
       );
-      expect(headers, isNotNull);
-      expect(headers!.containsKey('user-agent'), isTrue);
+      expect(headers, {'user-agent': 'MintingClient/1.0'});
     });
 
     test('returns null for non-YouTube URLs', () {
       for (final host in ['example.com', 'notgooglevideo.com']) {
         expect(
-          CastManager.headersForStreamUrl(
-            'https://$host/audio.mp4',
-            'dQw4w9WgXcQ',
-          ),
+          CastManager.headersForStreamUrl('https://$host/audio.mp4', {
+            'user-agent': 'MintingClient/1.0',
+          }),
           isNull,
         );
       }

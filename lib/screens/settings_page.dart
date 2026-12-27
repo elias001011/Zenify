@@ -601,6 +601,8 @@ class SettingsPage extends StatelessWidget {
               ? commonCustomBarRadiusLast
               : BorderRadius.zero,
           onTap: () async {
+            final mode = await _chooseRestoreMode(context);
+            if (mode == null || !context.mounted) return;
             var storageChanged = false;
             Future<void> Function()? resumeConnect;
             try {
@@ -612,34 +614,37 @@ class SettingsPage extends StatelessWidget {
               if (!context.mounted) return;
               final result = await restoreData(
                 context,
+                mode: mode,
                 onStorageChanged: (changed) => storageChanged = changed,
               );
               if (result.success) {
                 // Generated playlists belonged to the previous library.
                 await moodsService.clearCache();
-                reloadSettingsFromStorage();
                 reloadSongLibraryStateFromStorage();
                 reloadPlaylistLibraryStateFromStorage();
                 reloadMoodsFromStorage();
-                reloadSearchHistoryFromStorage();
-                listeningStatsService.reload();
-                await audioHandler.setShuffleMode(
-                  shuffleNotifier.value
-                      ? AudioServiceShuffleMode.all
-                      : AudioServiceShuffleMode.none,
-                );
-                await audioHandler.setRepeatMode(repeatNotifier.value);
-                themeMode = getThemeMode(themeModeSetting);
-                brightness = getBrightnessFromThemeMode(themeMode);
-                if (context.mounted) {
-                  await Musify.updateAppState(
-                    context,
-                    newThemeMode: themeMode,
-                    newLocale: languageSetting,
-                    newAccentColor: primaryColorSetting,
-                    useSystemColor: useSystemColor.value,
+                if (mode == BackupRestoreMode.replace) {
+                  reloadSettingsFromStorage();
+                  reloadSearchHistoryFromStorage();
+                  listeningStatsService.reload();
+                  await audioHandler.setShuffleMode(
+                    shuffleNotifier.value
+                        ? AudioServiceShuffleMode.all
+                        : AudioServiceShuffleMode.none,
                   );
-                  NavigationManager.refreshRouter();
+                  await audioHandler.setRepeatMode(repeatNotifier.value);
+                  themeMode = getThemeMode(themeModeSetting);
+                  brightness = getBrightnessFromThemeMode(themeMode);
+                  if (context.mounted) {
+                    await Musify.updateAppState(
+                      context,
+                      newThemeMode: themeMode,
+                      newLocale: languageSetting,
+                      newAccentColor: primaryColorSetting,
+                      useSystemColor: useSystemColor.value,
+                    );
+                    NavigationManager.refreshRouter();
+                  }
                 }
               }
               if (context.mounted) {
@@ -932,6 +937,31 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+
+  Future<BackupRestoreMode?> _chooseRestoreMode(BuildContext context) =>
+      showDialog<BackupRestoreMode>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(dialogContext.l10n!.backupRestoreChoice),
+          content: Text(dialogContext.l10n!.backupRestoreChoiceDescription),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(dialogContext.l10n!.cancel),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, BackupRestoreMode.replace),
+              child: Text(dialogContext.l10n!.backupRestoreReplace),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, BackupRestoreMode.merge),
+              child: Text(dialogContext.l10n!.backupRestoreMerge),
+            ),
+          ],
+        ),
+      );
 
   void _toggleSystemColor(BuildContext context, bool value) {
     addOrUpdateData<bool>('settings', 'useSystemColor', value);

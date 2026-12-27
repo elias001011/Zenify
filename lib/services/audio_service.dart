@@ -28,7 +28,6 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musify/constants/app_constants.dart';
-import 'package:musify/constants/clients.dart';
 import 'package:musify/main.dart';
 import 'package:musify/models/position_data.dart';
 import 'package:musify/models/radio_model.dart';
@@ -3309,8 +3308,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         logger.log('Offline mode enabled; skipping preload for $ytid');
         preloadUrl = null;
       } else {
-        // fetchSongStreamUrl handles caching, freshness checks, and validation
-        preloadUrl = await fetchSongStreamUrl(ytid, nextSong['isLive'] ?? false)
+        // Stream resolution handles caching, freshness checks, and validation.
+        final stream = await fetchSongStream(ytid, nextSong['isLive'] ?? false)
             .timeout(
               const Duration(seconds: 8),
               onTimeout: () {
@@ -3318,6 +3317,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
                 return null;
               },
             );
+        preloadUrl = stream?.url;
       }
     } catch (e, stackTrace) {
       logger.log(
@@ -4069,6 +4069,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         songData,
         playback.songUrl,
         playback.isOffline,
+        headers: playback.headers,
       );
 
       // Check again after building the audio source (SponsorBlock fetch can also be slow).
@@ -4116,9 +4117,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return null;
     }
 
-    final songUrl = await _getPlaybackUrl(songData, isOffline);
+    final stream = await _getPlaybackUrl(songData, isOffline);
 
-    if (songUrl == null || songUrl.isEmpty) {
+    if (stream == null || stream.url.isEmpty) {
       if (!isOffline) {
         logger.log('Failed to get song URL for ${songData['ytid']}');
         return null;
@@ -4149,28 +4150,37 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         'Offline file missing for ${songData['ytid']}, switching to online',
       );
 
-      final onlineUrl = await fetchSongStreamUrl(
+      final onlineStream = await fetchSongStream(
         songData['ytid'],
         songData['isLive'] ?? false,
       );
 
-      if (onlineUrl == null || onlineUrl.isEmpty) {
+      if (onlineStream == null || onlineStream.url.isEmpty) {
         logger.log('Failed to get song URL for ${songData['ytid']}');
         return null;
       }
 
-      return _PlaybackSource(songUrl: onlineUrl, isOffline: false);
+      return _PlaybackSource(
+        songUrl: onlineStream.url,
+        isOffline: false,
+        headers: onlineStream.headers,
+      );
     }
 
-    return _PlaybackSource(songUrl: songUrl, isOffline: isOffline);
+    return _PlaybackSource(
+      songUrl: stream.url,
+      isOffline: isOffline,
+      headers: stream.headers,
+    );
   }
 
-  Future<String?> _getPlaybackUrl(Map song, bool isOffline) async {
+  Future<ResolvedSongStream?> _getPlaybackUrl(Map song, bool isOffline) async {
     if (isOffline) {
-      return _getOfflineSongUrl(song);
+      final url = await _getOfflineSongUrl(song);
+      return url == null ? null : (url: url, headers: null);
     }
 
-    return fetchSongStreamUrl(song['ytid'], song['isLive'] ?? false);
+    return fetchSongStream(song['ytid'], song['isLive'] ?? false);
   }
 
   /// The file a song plays from: a local file's current copy, which survives
@@ -4395,19 +4405,22 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
 
     if (_isStaleTransition(transitionId)) return false;
-    final freshUrl = await fetchSongStreamUrl(songId, song['isLive'] ?? false);
-    if (_isStaleTransition(transitionId) ||
-        freshUrl == null ||
-        freshUrl.isEmpty)
-      return false;
+    final stream = await fetchSongStream(songId, song['isLive'] ?? false);
+    if (_isStaleTransition(transitionId)) return false;
+    if (stream == null || stream.url.isEmpty) return false;
 
-    final freshSource = await buildAudioSource(song, freshUrl, false);
+    final freshSource = await buildAudioSource(
+      song,
+      stream.url,
+      false,
+      headers: stream.headers,
+    );
     if (freshSource == null) return false;
 
     return _setAudioSourceAndPlay(
       song,
       freshSource,
-      freshUrl,
+      stream.url,
       false,
       mediaId: mediaId,
       allowOnlineRetry: false,
@@ -4617,8 +4630,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   Future<AudioSource?> buildAudioSource(
     Map song,
     String songUrl,
-    bool isOffline,
-  ) async {
+    bool isOffline, {
+    Map<String, String>? headers,
+  }) async {
     try {
       final tag = _sourceTag(song);
 
@@ -4638,9 +4652,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           song['isLive'] != true && uri.host.endsWith('googlevideo.com');
       final audioSource = AudioSource.uri(
         uri,
-        headers: needsClientHeaders
-            ? streamPlaybackHeaders(song['ytid']?.toString())
-            : null,
+        headers: needsClientHeaders ? headers : null,
         tag: tag,
       );
 
@@ -5184,8 +5196,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 }
 
 class _PlaybackSource {
-  const _PlaybackSource({required this.songUrl, required this.isOffline});
+  const _PlaybackSource({
+    required this.songUrl,
+    required this.isOffline,
+    this.headers,
+  });
 
   final String songUrl;
   final bool isOffline;
+  final Map<String, String>? headers;
 }

@@ -29,5 +29,11 @@ void main() {
         AudioServiceRepeatMode.one,
       );
     });
+    test('group repeat advances to repeating the current song', () {
+      expect(
+        nextRepeatMode(AudioServiceRepeatMode.group, queueLength: 3),
+        AudioServiceRepeatMode.one,
+      );
+    });
   });
 }

@@ -26,8 +26,9 @@ class _AudioHandler extends MusifyAudioHandler {
   Future<AudioSource?> buildAudioSource(
     Map song,
     String songUrl,
-    bool isOffline,
-  ) {
+    bool isOffline, {
+    Map<String, String>? headers,
+  }) {
     if (!sourceRequested.isCompleted) sourceRequested.complete();
     final ready = sourcesByYtid[song['ytid']];
     if (ready != null) {

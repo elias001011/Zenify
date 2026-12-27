@@ -400,7 +400,12 @@ Future<Map<String, dynamic>?> _getArtistProfile(
   bool preferredVerified = false,
 }) async {
   try {
-    final lookup = artistId.trim();
+    // A placeholder id names no channel, so fall back to the artist name.
+    final trimmed = artistId.trim();
+    final name = preferredName?.trim() ?? '';
+    final lookup = isPlaceholderChannelId(trimmed) && name.isNotEmpty
+        ? name
+        : trimmed;
     final isChannelLookup = _isChannelId(lookup);
 
     // A channel id is read straight away: one browse answers both who the
@@ -446,7 +451,7 @@ Future<Map<String, dynamic>?> _getArtistProfile(
       preferredImage: preferredImage,
       sourceSongId: sourceSongId,
       sourceVideoAuthor: sourceVideoAuthor,
-      preferredVerified: preferredVerified,
+      preferredVerified: preferredVerified && !isPlaceholderChannelId(trimmed),
     );
 
     if (artist == null) {

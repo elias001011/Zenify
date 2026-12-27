@@ -27,6 +27,7 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/constants/artist_constants.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/local_files_service.dart';
@@ -204,9 +205,10 @@ class NowPlayingTitle extends StatelessWidget {
 
   ({String artist, String artistId, String sourceSongId, String videoAuthor})
   _extractArtistInfo(MediaItem metadata) {
+    final artistId = metadata.extras?['artistId']?.toString().trim() ?? '';
     return (
       artist: metadata.artist?.trim() ?? '',
-      artistId: metadata.extras?['artistId']?.toString().trim() ?? '',
+      artistId: isPlaceholderChannelId(artistId) ? '' : artistId,
       sourceSongId: metadata.extras?['ytid']?.toString().trim() ?? '',
       videoAuthor: metadata.extras?['videoAuthor']?.toString().trim() ?? '',
     );

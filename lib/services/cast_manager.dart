@@ -26,7 +26,6 @@ import 'package:audio_service/audio_service.dart';
 import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:musify/constants/clients.dart' show streamPlaybackHeaders;
 import 'package:musify/main.dart' show audioHandler, logger;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/lan_multicast_lock.dart';
@@ -300,13 +299,15 @@ class CastManager {
   /// YouTube's googlevideo.com URLs require the client User-Agent that minted
   /// them, otherwise receivers often get HTTP 403.
   @visibleForTesting
-  static Map<String, String>? headersForStreamUrl(String url, String songId) {
+  static Map<String, String>? headersForStreamUrl(
+    String url,
+    Map<String, String>? headers,
+  ) {
     final host = Uri.tryParse(url)?.host ?? '';
     if (host != 'googlevideo.com' && !host.endsWith('.googlevideo.com')) {
       return null;
     }
-    final headers = streamPlaybackHeaders(songId);
-    return headers.isEmpty ? null : headers;
+    return headers == null || headers.isEmpty ? null : headers;
   }
 
   /// Picks the closest [CastMediaType] supported by `dart_cast` for
@@ -888,9 +889,10 @@ class CastManager {
     }
     if (isLocalSongId(id) || offlineMode.value) return null;
     final preferMuxed = activeDevice.value?.protocol == CastProtocol.dlna;
-    final url = await fetchCastStreamUrl(id, preferMuxed: preferMuxed);
-    if (url == null || url.isEmpty) return null;
-    final headers = headersForStreamUrl(url, id);
+    final stream = await fetchCastStream(id, preferMuxed: preferMuxed);
+    if (stream == null || stream.url.isEmpty) return null;
+    final url = stream.url;
+    final headers = headersForStreamUrl(url, stream.headers);
     return CastMedia(
       url: url,
       type: mediaTypeFor(url),

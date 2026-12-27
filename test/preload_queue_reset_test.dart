@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:musify/constants/clients.dart' show StreamManifestWithHeaders;
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart';
@@ -91,21 +92,24 @@ class _Player extends AudioPlayerPlatform {
   }
 }
 
-StreamManifest _manifest(String songId) => StreamManifest([
-  AudioOnlyStreamInfo.fromJson({
-    'videoId': {'value': songId},
-    'tag': 160000,
-    'url': 'https://example.com/$songId',
-    'container': {'name': 'mp4'},
-    'size': {'totalBytes': 1000},
-    'bitrate': {'bitsPerSecond': 160000},
-    'audioCodec': 'mp4a.40.2',
-    'qualityLabel': '',
-    'fragments': <dynamic>[],
-    'codec': 'audio/mp4; codecs="mp4a.40.2"',
-    'audioTrack': null,
-  }),
-]);
+StreamManifestWithHeaders _manifest(String songId) => (
+  manifest: StreamManifest([
+    AudioOnlyStreamInfo.fromJson({
+      'videoId': {'value': songId},
+      'tag': 160000,
+      'url': 'https://example.com/$songId',
+      'container': {'name': 'mp4'},
+      'size': {'totalBytes': 1000},
+      'bitrate': {'bitsPerSecond': 160000},
+      'audioCodec': 'mp4a.40.2',
+      'qualityLabel': '',
+      'fragments': <dynamic>[],
+      'codec': 'audio/mp4; codecs="mp4a.40.2"',
+      'audioTrack': null,
+    }),
+  ]),
+  headers: {'user-agent': 'Test/1.0'},
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -114,7 +118,8 @@ void main() {
   late MusifyAudioHandler handler;
   late JustAudioPlatform previousPlatform;
   late List<String> manifestCalls;
-  late Map<String, List<Completer<StreamManifest?>>> pendingManifests;
+  late Map<String, List<Completer<StreamManifestWithHeaders?>>>
+  pendingManifests;
   final realManifestOf = manifestOf;
 
   Future<void> settle() => pumpEventQueue(times: 100);
@@ -141,7 +146,7 @@ void main() {
     pendingManifests = {};
     manifestOf = (songId) {
       manifestCalls.add(songId);
-      final completer = Completer<StreamManifest?>();
+      final completer = Completer<StreamManifestWithHeaders?>();
       (pendingManifests[songId] ??= []).add(completer);
       return completer.future;
     };

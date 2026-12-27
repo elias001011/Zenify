@@ -98,13 +98,12 @@ class PlaylistBar extends StatelessWidget {
     final displayTitle = isArtist
         ? normalizeArtistDisplayTitle(playlistTitle)
         : playlistTitle;
-    Map<dynamic, dynamic>? updatedPlaylist;
     return MusicListSurface(
       color: colorScheme.surfaceContainerLow,
       borderRadius: borderRadius,
       child: InkWell(
         mouseCursor: WidgetStateMouseCursor.clickable,
-        onTap: onPressed ?? _getDefaultOnPressed(context, updatedPlaylist),
+        onTap: onPressed ?? _getDefaultOnPressed(context),
         child: Padding(
           padding: commonBarPadding,
           child: Row(
@@ -521,10 +520,7 @@ class PlaylistBar extends StatelessWidget {
     );
   }
 
-  VoidCallback? _getDefaultOnPressed(
-    BuildContext context,
-    Map<dynamic, dynamic>? updatedPlaylist,
-  ) {
+  VoidCallback? _getDefaultOnPressed(BuildContext context) {
     if (isFolder && playlistData != null) {
       return () {
         context.push(

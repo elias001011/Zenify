@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:musify/constants/clients.dart' show StreamManifestWithHeaders;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/data_manager.dart' show deleteData;
 import 'package:musify/services/settings_manager.dart';
@@ -10,31 +11,34 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'support/app_harness.dart';
 
 /// A manifest with a high and a low stream, told apart by [mark] in the URL.
-StreamManifest _manifest(String songId, String mark) => StreamManifest([
-  for (final (bitrate, name) in [(160000, 'high'), (48000, 'low')])
-    AudioOnlyStreamInfo.fromJson({
-      'videoId': {'value': songId},
-      'tag': bitrate,
-      'url': 'https://example.com/$mark-$name',
-      'container': {'name': 'mp4'},
-      'size': {'totalBytes': 1000},
-      'bitrate': {'bitsPerSecond': bitrate},
-      'audioCodec': 'mp4a.40.2',
-      'qualityLabel': '',
-      'fragments': <dynamic>[],
-      'codec': 'audio/mp4; codecs="mp4a.40.2"',
-      'audioTrack': null,
-    }),
-]);
+StreamManifestWithHeaders _manifest(String songId, String mark) => (
+  manifest: StreamManifest([
+    for (final (bitrate, name) in [(160000, 'high'), (48000, 'low')])
+      AudioOnlyStreamInfo.fromJson({
+        'videoId': {'value': songId},
+        'tag': bitrate,
+        'url': 'https://example.com/$mark-$name',
+        'container': {'name': 'mp4'},
+        'size': {'totalBytes': 1000},
+        'bitrate': {'bitsPerSecond': bitrate},
+        'audioCodec': 'mp4a.40.2',
+        'qualityLabel': '',
+        'fragments': <dynamic>[],
+        'codec': 'audio/mp4; codecs="mp4a.40.2"',
+        'audioTrack': null,
+      }),
+  ]),
+  headers: {'user-agent': 'Test/1.0'},
+);
 
 /// Manifests handed out one completer at a time, counting the asks.
 class _ManifestStub {
   var calls = 0;
-  final pending = <Completer<StreamManifest?>>[];
+  final pending = <Completer<StreamManifestWithHeaders?>>[];
 
-  Future<StreamManifest?> call(String songId) {
+  Future<StreamManifestWithHeaders?> call(String songId) {
     calls++;
-    final completer = Completer<StreamManifest?>();
+    final completer = Completer<StreamManifestWithHeaders?>();
     pending.add(completer);
     return completer.future;
   }
@@ -118,9 +122,10 @@ void main() {
     expect(await retry, 'https://example.com/fresh-high');
 
     // The older resolution landing late must not put its URL back in
-    // either cache over the fresh one.
+    // either cache over the fresh one, and its caller gets nothing:
+    // the generation it resolved in was invalidated.
     stub.pending.first.complete(_manifest(songId, 'stale'));
-    expect(await preload, 'https://example.com/stale-high');
+    expect(await preload, isNull);
     await pumpEventQueue();
     // Without the stored URL, the selected stream is what answers.
     await deleteData('cache', 'song_${songId}_high_url');

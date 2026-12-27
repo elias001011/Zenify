@@ -547,6 +547,9 @@ class LocalSyncService {
         await _startBackgroundWork();
       } else {
         await _stopBackgroundWork();
+        if (!baselineForgotten || storageRestorePending) {
+          await stopServer();
+        }
       }
       if (baselineForgotten) {
         await _settleServer();
