@@ -4841,7 +4841,24 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }) {
     segments.sort((a, b) => (a['start'] ?? 0).compareTo(b['start'] ?? 0));
     final children = <AudioSource>[];
-    final durationSeconds = songDuration?.inSeconds;
+    // A song listed without a length can carry the end of its first clip
+    // as its duration, and a stored length can simply be wrong and short:
+    // neither must drop what comes after a middle cut. Only trust the
+    // listed length when the last cut actually reaches it, within the
+    // rounding of the stored ends (ceiled) and the length (truncated);
+    // cuts running well past it prove it is not the song's own.
+    final listedSeconds = songDuration?.inSeconds;
+    final lastCutEnd = segments.fold(
+      0,
+      (latest, segment) =>
+          (segment['end'] ?? 0) > latest ? segment['end']! : latest,
+    );
+    final durationSeconds =
+        listedSeconds != null &&
+            segments.isNotEmpty &&
+            (lastCutEnd - listedSeconds).abs() <= 2
+        ? listedSeconds
+        : null;
     var lastEnd = 0;
     for (final segment in segments) {
       final start = segment['start'] ?? 0;
@@ -4863,9 +4880,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       }
       if (end > lastEnd) lastEnd = end;
     }
-    // Segment ends are ceiled to whole seconds, so an outro cut can end
-    // past the song itself; a tail clip starting there only errors.
-    if (durationSeconds == null || lastEnd < durationSeconds) {
+    // A trusted length means the last cut reaches the end of the song,
+    // so there is no tail to add: a clip starting there only errors.
+    // Without one, the tail runs to the real end of the song.
+    if (durationSeconds == null) {
       children.add(
         ClippingAudioSource(
           child: source,

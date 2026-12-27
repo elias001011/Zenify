@@ -30,15 +30,22 @@ void main() {
     expect(clipsOf(built), hasLength(1));
   });
 
-  test('a segment past the duration builds no clip beyond it', () {
+  test('a later segment well past the listed length is kept', () {
+    // A segment starting past the listed length proves that length is
+    // not the song's own, so the music around it is not dropped either.
     final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
       {'start': 290, 'end': 309},
       {'start': 311, 'end': 312},
     ], songDuration: const Duration(seconds: 308));
 
     final clips = clipsOf(built);
-    expect(clips, hasLength(1));
-    expect(clips.single.end, const Duration(seconds: 290));
+    expect(clips.map((clip) => clip.start), [
+      Duration.zero,
+      const Duration(seconds: 309),
+      const Duration(seconds: 312),
+    ]);
+    expect(clips[1].end, const Duration(seconds: 311));
+    expect(clips.last.end, isNull);
   });
 
   test('a cut covering the whole song falls back to no clipping', () {
@@ -63,11 +70,86 @@ void main() {
     expect(clips.last.end, isNull);
   });
 
+  test('a middle cut past a wrong short duration keeps the rest', () {
+    // The stored duration can be wrong and short (e.g. a top song that
+    // arrived without one and picked up a bad value): a cut running well
+    // past it is a middle cut, not the outro, so the song must not end
+    // at that cut when playback comes back to it.
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 80, 'end': 130},
+    ], songDuration: const Duration(seconds: 100));
+
+    final clips = clipsOf(built);
+    expect(clips.map((clip) => clip.start), [
+      Duration.zero,
+      const Duration(seconds: 130),
+    ]);
+    expect(clips.first.end, const Duration(seconds: 80));
+    expect(clips.last.end, isNull);
+  });
+
+  test('later real segments past a wrong short duration are kept', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 100, 'end': 121},
+      {'start': 200, 'end': 220},
+    ], songDuration: const Duration(seconds: 120));
+
+    final clips = clipsOf(built);
+    expect(clips.map((clip) => clip.start), [
+      Duration.zero,
+      const Duration(seconds: 121),
+      const Duration(seconds: 220),
+    ]);
+    expect(clips[1].end, const Duration(seconds: 200));
+    expect(clips.last.end, isNull);
+  });
+
+  test('outro ending just before the duration leaves no tail clip', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 300, 'end': 307},
+    ], songDuration: const Duration(seconds: 308));
+
+    final clips = clipsOf(built);
+    expect(clips, hasLength(1));
+    expect(clips.single.end, const Duration(seconds: 300));
+  });
+
   test('unknown duration keeps the previous behaviour', () {
     final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
       {'start': 300, 'end': 309},
     ]);
 
     expect(clipsOf(built).last.start, const Duration(seconds: 309));
+  });
+
+  test(
+    'the end of the first clip kept as the length does not cut the rest',
+    () {
+      // Songs from an artist page come without a length: while the first
+      // clip plays its end (100) is all there is, and it is saved with the
+      // queue. Loading the song again must still play what follows the cut.
+      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+        {'start': 100, 'end': 120},
+        {'start': 200, 'end': 210},
+      ], songDuration: const Duration(seconds: 100));
+
+      final clips = clipsOf(built);
+      expect(clips.map((clip) => clip.start), [
+        Duration.zero,
+        const Duration(seconds: 120),
+        const Duration(seconds: 210),
+      ]);
+      expect(clips.last.end, isNull);
+    },
+  );
+
+  test('a cut of the last second leaves no clip past the song', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 308, 'end': 309},
+    ], songDuration: const Duration(seconds: 308));
+
+    final clips = clipsOf(built);
+    expect(clips, hasLength(1));
+    expect(clips.single.end, const Duration(seconds: 308));
   });
 }
