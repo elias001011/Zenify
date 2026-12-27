@@ -80,6 +80,7 @@ class MoodsService {
   MoodsService({
     @visibleForTesting this._genreReader,
     @visibleForTesting this._catalogReader,
+    @visibleForTesting this._chartReader,
   }) {
     offlineMode.addListener(_onAvailabilityChanged);
     moodsEnabled.addListener(_onAvailabilityChanged);
@@ -92,6 +93,9 @@ class MoodsService {
 
   /// Stands in for the moods catalog reading in tests.
   final Future<List<MusicMood>> Function()? _catalogReader;
+
+  /// Stands in for the chart reading in tests.
+  final Future<List<Map>> Function(String chart)? _chartReader;
 
   final _worker = MoodsWorker();
   int _generation = 0;
@@ -766,7 +770,12 @@ class MoodsService {
   }) async {
     final generation = _generation;
     final cached = _cache.get(key);
-    if (cached is Map && _fresh(cached, const Duration(days: _poolDays))) {
+    // A fresh pool with no songs is an error an older build cached as
+    // an answer: it reads as absent, so the pool is asked for again
+    // instead of the mood standing empty until it expires.
+    if (cached is Map &&
+        _fresh(cached, const Duration(days: _poolDays)) &&
+        _maps(cached['songs']).isNotEmpty) {
       return _maps(cached['songs']);
     }
     try {
@@ -914,12 +923,19 @@ class MoodsService {
     final key = 'moods:chart:$chart';
     final generation = _generation;
     final cached = _cache.get(key);
-    if (cached is Map && _fresh(cached, const Duration(hours: 12))) {
+    // As with the pools: a fresh chart with no songs is a cached
+    // error, not a chart, and is read again instead of served.
+    if (cached is Map &&
+        _fresh(cached, const Duration(hours: 12)) &&
+        _maps(cached['songs']).isNotEmpty) {
       return _maps(cached['songs']);
     }
     try {
       if (!_enabled) return cached is Map ? _maps(cached['songs']) : const [];
-      final songs = await _run(_chartTask(chart));
+      final reader = _chartReader;
+      final songs = reader != null
+          ? await reader(chart)
+          : await _run(_chartTask(chart));
       if (generation != _generation || !_enabled) return const [];
       if (songs.isNotEmpty) {
         await _cache.put(key, {
@@ -1007,8 +1023,11 @@ class MoodsService {
     // genre only for a day, so the gap is retried tomorrow. Entries
     // kept before incomplete readings were cached have no flag and
     // are complete ones.
+    // A fresh reading with no genres at all is a cached error, not a
+    // reading: it never stands, however young it is.
     return cached is Map &&
         cached['language'] == languageSetting.languageCode &&
+        _maps(cached['genres']).isNotEmpty &&
         _fresh(cached, Duration(days: cached['complete'] == false ? 1 : 7));
   }
 

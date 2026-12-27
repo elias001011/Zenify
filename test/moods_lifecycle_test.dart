@@ -226,6 +226,78 @@ void main() {
     },
   );
 
+  test('a fresh but empty mood pool cache is read again, not served', () async {
+    await Hive.box('cache').put('moods:pool:chill', {
+      'at': DateTime.now().toIso8601String(),
+      'songs': <Map>[],
+    });
+    var readings = 0;
+    final real = MoodsService(
+      catalogReader: () async {
+        readings++;
+        return const [
+          MusicMood(title: 'Feel good', params: 'p', isGenre: false),
+        ];
+      },
+    );
+    addTearDown(real.dispose);
+
+    expect(await real.mood(Mood.chill), isEmpty);
+    expect(readings, 1);
+  });
+
+  test('a fresh but empty chart cache is read again, not served', () async {
+    await Hive.box('cache').put('moods:chart:ZZ', {
+      'at': DateTime.now().toIso8601String(),
+      'songs': <Map>[],
+    });
+    var readings = 0;
+    final real = MoodsService(
+      chartReader: (chart) async {
+        readings++;
+        return _songs('chart');
+      },
+    );
+    addTearDown(real.dispose);
+
+    final top = await real.playlist('zenify:top:ZZ');
+    expect(readings, 1);
+    expect(top?['list'], hasLength(10));
+  });
+
+  test('a fresh but empty genres cache is read again, not served', () async {
+    addTearDown(() => userLikedPlaylists.value = []);
+    userLikedPlaylists.value = [
+      {'ytid': 'UCA', 'title': 'Artist A', 'isArtist': true},
+      {'ytid': 'UCB', 'title': 'Artist B', 'isArtist': true},
+    ];
+    await Hive.box('cache').put('moods:genres', {
+      'at': DateTime.now().toIso8601String(),
+      'language': 'en',
+      'genres': <Map>[],
+    });
+    var readings = 0;
+    final real = MoodsService(
+      genreReader: () async {
+        readings++;
+        return (
+          genres: [
+            {
+              'title': 'Rock',
+              'label': 'Rock',
+              'artists': ['artista', 'artistb'],
+            },
+          ],
+          failed: const <String>[],
+        );
+      },
+    );
+    addTearDown(real.dispose);
+
+    expect((await real.detectedGenres()).map((g) => g.title), ['Rock']);
+    expect(readings, 1);
+  });
+
   test('a mood leans on the stale genre cache instead of waiting for its '
       'weekly re-reading, which still starts in the background', () async {
     final stuck = _StuckGenresMoods();
