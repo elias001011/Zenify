@@ -12,6 +12,7 @@ class _RecordedClient extends YoutubeHttpClient {
 
   final String fixture;
   final requests = <(String, Map<String, dynamic>)>[];
+  final validations = <bool>[];
 
   @override
   Future<Map<String, dynamic>> sendPost(
@@ -21,9 +22,27 @@ class _RecordedClient extends YoutubeHttpClient {
     bool validate = false,
   }) async {
     requests.add((action, data));
+    validations.add(validate);
     return jsonDecode(
       File('test/fixtures/ytm/$fixture.json').readAsStringSync(),
     ) as Map<String, dynamic>;
+  }
+}
+
+/// Answers every request with an empty body and keeps whether the caller
+/// asked for HTTP errors to be thrown instead of parsed as empty results.
+class _EmptyClient extends YoutubeHttpClient {
+  final validations = <bool>[];
+
+  @override
+  Future<Map<String, dynamic>> sendPost(
+    String action,
+    Map<String, dynamic> data, {
+    Map<String, String>? headers,
+    bool validate = false,
+  }) async {
+    validations.add(validate);
+    return {};
   }
 }
 
@@ -106,5 +125,23 @@ void main() {
     expect(http.requests.single.$2['formData'], {
       'selectedValues': ['ZZ'],
     });
+  });
+
+  test('every catalog call asks for HTTP errors to be thrown', () async {
+    final http = _EmptyClient();
+    final music = MusicClient(http);
+
+    await music.searchArtists('artist');
+    await music.searchSong('song');
+    await music.getArtistProfile('UC1234567890123456789012');
+    await music.getAlbum('MPREb_album');
+    await music.getRadio('Zi_XLOBDo_Y');
+    await music.getPlaylistTracks('PL123');
+    await music.getCharts();
+    await music.getMoods();
+    await music.getMoodPlaylists('params');
+
+    expect(http.validations, isNotEmpty);
+    expect(http.validations, everyElement(isTrue));
   });
 }

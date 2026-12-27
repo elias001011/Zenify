@@ -232,6 +232,10 @@ class MusicMood {
 }
 
 /// Queries the YouTube Music (`WEB_REMIX`) browse endpoints.
+///
+/// Every call validates the HTTP status: a failed request throws
+/// instead of parsing as an empty result, so callers never cache the
+/// emptiness of an error as if it were a real answer.
 class MusicClient {
   /// Initializes an instance of [MusicClient].
   const MusicClient(this._httpClient);
@@ -273,7 +277,7 @@ class MusicClient {
       'context': _remixContext,
       'query': normalizedQuery,
       'params': _artistsSearchParams,
-    });
+    }, validate: true);
 
     final results = <MusicArtist>[];
     final seen = <String>{};
@@ -541,7 +545,7 @@ class MusicClient {
       'playlistId': 'RDAMVM$id',
       'isAudioOnly': true,
       'enablePersistentPlaylistPanel': true,
-    });
+    }, validate: true);
 
     final tracks = <MusicTrack>[];
     final seen = <String>{};
@@ -593,7 +597,7 @@ class MusicClient {
     final root = await _httpClient.sendPost('browse', {
       'context': _contextFor(country, language),
       'browseId': browseId,
-    });
+    }, validate: true);
 
     final tracks = <MusicTrack>[];
     final seen = <String>{};
@@ -641,7 +645,7 @@ class MusicClient {
       'formData': {
         'selectedValues': [country],
       },
-    });
+    }, validate: true);
     return _collectPlaylists(root);
   }
 
@@ -652,7 +656,7 @@ class MusicClient {
     final root = await _httpClient.sendPost('browse', {
       'context': _contextFor(country, language),
       'browseId': 'FEmusic_moods_and_genres',
-    });
+    }, validate: true);
 
     final moods = <MusicMood>[];
     var grid = 0;
@@ -687,7 +691,7 @@ class MusicClient {
       'context': _contextFor(country, language),
       'browseId': 'FEmusic_moods_and_genres_category',
       'params': params,
-    });
+    }, validate: true);
     return _collectPlaylists(root);
   }
 
@@ -788,7 +792,7 @@ class MusicClient {
       'context': _remixContext,
       'browseId': browseId,
       if (params != null) 'params': params,
-    });
+    }, validate: true);
   }
 
   /// Every release of the artist page: the grid behind each shelf's "More"

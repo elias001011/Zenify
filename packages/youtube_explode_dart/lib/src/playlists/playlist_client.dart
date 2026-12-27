@@ -1,5 +1,6 @@
 import '../channels/channel_id.dart';
 import '../common/common.dart';
+import '../exceptions/exceptions.dart';
 import '../extensions/helpers_extension.dart';
 import '../reverse_engineering/pages/playlist_page.dart';
 import '../reverse_engineering/youtube_http_client.dart';
@@ -44,6 +45,13 @@ class PlaylistClient {
     // Uploads, mixes and similar playlists are not served by the music client.
     if (page == null || page.videos.isEmpty) {
       page = await PlaylistPage.get(_httpClient, id.value);
+    }
+    if (page.videosUnavailable) {
+      // Not an empty playlist: the request failed, or it is gone.
+      // Throwing keeps callers from caching the emptiness over the
+      // songs they already have.
+      throw FatalFailureException(
+          'Could not read the videos of playlist ${id.value}.', 0);
     }
 
     while (page != null) {

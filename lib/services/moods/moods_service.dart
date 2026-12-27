@@ -77,7 +77,10 @@ typedef DetectedGenre = ({
 /// What comes from the network is cached in the `cache` box, which backups
 /// leave out; saved playlists live in the library.
 class MoodsService {
-  MoodsService({@visibleForTesting this._genreReader}) {
+  MoodsService({
+    @visibleForTesting this._genreReader,
+    @visibleForTesting this._catalogReader,
+  }) {
     offlineMode.addListener(_onAvailabilityChanged);
     moodsEnabled.addListener(_onAvailabilityChanged);
   }
@@ -86,6 +89,9 @@ class MoodsService {
   /// otherwise ask YouTube Music about a hundred requests.
   final Future<({List<Map> genres, List<String> failed})> Function()?
   _genreReader;
+
+  /// Stands in for the moods catalog reading in tests.
+  final Future<List<MusicMood>> Function()? _catalogReader;
 
   final _worker = MoodsWorker();
   int _generation = 0;
@@ -263,7 +269,13 @@ class MoodsService {
     return _radios[id] ??= _run(_radioTask(id, region))
         .then((radio) {
           if (generation != _generation || !_online) return <Map>[];
-          if (radio.seedIsSong) return radio.songs;
+          if (radio.seedIsSong) {
+            // An empty radio is not kept for the session: it is what a
+            // failed request used to look like, and asking again may
+            // well answer.
+            if (radio.songs.isEmpty) _radios.remove(id);
+            return radio.songs;
+          }
           if (_notSongs.add(id)) {
             unawaited(_cache.put(_notSongsKey, _notSongs.toList()));
           }
@@ -716,10 +728,22 @@ class MoodsService {
   Future<List<MusicMood>> _moods() {
     final generation = _generation;
     final region = country;
-    return _catalog ??= _run(_moodsTask(region)).catchError((Object error) {
-      if (generation == _generation) _catalog = null;
-      throw error;
-    });
+    final reader = _catalogReader;
+    final reading = reader != null ? reader() : _run(_moodsTask(region));
+    return _catalog ??= reading
+        .then((moods) {
+          // The catalog is never really empty: an empty answer is a
+          // request that failed without saying so, and keeping it
+          // would hold every mood empty for the rest of the session.
+          if (moods.isEmpty) {
+            throw StateError('YouTube Music returned no moods');
+          }
+          return moods;
+        })
+        .catchError((Object error) {
+          if (generation == _generation) _catalog = null;
+          throw error;
+        });
   }
 
   static const _poolDays = 3;
@@ -760,6 +784,9 @@ class MoodsService {
           'songs': pool,
         });
       }
+      // Nothing read is not a mood with no songs: the stale pool, when
+      // there is one, still plays.
+      if (pool.isEmpty && cached is Map) return _maps(cached['songs']);
       return pool;
     } catch (e, stackTrace) {
       if (e is MoodsCancelled || generation != _generation) return const [];
@@ -867,8 +894,10 @@ class MoodsService {
           'complete': merged.complete,
           'genres': merged.genres,
         });
+        return merged.genres;
       }
-      return merged.genres;
+      // A reading that found nothing does not replace the cached one.
+      return cached is Map ? _maps(cached['genres']) : const [];
     } catch (e, stackTrace) {
       if (e is MoodsCancelled || generation != _generation) return const [];
       logger.log('Moods genres failed', error: e, stackTrace: stackTrace);
@@ -892,8 +921,9 @@ class MoodsService {
           'at': DateTime.now().toIso8601String(),
           'songs': songs,
         });
+        return songs;
       }
-      return songs;
+      return cached is Map ? _maps(cached['songs']) : const [];
     } catch (e, stackTrace) {
       if (e is MoodsCancelled || generation != _generation) return const [];
       logger.log('Moods chart failed', error: e, stackTrace: stackTrace);
@@ -1490,6 +1520,11 @@ Future<({List<Map> songs, bool complete})> _fetchPool(
   int count,
 ) async {
   final shelves = await music.getMoodPlaylists(params, country: country);
+  if (shelves.isEmpty) {
+    // A mood always has curated playlists: none listed is a failed
+    // reading, and the caller falls back to its stale pool.
+    throw StateError('YouTube Music returned no mood playlists');
+  }
   final byShelf = <String?, List<MusicPlaylistSummary>>{};
   for (final playlist in shelves) {
     (byShelf[playlist.shelf] ??= []).add(playlist);
@@ -1505,17 +1540,14 @@ Future<({List<Map> songs, bool complete})> _fetchPool(
     if (chosen.length == before) break;
   }
   var complete = true;
-  final lists = await MoodsService._inBatches(
-    chosen,
-    (p) async {
-      try {
-        return _songsOf(await music.getPlaylistTracks(p.id, country: country));
-      } catch (_) {
-        complete = false;
-        return <Map>[];
-      }
-    },
-  );
+  final lists = await MoodsService._inBatches(chosen, (p) async {
+    try {
+      return _songsOf(await music.getPlaylistTracks(p.id, country: country));
+    } catch (_) {
+      complete = false;
+      return <Map>[];
+    }
+  });
   return (songs: _aggregatePlaylistLists(lists), complete: complete);
 }
 
@@ -1561,10 +1593,15 @@ Future<({List<Map> genres, List<String> failed})> _fetchGenres(
   final genres = (await music.getMoods(country: country))
       .where((m) => m.isGenre && !MoodsService._notGenres.contains(m.title))
       .toList();
-  final labels = {
-    for (final m in await music.getMoods(country: country, language: language))
-      m.params: m.title,
-  };
+  if (genres.isEmpty) {
+    throw StateError('YouTube Music returned no genres');
+  }
+  // The localized names are decoration: losing them keeps the English
+  // titles instead of losing the whole reading.
+  final labels = await music
+      .getMoods(country: country, language: language)
+      .then((moods) => {for (final m in moods) m.params: m.title})
+      .catchError((Object _) => <String, String>{});
   final failed = <String>[];
   final artists = await MoodsService._inBatches(genres, (genre) async {
     try {
@@ -1572,6 +1609,9 @@ Future<({List<Map> genres, List<String> failed})> _fetchGenres(
         genre.params,
         country: country,
       );
+      if (playlists.isEmpty) {
+        throw StateError('No playlists for genre ${genre.title}');
+      }
       final keys = <String>{};
       for (final playlist in playlists.take(3)) {
         for (final track in await music.getPlaylistTracks(playlist.id)) {
@@ -1601,6 +1641,9 @@ Future<({List<Map> genres, List<String> failed})> _fetchGenres(
 /// The songs of the top 100 chart of [chart] (`ZZ` for global).
 Future<List<Map>> _fetchChart(MusicClient music, String chart) async {
   final charts = await music.getCharts(country: chart);
+  if (charts.isEmpty) {
+    throw StateError('YouTube Music returned no charts');
+  }
   final top = charts.firstWhere(
     (p) => p.title.toLowerCase().startsWith('top 100'),
     orElse: () => charts.first,

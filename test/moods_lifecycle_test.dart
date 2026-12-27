@@ -186,6 +186,22 @@ void main() {
     },
   );
 
+  test('an empty moods catalog is read again instead of holding every '
+      'mood empty for the session', () async {
+    var readings = 0;
+    final real = MoodsService(
+      catalogReader: () async {
+        readings++;
+        return const [];
+      },
+    );
+    addTearDown(real.dispose);
+
+    expect(await real.mood(Mood.chill), isEmpty);
+    expect(await real.mood(Mood.chill), isEmpty);
+    expect(readings, 2);
+  });
+
   test('a mood leans on the stale genre cache instead of waiting for its '
       'weekly re-reading, which still starts in the background', () async {
     final stuck = _StuckGenresMoods();

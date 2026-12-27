@@ -1486,31 +1486,31 @@ Future<List> getSongsFromPlaylist(
   dynamic playlistId, {
   String? playlistImage,
 }) async {
-  final songList = await getData('cache', 'playlistSongs$playlistId') ?? [];
+  final cached = await getData('cache', 'playlistSongs$playlistId') ?? [];
+  if (cached.isNotEmpty) return cached;
 
-  if (songList.isEmpty) {
-    try {
-      await for (final song in ytClient.playlists.getVideos(playlistId)) {
-        songList.add(
-          returnSongLayout(songList.length, song, playlistImage: playlistImage),
-        );
-      }
-      // Only cache if stream completed successfully
-      unawaited(
-        addOrUpdateData<List>('cache', 'playlistSongs$playlistId', songList),
+  // Fetch into a fresh list: a stream that fails halfway (a continuation
+  // page answering an HTTP error, say) must not cache its partial songs,
+  // nor an empty list for a playlist that could not be read at all. A
+  // playlist that really is empty completes the stream and is cached
+  // as empty.
+  final songList = [];
+  try {
+    await for (final song in ytClient.playlists.getVideos(playlistId)) {
+      songList.add(
+        returnSongLayout(songList.length, song, playlistImage: playlistImage),
       );
-    } catch (e, stackTrace) {
-      logger.log(
-        'Error fetching songs from playlist $playlistId',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      // Clear partial data to allow retry next time
-      songList.clear();
     }
+    await addOrUpdateData<List>('cache', 'playlistSongs$playlistId', songList);
+    return songList;
+  } catch (e, stackTrace) {
+    logger.log(
+      'Error fetching songs from playlist $playlistId',
+      error: e,
+      stackTrace: stackTrace,
+    );
+    return [];
   }
-
-  return songList;
 }
 
 Future updatePlaylistList(BuildContext context, String playlistId) async {
@@ -1539,11 +1539,15 @@ Future updatePlaylistList(BuildContext context, String playlistId) async {
       songList.add(returnSongLayout(songList.length, song));
     }
 
-    playlist['list'] = songList;
-    unawaited(
-      addOrUpdateData<List>('cache', 'playlistSongs$normalizedId', songList),
+    // Only a stream that completed replaces the previous list and its
+    // cache: a page failing halfway leaves both as they were.
+    await addOrUpdateData<List>(
+      'cache',
+      'playlistSongs$normalizedId',
+      songList,
     );
-    showToast(context, context.l10n!.playlistUpdated);
+    playlist['list'] = songList;
+    if (context.mounted) showToast(context, context.l10n!.playlistUpdated);
     return playlist;
   } catch (e, stackTrace) {
     logger.log(

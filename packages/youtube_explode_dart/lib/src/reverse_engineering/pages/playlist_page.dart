@@ -23,6 +23,13 @@ class PlaylistPage extends YoutubePage<_InitialData> {
   final String? _visitorData;
   final bool _useMusicClient;
 
+  /// Whether the video list could not be read: the playlist is gone, or
+  /// the browse fallback that would have listed its videos failed. An
+  /// empty [videos] with this set is a failed request, not an empty
+  /// playlist, and must not be cached as one. The metadata (title and
+  /// friends) may still be readable.
+  final bool videosUnavailable;
+
   late final List<_Video> videos = initialData.playlistVideos;
   late final String? title = initialData.title;
   late final String? description = initialData.description;
@@ -31,31 +38,46 @@ class PlaylistPage extends YoutubePage<_InitialData> {
   late final int? videoCount = initialData.videoCount;
 
   PlaylistPage.id(this.playlistId, _InitialData initialData,
-      [this._visitorData, this._useMusicClient = false])
+      [this._visitorData,
+      this._useMusicClient = false,
+      this.videosUnavailable = false])
       : super.fromInitialData(initialData);
 
   PlaylistPage.parse(String raw, this.playlistId)
       : _visitorData = null,
         _useMusicClient = false,
+        videosUnavailable = false,
         super(parser.parse(raw), (root) => _InitialData(root));
 
   Future<PlaylistPage?> nextPage(YoutubeHttpClient httpClient) async {
     final token = initialData.continuationToken;
     if (token == null || token.isEmpty) return null;
 
+    // A failed continuation throws: returning an empty page here would
+    // end the stream as if the playlist were complete, and the partial
+    // list would be cached over the previous one.
     final data = _useMusicClient
-        ? await httpClient.sendPost('browse', {
-            'context': _musicContext,
-            'continuation': token,
-          })
-        : await httpClient.sendContinuation('browse', token, headers: {
-            'x-youtube-client-name': '1',
-            'x-goog-visitor-id': _visitorData ?? '',
-          });
+        ? await httpClient.sendPost(
+            'browse',
+            {
+              'context': _musicContext,
+              'continuation': token,
+            },
+            validate: true)
+        : await httpClient.sendContinuation('browse', token,
+            headers: {
+              'x-youtube-client-name': '1',
+              'x-goog-visitor-id': _visitorData ?? '',
+            },
+            validate: true);
 
     final newInitialData = _InitialData(data);
-    // Guard against infinite loops with a stuck token.
-    if (newInitialData.continuationToken == token) return null;
+    // Guard against infinite loops with a stuck token. Throwing keeps
+    // the partial list from being cached as the whole playlist.
+    if (newInitialData.continuationToken == token) {
+      throw TransientFailureException(
+          'Playlist continuation token did not advance.');
+    }
 
     return PlaylistPage.id(
         playlistId, newInitialData, _visitorData, _useMusicClient);
@@ -65,10 +87,13 @@ class PlaylistPage extends YoutubePage<_InitialData> {
   static Future<PlaylistPage> getViaMusicClient(
       YoutubeHttpClient httpClient, String id) {
     return retry(httpClient, () async {
-      final data = await httpClient.sendPost('browse', {
-        'context': _musicContext,
-        'browseId': id.startsWith('VL') ? id : 'VL$id',
-      });
+      final data = await httpClient.sendPost(
+          'browse',
+          {
+            'context': _musicContext,
+            'browseId': id.startsWith('VL') ? id : 'VL$id',
+          },
+          validate: true);
       return PlaylistPage.id(id, _InitialData(data), null, true);
     });
   }
@@ -83,17 +108,30 @@ class PlaylistPage extends YoutubePage<_InitialData> {
       // Fallback: fetch via the browse API. Needed for Mixes and YT Music playlists
       // whose initial HTML page doesn't embed the video list.
       try {
-        final data = await httpClient.sendPost('browse', {
-          'browseId': page.initialData.browseId ?? id,
-        }, headers: {
-          'x-youtube-client-name': '1',
-          'x-goog-visitor-id': page.initialData.visitorData ?? '',
-        });
+        final data = await httpClient.sendPost(
+            'browse',
+            {
+              'browseId': page.initialData.browseId ?? id,
+            },
+            headers: {
+              'x-youtube-client-name': '1',
+              'x-goog-visitor-id': page.initialData.visitorData ?? '',
+            },
+            validate: true);
         final browsePage = PlaylistPage.id(
             id, _InitialData(data), page.initialData.visitorData);
         if (browsePage.videos.isNotEmpty) return browsePage;
+        if (!page.initialData.exists || (page.videoCount ?? 0) > 0) {
+          // Gone, or it says it has videos but none could be read:
+          // not an empty playlist.
+          return PlaylistPage.id(
+              id, page.initialData, page.initialData.visitorData, false, true);
+        }
       } catch (_) {
-        // Browse failed — fall through and return what we have.
+        // The metadata above may still be readable, but the video list
+        // is not known to be empty.
+        return PlaylistPage.id(
+            id, page.initialData, page.initialData.visitorData, false, true);
       }
       return page;
     });
