@@ -448,6 +448,67 @@ void main() {
     expect(text, contains('"x"'));
     expect(text, isNot(contains('no id')));
   });
+
+  test('a custom playlist keeps the same song twice through sync', () {
+    List<Object?> ids(SyncDocument doc) =>
+        (doc.materialize()['customPlaylists'][0]['list'] as List)
+            .map((e) => e['ytid'])
+            .toList();
+
+    final a = document({
+      'customPlaylists': [
+        playlist('mix', ['a', 'b', 'a']),
+      ],
+    });
+    expect(ids(a), ['a', 'b', 'a']);
+
+    // The other device removes one copy; both converge on one copy left.
+    final b = copyDocument(a);
+    final base = b.materialize();
+    b.capture(
+      {
+        ...base,
+        'customPlaylists': [
+          playlist('mix', ['a', 'b']),
+        ],
+      },
+      base,
+      'b',
+    );
+    a.join(b);
+    b.join(a);
+    expect(ids(a), ['a', 'b']);
+    expect(ids(b), ['a', 'b']);
+
+    // Re-syncing and re-capturing the merged library changes nothing.
+    final before = canonicalSync(a.records);
+    a.join(copyDocument(a));
+    expect(canonicalSync(a.records), before);
+    expect(a.capture(a.materialize(), a.materialize(), 'a'), isFalse);
+  });
+
+  test('an order written without duplicates still reads, and a local '
+      'second copy is captured', () {
+    // The records an older version wrote for [a, b]: one order entry each.
+    final doc = document({
+      'customPlaylists': [
+        playlist('mix', ['a', 'b']),
+      ],
+    });
+    final base = doc.materialize();
+    doc.capture(
+      {
+        ...base,
+        'customPlaylists': [
+          playlist('mix', ['a', 'b', 'a']),
+        ],
+      },
+      base,
+      'a',
+    );
+    final tracks = doc.materialize()['customPlaylists'][0]['list'] as List;
+    expect(tracks.map((e) => e['ytid']), ['a', 'b', 'a']);
+  });
 }
 
 void expectConverges(List<SyncDocument> documents) {
