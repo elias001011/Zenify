@@ -293,7 +293,7 @@
   "syncAutomaticDescription": "With paired devices that are online: at startup, shortly after a change and every 30 minutes.",
   "syncCouldNotStart": "Lokale Synchronisation konnte nicht gestartet werden",
   "syncIsOff": "Turn on local sync to make this device visible to your other Zenify devices on the same network.",
-  "syncVisible": "This device is visible to other Zenify devices on the same network.",
+  "syncVisible": "Dieses Gerät ist für andere Zenify-Geräte im gleichen Netzwerk sichtbar.",
   "syncNotVisible": "Not visible right now. Local sync could not start.",
   "syncScanAgain": "Erneut scannen",
   "syncScanning": "Sucht Geräte in deinem Netzwerk",

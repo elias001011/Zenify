@@ -262,7 +262,9 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      expect(songs, isEmpty);
+      // The partial list is kept for the caller, marked incomplete so
+      // the next open retries, but never cached as the whole playlist.
+      expect(songs, isNotEmpty);
       expect(Hive.box('cache').containsKey('playlistSongsPLpartial1'), isFalse);
     },
     timeout: const Timeout(Duration(seconds: 30)),
@@ -276,7 +278,7 @@ void main() {
     );
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
-    expect(songs, isEmpty);
+    expect(songs, isNotEmpty);
     expect(Hive.box('cache').containsKey('playlistSongsPLstructure1'), isFalse);
   }, timeout: const Timeout(Duration(seconds: 30)));
 

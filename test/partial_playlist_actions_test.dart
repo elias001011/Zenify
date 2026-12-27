@@ -81,6 +81,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(offlinePlaylistService.isPlaylistDownloading('playlist'), isFalse);
     expect(offlinePlaylistService.isPlaylistDownloaded('playlist'), isFalse);
+    // Let the download manager idle timer fire.
+    await tester.pump(const Duration(seconds: 4));
   });
 
   testWidgets('a complete playlist opens the picker without a warning', (
@@ -136,9 +138,17 @@ void main() {
   });
 
   test('a playlist is marked offline when all songs succeed', () async {
+    final firstFile = await File('${directory.path}/first.mp3').create();
+    final secondFile = await File('${directory.path}/second.mp3').create();
+    await firstFile.writeAsBytes([1]);
+    await secondFile.writeAsBytes([1]);
     userOfflineSongs.value = [
-      {'ytid': 'first', 'audioPath': '/first', 'artworkPath': '/first.jpg'},
-      {'ytid': 'second', 'audioPath': '/second', 'artworkPath': '/second.jpg'},
+      {'ytid': 'first', 'audioPath': firstFile.path, 'artworkPath': '/first.jpg'},
+      {
+        'ytid': 'second',
+        'audioPath': secondFile.path,
+        'artworkPath': '/second.jpg',
+      },
     ];
     addTearDown(() {
       userOfflineSongs.value = [];
@@ -170,9 +180,19 @@ void main() {
   });
 
   test('a playlist changed during download is not marked offline', () async {
+    final firstFile = await File('${directory.path}/changed-first.mp3').create();
+    final secondFile = await File(
+      '${directory.path}/changed-second.mp3',
+    ).create();
+    await firstFile.writeAsBytes([1]);
+    await secondFile.writeAsBytes([1]);
     userOfflineSongs.value = [
-      {'ytid': 'first', 'audioPath': '/first', 'artworkPath': '/first.jpg'},
-      {'ytid': 'second', 'audioPath': '/second', 'artworkPath': '/second.jpg'},
+      {'ytid': 'first', 'audioPath': firstFile.path, 'artworkPath': '/first.jpg'},
+      {
+        'ytid': 'second',
+        'audioPath': secondFile.path,
+        'artworkPath': '/second.jpg',
+      },
     ];
     final songs = <Map<String, dynamic>>[
       {'ytid': 'first'},

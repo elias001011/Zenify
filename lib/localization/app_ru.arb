@@ -526,7 +526,7 @@
   "yes": "Да",
   "youtubePlaylistLinkOrId": "YouTube URL или ID плейлиста",
   "seeAll": "Посмотреть все",
-  "enableUpdateChecksDescription": "Разрешить Musify автоматически проверять наличие новых версий на GitHub? Вы всегда можете проверить наличие обновлений вручную в настройках.",
+  "enableUpdateChecksDescription": "Разрешить Zenify автоматически проверять наличие новых версий на GitHub? Вы всегда можете проверить наличие обновлений вручную в настройках.",
   "partialPlaylistWarning": "This playlist could not be fully loaded. Some songs may be missing. Continue anyway?",
   "nothingHereYet": "Здесь пока ничего нет",
   "backupRestoreChoice": "Выберите способ восстановления",

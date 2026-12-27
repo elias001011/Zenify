@@ -282,8 +282,7 @@ class SyncDocument {
         'device': device,
         'deleted': deleted,
         'value': now[key],
-        if (nowOccurrences.containsKey(key))
-          'occurrences': nowOccurrences[key],
+        if (nowOccurrences.containsKey(key)) 'occurrences': nowOccurrences[key],
         if (kind == 'recapMonth') 'epoch': epoch,
         if (_aggregated(kind))
           'generation': deleted || previous?['deleted'] == true

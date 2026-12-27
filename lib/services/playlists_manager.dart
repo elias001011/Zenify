@@ -1710,10 +1710,7 @@ Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
   final cached = await getData('cache', 'playlistSongs$playlistId');
   if (cached is List &&
       (cached.isNotEmpty ||
-          await getData(
-                'cache',
-                'playlistSongs${playlistId}_emptyConfirmed',
-              ) ==
+          await getData('cache', 'playlistSongs${playlistId}_emptyConfirmed') ==
               true)) {
     _partialPlaylistSongIds.remove(playlistId.toString());
     return (songs: cached, isPartial: false);
@@ -1726,7 +1723,11 @@ Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
   // as empty.
   final songList = [];
   try {
-    await _readPlaylistSongs(playlistId, songList, playlistImage: playlistImage);
+    await _readPlaylistSongs(
+      playlistId,
+      songList,
+      playlistImage: playlistImage,
+    );
     _partialPlaylistSongIds.remove(playlistId.toString());
     await _cachePlaylistSongs(playlistId.toString(), songList);
     return (songs: songList, isPartial: false);
