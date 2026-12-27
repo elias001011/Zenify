@@ -919,5 +919,11 @@
   },
   "removeLocalFile": "Remover desta lista",
   "yes": "Sim",
-  "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube"
+  "youtubePlaylistLinkOrId": "Link ou ID da playlist do YouTube",
+  "partialPlaylistWarning": "This playlist could not be fully loaded. Some songs may be missing. Continue anyway?",
+  "backupRestoreChoice": "Choose how to restore",
+  "backupRestoreChoiceDescription": "Replace overwrites your library and settings. Merge adds liked songs, playlists, folders and pins without changing settings. Downloads and local files are not transferred. Playlists with different IDs remain separate, even if they have the same name.",
+  "backupRestoreReplace": "Replace",
+  "backupRestoreMerge": "Merge library",
+  "backupMergedSuccess": "Backup library merged successfully"
 }
