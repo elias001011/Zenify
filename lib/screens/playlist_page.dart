@@ -669,47 +669,61 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
-  void _removeSong(Map song) {
-    final canonicalIndex = _originalPlaylistList.indexWhere(
-      (s) => s is Map && s['ytid'] == song['ytid'],
-    );
+  /// Removes the copy of [song] in the row at [displayIndex] of
+  /// [sourceList]: with duplicates, that occurrence, not the first copy.
+  void _removeSong(Map song, int displayIndex, List sourceList) {
+    final canonical = _originalPlaylistList;
+    bool sameSong(dynamic s) => s is Map && s['ytid'] == song['ytid'];
+    final identicalIndices = [
+      for (var i = 0; i < canonical.length; i++)
+        if (identical(canonical[i], song)) i,
+    ];
+    final int canonicalIndex;
+    if (identicalIndices.length == 1) {
+      canonicalIndex = identicalIndices.single;
+    } else {
+      // The same map listed more than once, or a copy of it: the nth copy
+      // on screen is the nth copy in canonical order.
+      final byIdentity = identicalIndices.isNotEmpty;
+      final matches = byIdentity
+          ? identicalIndices
+          : [
+              for (var i = 0; i < canonical.length; i++)
+                if (sameSong(canonical[i])) i,
+            ];
+      final shown = sourceList
+          .take(displayIndex + 1)
+          .where(byIdentity ? (s) => identical(s, song) : sameSong)
+          .length;
+      canonicalIndex = shown >= 1 && shown <= matches.length
+          ? matches[shown - 1]
+          : -1;
+    }
     if (canonicalIndex == -1) return;
 
-    // Persist in canonical order, never the sorted view order.
+    // Persist in canonical order, never the sorted view order, and capture
+    // the place from the stored songs the removal works on. The undo puts
+    // that occurrence back even when another copy stayed; adding the song
+    // again would be refused as a duplicate.
     final canonicalPlaylist = _storedPlaylist;
-    if (!removeSongFromPlaylist(
-      canonicalPlaylist,
-      song,
-      removeOneAtIndex: canonicalIndex,
-    )) {
+    final place = playlistSongPlaceAt(canonicalPlaylist, canonicalIndex);
+    if (place == null ||
+        place.song['ytid'] != song['ytid'] ||
+        !removeSongFromPlaylist(
+          canonicalPlaylist,
+          song,
+          removeOneAtIndex: canonicalIndex,
+        )) {
       if (mounted) showToast(context, context.l10n!.error);
       return;
     }
-    _updateSongsListOnRemove(canonicalIndex, song);
-  }
-
-  void _updateSongsListOnRemove(int indexToRestore, dynamic songToRemove) {
-    final playlistId = _playlist['ytid'];
-    if (mounted) {
-      showToastWithButton(
-        context,
-        context.l10n!.songRemoved,
-        context.l10n!.undo.toUpperCase(),
-        () {
-          if (!mounted) return;
-          addSongInCustomPlaylist(
-            context,
-            playlistId,
-            songToRemove,
-            indexToInsert: indexToRestore,
-          );
-        },
-      );
-    } else {
-      logger.log(
-        '(_updateSongsListOnRemove): Widget not mounted, cannot show undo toast.',
-      );
-    }
+    if (!mounted) return;
+    showUndoToast(
+      context,
+      context.l10n!.songRemoved,
+      context.l10n!.undo.toUpperCase(),
+      onUndo: () => restoreSongsInPlaylist(_storedPlaylist, [place]),
+    );
   }
 
   String _getSortTypeDisplayText(PlaylistSortType type) {
@@ -802,7 +816,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         true,
         key: ValueKey(song['ytid']),
         onRemove: (isRemovable && !isSearching)
-            ? () => _removeSong(song)
+            ? () => _removeSong(song, index, sourceList)
             : null,
         onPlay: () {
           audioHandler.playPlaylistSong(

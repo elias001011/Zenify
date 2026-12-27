@@ -591,15 +591,8 @@ bool removeSongFromPlaylist(
   int? removeOneAtIndex,
 }) {
   try {
-    final Map current;
-    if (playlist['source'] == 'user-created') {
-      final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
-      if (stored == null) return false;
-      current = stored.playlist;
-    } else {
-      current = playlist;
-    }
-    if (current['list'] == null) return false;
+    final current = _currentPlaylist(playlist);
+    if (current == null || current['list'] == null) return false;
 
     final playlistSongs = List<dynamic>.from(current['list']);
     if (removeOneAtIndex != null) {
@@ -626,20 +619,26 @@ bool removeSongFromPlaylist(
   }
 }
 
-/// Removes [songs] from [playlist] in one write; returns how many went.
+/// [playlist] as stored now, wherever it lives; null when a playlist the
+/// user made is gone. Other playlists are their own stored copy.
+Map? _currentPlaylist(Map playlist) {
+  if (playlist['source'] != 'user-created') return playlist;
+  return _findCustomPlaylist(playlist['ytid']?.toString() ?? '')?.playlist;
+}
+
+/// Removes one occurrence of each of [songs] from [playlist] in one write,
+/// the very map handed over when it is still there, so ticking the second
+/// copy of a song takes that copy and not the first. Returns how many went.
 int removeSongsFromPlaylist(Map playlist, Iterable<Map> songs) {
-  final Map current;
-  if (playlist['source'] == 'user-created') {
-    final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
-    if (stored == null) return 0;
-    current = stored.playlist;
-  } else {
-    current = playlist;
-  }
+  final current = _currentPlaylist(playlist);
+  if (current == null) return 0;
   final remaining = List<dynamic>.from(current['list'] as List? ?? const []);
   var removed = 0;
   for (final song in songs) {
-    final index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+    var index = remaining.indexWhere((s) => identical(s, song));
+    if (index < 0) {
+      index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+    }
     if (index < 0) continue;
     remaining.removeAt(index);
     removed++;
@@ -648,56 +647,93 @@ int removeSongsFromPlaylist(Map playlist, Iterable<Map> songs) {
   return removed;
 }
 
-/// A song taken out of a playlist and the place it had in it.
-typedef RemovedPlaylistSong = ({int index, Map song});
+/// A song taken out of a playlist, the place it had in it, and how many
+/// copies of it the playlist held before the removal, so putting it back
+/// never makes more copies than there were.
+typedef RemovedPlaylistSong = ({int index, Map song, int copies});
 
 /// Where each of [songs] stands in [playlist]'s stored songs, to put them
-/// back with [restoreSongsInPlaylist] after a removal.
+/// back with [restoreSongsInPlaylist] after a removal. One occurrence per
+/// song, the very map handed over when it is still there; with [allCopies],
+/// every occurrence, for a removal that takes every copy.
 List<RemovedPlaylistSong> playlistSongPlaces(
   Map playlist,
-  Iterable<Map> songs,
-) {
-  final Map current;
-  if (playlist['source'] == 'user-created') {
-    final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
-    if (stored == null) return const [];
-    current = stored.playlist;
-  } else {
-    current = playlist;
-  }
+  Iterable<Map> songs, {
+  bool allCopies = false,
+}) {
+  final current = _currentPlaylist(playlist);
+  if (current == null) return const [];
   final remaining = List<dynamic>.from(current['list'] as List? ?? const []);
   final places = List<int>.generate(remaining.length, (i) => i);
+  final copies = <dynamic, int>{};
+  for (final song in remaining) {
+    copies[song['ytid']] = (copies[song['ytid']] ?? 0) + 1;
+  }
   final found = <RemovedPlaylistSong>[];
-  for (final song in songs) {
-    final index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
-    if (index < 0) continue;
-    found.add((index: places[index], song: remaining[index] as Map));
+  void take(int index, dynamic ytid) {
+    found.add((
+      index: places[index],
+      song: remaining[index] as Map,
+      copies: copies[ytid] ?? 0,
+    ));
     remaining.removeAt(index);
     places.removeAt(index);
+  }
+
+  for (final song in songs) {
+    if (allCopies) {
+      var index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+      while (index >= 0) {
+        take(index, song['ytid']);
+        index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+      }
+      continue;
+    }
+    var index = remaining.indexWhere((s) => identical(s, song));
+    if (index < 0) {
+      index = remaining.indexWhere((s) => s['ytid'] == song['ytid']);
+    }
+    if (index >= 0) take(index, song['ytid']);
   }
   return found;
 }
 
-/// Puts [removed] back in [playlist], each where it was, in one write; songs
-/// that are in it again are left alone. Returns how many came back.
+/// The place of the song at [index] in [playlist]'s stored songs, to put
+/// that occurrence back with [restoreSongsInPlaylist] after removing it.
+/// Null when the stored songs have no such place.
+RemovedPlaylistSong? playlistSongPlaceAt(Map playlist, int index) {
+  final current = _currentPlaylist(playlist);
+  final songs = current?['list'] as List? ?? const [];
+  if (index < 0 || index >= songs.length || songs[index] is! Map) return null;
+  final song = songs[index] as Map;
+  return (
+    index: index,
+    song: song,
+    copies: songs.where((s) => s is Map && s['ytid'] == song['ytid']).length,
+  );
+}
+
+/// Puts [removed] back in [playlist], each where it was, in one write.
+/// A copy that is in it again, or never left, counts towards how many
+/// copies there were, so an undo restores the multiplicity it took and
+/// no more. Returns how many came back.
 int restoreSongsInPlaylist(
   Map playlist,
   Iterable<RemovedPlaylistSong> removed,
 ) {
-  final Map current;
-  if (playlist['source'] == 'user-created') {
-    final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
-    if (stored == null) return 0;
-    current = stored.playlist;
-  } else {
-    current = playlist;
-  }
+  final current = _currentPlaylist(playlist);
+  if (current == null) return 0;
   final songs = List<dynamic>.from(current['list'] as List? ?? const []);
-  final present = {for (final song in songs) song['ytid']};
+  final present = <dynamic, int>{};
+  for (final song in songs) {
+    present[song['ytid']] = (present[song['ytid']] ?? 0) + 1;
+  }
   var restored = 0;
   for (final entry in [...removed]..sort((a, b) => a.index - b.index)) {
-    if (!present.add(entry.song['ytid'])) continue;
+    final ytid = entry.song['ytid'];
+    if ((present[ytid] ?? 0) >= entry.copies) continue;
     songs.insert(entry.index.clamp(0, songs.length), entry.song);
+    present[ytid] = (present[ytid] ?? 0) + 1;
     restored++;
   }
   if (restored == 0 || !_storePlaylistSongs(playlist, songs)) return 0;

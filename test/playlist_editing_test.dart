@@ -260,6 +260,146 @@ void main() {
     expect(restoreSongsInPlaylist(snapshot, places), 0);
   });
 
+  test('undoing the dialog removal restores every copy it took', () {
+    // The add-to-playlist dialog toggles a song out: every copy goes, so
+    // the undo has to bring every copy back, each in its place.
+    userPlaylistFolders.value = [
+      {
+        'id': 'folder',
+        'name': 'Folder',
+        'playlists': [
+          playlist('target', ids: ['b', 'x', 'b', 'new']),
+        ],
+      },
+    ];
+    final stored =
+        (userPlaylistFolders.value.single['playlists'] as List).single as Map;
+    List<String> ids() => [
+      for (final song in stored['list'] as List) song['ytid'] as String,
+    ];
+    final held = (stored['list'] as List).first as Map;
+
+    final places = playlistSongPlaces(stored, [held], allCopies: true);
+    expect(places.map((entry) => entry.index), [0, 2]);
+    expect(removeSongFromPlaylist(stored, held), isTrue);
+    expect(ids(), ['x', 'new']);
+
+    expect(restoreSongsInPlaylist(stored, places), 2);
+    expect(ids(), ['b', 'x', 'b', 'new']);
+    expect(restoreSongsInPlaylist(stored, places), 0);
+    expect(ids(), ['b', 'x', 'b', 'new']);
+  });
+
+  test('undoing after one copy came back restores no extra copy', () {
+    final stored = playlist('source', ids: ['b', 'x', 'b']);
+    userCustomPlaylists.value = [stored];
+    List<String> ids() => [
+      for (final song in stored['list'] as List) song['ytid'] as String,
+    ];
+    final held = (stored['list'] as List).first as Map;
+
+    final places = playlistSongPlaces(stored, [held], allCopies: true);
+    expect(removeSongFromPlaylist(stored, held), isTrue);
+    // One copy is put back by hand before the undo is pressed.
+    stored['list'] = [
+      ...(stored['list'] as List),
+      {'ytid': 'b', 'title': 'Track b', 'artist': 'Artist'},
+    ];
+
+    expect(restoreSongsInPlaylist(stored, places), 1);
+    expect(ids(), ['b', 'x', 'b']);
+  });
+
+  test('batch undo works on the stored songs, duplicates included', () {
+    // The page snapshot is stale: a track was added at the front since,
+    // and its copy of the ticked song is not the stored map.
+    final snapshot = playlist('source', ids: ['a', 'b', 'a']);
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['new', 'a', 'b', 'a']),
+    ];
+    List<String> ids() => [
+      for (final song in userCustomPlaylists.value.single['list'] as List)
+        song['ytid'] as String,
+    ];
+    final ticked = (snapshot['list'] as List).first as Map;
+
+    final places = playlistSongPlaces(snapshot, [ticked]);
+    expect(removeSongsFromPlaylist(snapshot, [ticked]), 1);
+    expect(ids(), ['new', 'b', 'a']);
+
+    expect(restoreSongsInPlaylist(snapshot, places), 1);
+    expect(ids(), ['new', 'a', 'b', 'a']);
+  });
+
+  testWidgets('adding a song already in the playlist is still refused', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      localizedApp(
+        Builder(
+          builder: (buildContext) {
+            context = buildContext;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    List<String> ids() => [
+      for (final song in userCustomPlaylists.value.single['list'] as List)
+        song['ytid'] as String,
+    ];
+
+    // Adding saves without awaiting; run it in the real zone and flush,
+    // so the write lands before the boxes close.
+    await tester.runAsync(() async {
+      expect(
+        addSongInCustomPlaylist(context, 'source', {
+          'ytid': 'a',
+          'title': 'Track a again',
+        }),
+        'Song is already in the playlist',
+      );
+      expect(ids(), ['a', 'b', 'c']);
+      expect(
+        addSongInCustomPlaylist(context, 'source', {
+          'ytid': 'd',
+          'title': 'Track d',
+        }),
+        'Song added',
+      );
+      await Hive.box('user').flush();
+    });
+    expect(ids(), ['a', 'b', 'c', 'd']);
+  });
+
+  test('undoing a batch removal restores the copy that was ticked', () {
+    final stored = <String, dynamic>{
+      'ytid': 'source',
+      'title': 'Playlist source',
+      'source': 'user-created',
+      'list': [
+        {'ytid': 'a', 'title': 'Track a first', 'artist': 'Artist'},
+        {'ytid': 'b', 'title': 'Track b', 'artist': 'Artist'},
+        {'ytid': 'a', 'title': 'Track a second', 'artist': 'Artist'},
+      ],
+    };
+    userCustomPlaylists.value = [stored];
+    List<String> titles() => [
+      for (final song in stored['list'] as List) song['title'] as String,
+    ];
+    final ticked = (stored['list'] as List)[2] as Map;
+
+    final places = playlistSongPlaces(stored, [ticked]);
+    expect(removeSongsFromPlaylist(stored, [ticked]), 1);
+    expect(titles(), ['Track a first', 'Track b']);
+
+    expect(restoreSongsInPlaylist(stored, places), 1);
+    expect(titles(), ['Track a first', 'Track b', 'Track a second']);
+    expect(restoreSongsInPlaylist(stored, places), 0);
+    expect(titles(), ['Track a first', 'Track b', 'Track a second']);
+  });
+
   test('reorder preserves the canonical list and latest metadata in root and folder', () async {
     final root = userCustomPlaylists.value.single;
     final songs = root['list'] as List;
@@ -398,26 +538,29 @@ void main() {
     },
   );
 
-  test('a move whose source cannot be saved leaves the songs where they were', () async {
-    final source = userCustomPlaylists.value.single;
-    final songs = source['list'] as List;
-    // Storage cannot encode this playlist, so saving the source fails.
-    userCustomPlaylists.value = [
-      ...userCustomPlaylists.value,
-      {'ytid': 'unwritable', 'bad': Object()},
-    ];
+  test(
+    'a move whose source cannot be saved leaves the songs where they were',
+    () async {
+      final source = userCustomPlaylists.value.single;
+      final songs = source['list'] as List;
+      // Storage cannot encode this playlist, so saving the source fails.
+      userCustomPlaylists.value = [
+        ...userCustomPlaylists.value,
+        {'ytid': 'unwritable', 'bad': Object()},
+      ];
 
-    await expectLater(
-      moveSongsToCustomPlaylist('source', 'target', [songs[1], songs[2]]),
-      throwsA(anything),
-    );
+      await expectLater(
+        moveSongsToCustomPlaylist('source', 'target', [songs[1], songs[2]]),
+        throwsA(anything),
+      );
 
-    expect((source['list'] as List).map((s) => s['ytid']), ['a', 'b', 'c']);
-    final storedFolders = Hive.box('user').get('playlistFolders') as List;
-    final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
-    // It already listed b before the move; only c was added and taken back.
-    expect(targetSongs.map((s) => s['ytid']), ['b']);
-  });
+      expect((source['list'] as List).map((s) => s['ytid']), ['a', 'b', 'c']);
+      final storedFolders = Hive.box('user').get('playlistFolders') as List;
+      final targetSongs = storedFolders.single['playlists'][0]['list'] as List;
+      // It already listed b before the move; only c was added and taken back.
+      expect(targetSongs.map((s) => s['ytid']), ['b']);
+    },
+  );
 
   testWidgets('moving keeps what changed in the source meanwhile', (
     tester,
@@ -493,6 +636,52 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
   }
+
+  testWidgets(
+    'removing the second copy removes that copy and undo restores it',
+    (tester) async {
+      userCustomPlaylists.value = [
+        <String, dynamic>{
+          'ytid': 'source',
+          'title': 'Playlist source',
+          'source': 'user-created',
+          'list': [
+            {'ytid': 'a', 'title': 'Track a first', 'artist': 'Artist'},
+            {'ytid': 'b', 'title': 'Track b', 'artist': 'Artist'},
+            {'ytid': 'a', 'title': 'Track a second', 'artist': 'Artist'},
+          ],
+        },
+      ];
+      List<String> titles() => [
+        for (final song in userCustomPlaylists.value.single['list'] as List)
+          song['title'] as String,
+      ];
+      await mount(tester);
+
+      final bars = tester.widgetList<SongBar>(find.byType(SongBar)).toList();
+      expect(bars, hasLength(3));
+      // The removal and the undo each save without awaiting; run them in
+      // the real zone and flush, so the writes land before the boxes close.
+      await tester.runAsync(() async {
+        bars.last.onRemove!();
+        await Hive.box('user').flush();
+      });
+      await tester.pump();
+      expect(titles(), ['Track a first', 'Track b']);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('UNDO'), findsOneWidget);
+      final undo = tester.widget<SnackBarAction>(find.byType(SnackBarAction));
+      await tester.runAsync(() async {
+        undo.onPressed();
+        await Hive.box('user').flush();
+      });
+      await tester.pump();
+      expect(titles(), ['Track a first', 'Track b', 'Track a second']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+    },
+  );
 
   testWidgets('a failed move rolls back the open playlist page', (
     tester,

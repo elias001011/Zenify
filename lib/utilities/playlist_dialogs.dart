@@ -718,7 +718,9 @@ class _PlaylistItem extends StatelessWidget {
       onTap: () {
         if (held != null) {
           final l10n = context.l10n!;
-          final places = playlistSongPlaces(playlist, [held]);
+          // Taking the song out takes every copy of it, so the undo
+          // captures every copy too.
+          final places = playlistSongPlaces(playlist, [held], allCopies: true);
           if (removeSongFromPlaylist(playlist, held)) {
             showUndoToast(
               context,
