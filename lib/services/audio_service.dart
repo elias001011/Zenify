@@ -5018,6 +5018,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     final loadingEntryId = _loadingEntryId;
     final restoredQueue = restoreQueueOrder(
       originalSongs: _originalQueueList,
+      currentSongs: _queueList,
       currentSong: currentSong,
       unplayedManualSongs: unplayedManualSongs,
       manualSongIds: manualSongIds,
