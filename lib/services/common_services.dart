@@ -188,6 +188,10 @@ Future<String?> _getCachedSongUrl(
   String cacheKey,
   Duration cacheDuration,
 ) async {
+  // The generation this URL belongs to. Invalidating the stream bumps
+  // it, and a verdict reached for the old URL must not be applied to
+  // the fresh one a retry cached meanwhile.
+  final generation = _streamGeneration(songId);
   final cachedUrl = await getData(
     'cache',
     cacheKey,
@@ -197,15 +201,21 @@ Future<String?> _getCachedSongUrl(
   if (cachedUrl is! String || cachedUrl.isEmpty) {
     return null;
   }
+  if (generation != _streamGeneration(songId)) {
+    return null;
+  }
 
   if (_isUrlExpired(cachedUrl)) {
-    await _dropCachedStream(songId, cacheKey);
+    await _dropCachedStreamIfCurrent(songId, cacheKey, cachedUrl, generation);
     return null;
   }
 
   // Load the headers of the client that minted this URL before any check,
   // so the check and playback send the same headers.
-  await _restoreStreamHeaders(songId, cacheKey);
+  await _restoreStreamHeaders(songId, cacheKey, generation);
+  if (generation != _streamGeneration(songId)) {
+    return null;
+  }
 
   final cacheBox = await Hive.openBox('cache');
   final cacheDate = cacheBox.get('${cacheKey}_date') as DateTime?;
@@ -218,16 +228,22 @@ Future<String?> _getCachedSongUrl(
   }
 
   if (await _validateCachedUrl(songId, cachedUrl)) {
-    return cachedUrl;
+    return generation == _streamGeneration(songId) ? cachedUrl : null;
   }
 
-  await _dropCachedStream(songId, cacheKey);
+  await _dropCachedStreamIfCurrent(songId, cacheKey, cachedUrl, generation);
   return null;
 }
 
 /// Restores the headers that belong to a cached URL, e.g. after a restart
-/// where the in-memory client map is empty.
-Future<void> _restoreStreamHeaders(String songId, String cacheKey) async {
+/// where the in-memory client map is empty. Headers of a generation that
+/// was invalidated while they were read are not remembered over the
+/// fresh client's.
+Future<void> _restoreStreamHeaders(
+  String songId,
+  String cacheKey,
+  int generation,
+) async {
   try {
     final cacheBox = await Hive.openBox('cache');
     final stored = cacheBox.get('$cacheKey$_streamHeadersSuffix');
@@ -235,6 +251,7 @@ Future<void> _restoreStreamHeaders(String songId, String cacheKey) async {
 
     final decoded = jsonDecode(stored);
     if (decoded is! Map) return;
+    if (generation != _streamGeneration(songId)) return;
 
     rememberStreamHeaders(songId, {
       for (final entry in decoded.entries) '${entry.key}': '${entry.value}',
@@ -267,6 +284,25 @@ Future<void> _cacheStreamHeaders(String songId, String cacheKey) async {
       stackTrace: stackTrace,
     );
   }
+}
+
+/// Drops [cachedUrl] only while it is still the cached one, in the
+/// generation it was read in. A check that was out while the stream
+/// died and a retry cached a fresh URL must not take the fresh URL,
+/// or its headers, down with the old verdict.
+Future<void> _dropCachedStreamIfCurrent(
+  String songId,
+  String cacheKey,
+  String cachedUrl,
+  int generation,
+) async {
+  if (generation != _streamGeneration(songId)) return;
+  final cacheBox = await Hive.openBox('cache');
+  if (generation != _streamGeneration(songId) ||
+      cacheBox.get(cacheKey) != cachedUrl) {
+    return;
+  }
+  await _dropCachedStream(songId, cacheKey);
 }
 
 /// Drops a cached URL and the headers that belong to it.
