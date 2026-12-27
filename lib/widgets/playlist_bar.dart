@@ -431,7 +431,8 @@ class PlaylistBar extends StatelessWidget {
 
                 return ListView(
                   shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  // The same 16 above the actions as the empty state has.
+                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
                   children: [
                     if (hasLibrary)
                       DialogItem(

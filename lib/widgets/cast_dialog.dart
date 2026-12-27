@@ -111,7 +111,7 @@ class _CastDialogState extends State<_CastDialog> {
           ),
         ],
       ),
-      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
       content: SizedBox(
         width: 420,
         child: ListenableBuilder(
