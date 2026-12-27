@@ -1689,6 +1689,18 @@ Future<List> getSongsFromPlaylist(
   return result.songs;
 }
 
+Future<void> _readPlaylistSongs(
+  dynamic playlistId,
+  List<dynamic> songs, {
+  String? playlistImage,
+}) async {
+  await for (final song in ytClient.playlists.getVideos(playlistId)) {
+    songs.add(
+      returnSongLayout(songs.length, song, playlistImage: playlistImage),
+    );
+  }
+}
+
 Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
   dynamic playlistId, {
   String? playlistImage,
@@ -1714,11 +1726,8 @@ Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
   // as empty.
   final songList = [];
   try {
-    await for (final song in ytClient.playlists.getVideos(playlistId)) {
-      songList.add(
-        returnSongLayout(songList.length, song, playlistImage: playlistImage),
-      );
-    }
+    await _readPlaylistSongs(playlistId, songList, playlistImage: playlistImage);
+    _partialPlaylistSongIds.remove(playlistId.toString());
     await _cachePlaylistSongs(playlistId.toString(), songList);
     return (songs: songList, isPartial: false);
   } catch (e, stackTrace) {
@@ -1755,9 +1764,7 @@ Future updatePlaylistList(BuildContext context, String playlistId) async {
 
   try {
     final songList = [];
-    await for (final song in ytClient.playlists.getVideos(normalizedId)) {
-      songList.add(returnSongLayout(songList.length, song));
-    }
+    await _readPlaylistSongs(normalizedId, songList);
 
     // Only a stream that completed replaces the previous list: a page
     // failing halfway leaves it as it was. The cache follows the new
