@@ -4,6 +4,10 @@ import 'package:collection/collection.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
+/// A value read as a JSON object, or null when it is of another shape:
+/// a cast would throw on the mismatch instead of reading as missing.
+JsonMap? jsonMapOrNull(Object? value) => value is JsonMap ? value : null;
+
 /// Utility for Strings.
 extension StringUtility on String {
   /// Returns null if this string is whitespace.

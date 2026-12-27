@@ -110,9 +110,9 @@ class _InitialData extends InitialData {
                   '',
             ),
             Uri.parse(
-              (e.getJson<List<dynamic>>('icon/thumbnails')?.firstOrNull
-                          as JsonMap?)
-                      ?.getT<String>('url') ??
+              jsonMapOrNull(
+                    e.getJson<List<dynamic>>('icon/thumbnails')?.firstOrNull,
+                  )?.getT<String>('url') ??
                   '',
             ),
           ),

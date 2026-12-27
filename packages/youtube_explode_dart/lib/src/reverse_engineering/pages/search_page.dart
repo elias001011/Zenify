@@ -65,18 +65,18 @@ class _InitialData extends InitialData {
       final sectionContents = root.getJson<List<dynamic>>(
         'contents/twoColumnSearchResultsRenderer/primaryContents/sectionListRenderer/contents',
       );
-      final firstSection = sectionContents?.firstOrNull as JsonMap?;
+      final firstSection = jsonMapOrNull(sectionContents?.firstOrNull);
       return firstSection
           ?.getJson<List<dynamic>>('itemSectionRenderer/contents');
     }
     if (root['onResponseReceivedCommands'] != null) {
       final commands =
           root.getJson<List<dynamic>>('onResponseReceivedCommands');
-      final firstCmd = commands?.firstOrNull as JsonMap?;
+      final firstCmd = jsonMapOrNull(commands?.firstOrNull);
       final continuationItems = firstCmd?.getJson<List<dynamic>>(
         'appendContinuationItemsAction/continuationItems',
       );
-      final firstItem = continuationItems?.firstOrNull as JsonMap?;
+      final firstItem = jsonMapOrNull(continuationItems?.firstOrNull);
       return firstItem?.getJson<List<dynamic>>('itemSectionRenderer/contents');
     }
     return null;
@@ -91,18 +91,19 @@ class _InitialData extends InitialData {
       if (contents == null || contents.length <= 1) {
         return null;
       }
-      return (contents.elementAtSafe(1) as JsonMap?)?.getJson<String>(
+      return jsonMapOrNull(contents.elementAtSafe(1))?.getJson<String>(
         'continuationItemRenderer/continuationEndpoint/continuationCommand/token',
       );
     }
     if (root['onResponseReceivedCommands'] != null) {
       final commands =
           root.getJson<List<dynamic>>('onResponseReceivedCommands');
-      final firstCmd = commands?.firstOrNull as JsonMap?;
+      final firstCmd = jsonMapOrNull(commands?.firstOrNull);
       final continuationItems = firstCmd?.getJson<List<dynamic>>(
         'appendContinuationItemsAction/continuationItems',
       );
-      return (continuationItems?.elementAtSafe(1) as JsonMap?)?.getJson<String>(
+      return jsonMapOrNull(continuationItems?.elementAtSafe(1))
+          ?.getJson<String>(
         'continuationItemRenderer/continuationEndpoint/continuationCommand/token',
       );
     }
@@ -113,7 +114,7 @@ class _InitialData extends InitialData {
   // one malformed item must not take the whole search down with it.
   SearchResult? _parseContentGuarded(dynamic content) {
     try {
-      return _parseContent(content as JsonMap?);
+      return _parseContent(jsonMapOrNull(content));
     } catch (e) {
       _logger.warning('Skipping unparsable search item: $e');
       return null;

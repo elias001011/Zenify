@@ -140,6 +140,52 @@ void main() {
     expect(page.searchContent, isEmpty);
   });
 
+  test('search sections that are not maps read as missing', () {
+    Map<String, dynamic> pageWith(List<dynamic> sections) => {
+      'contents': {
+        'twoColumnSearchResultsRenderer': {
+          'primaryContents': {
+            'sectionListRenderer': {'contents': sections},
+          },
+        },
+      },
+    };
+
+    final junkFirst = SearchPage.parse(
+      _htmlPage(pageWith(['junk', 42])),
+      'song',
+    );
+    expect(junkFirst.searchContent, isEmpty);
+    // ignore: invalid_use_of_internal_member
+    expect(junkFirst.initialData.continuationToken, isNull);
+
+    final junkCommand = SearchPage.parse(
+      _htmlPage({
+        'onResponseReceivedCommands': ['junk'],
+      }),
+      'song',
+    );
+    expect(junkCommand.searchContent, isEmpty);
+    // ignore: invalid_use_of_internal_member
+    expect(junkCommand.initialData.continuationToken, isNull);
+
+    final junkItems = SearchPage.parse(
+      _htmlPage({
+        'onResponseReceivedCommands': [
+          {
+            'appendContinuationItemsAction': {
+              'continuationItems': ['junk', 42],
+            },
+          },
+        ],
+      }),
+      'song',
+    );
+    expect(junkItems.searchContent, isEmpty);
+    // ignore: invalid_use_of_internal_member
+    expect(junkItems.initialData.continuationToken, isNull);
+  });
+
   test('channel about metadata of the wrong type does not break the page', () {
     final page = ChannelAboutPage.parse(
       _htmlPage({
@@ -192,6 +238,57 @@ void main() {
     expect(page.avatar, isEmpty);
     expect(page.channelLinks, hasLength(1));
     expect(page.channelLinks.single.title, 'Blog');
+  });
+
+  test('a channel link icon that is not a map reads as no icon', () {
+    final page = ChannelAboutPage.parse(
+      _htmlPage({
+        'contents': {
+          'twoColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'itemSectionRenderer': {
+                            'contents': [
+                              {
+                                'channelAboutFullMetadataRenderer': {
+                                  'primaryLinks': [
+                                    {
+                                      'title': {'simpleText': 'Site'},
+                                      'navigationEndpoint': {
+                                        'urlEndpoint': {
+                                          'url': 'https://example.com',
+                                        },
+                                      },
+                                      'icon': {
+                                        'thumbnails': ['junk'],
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(page.channelLinks, hasLength(1));
+    expect(page.channelLinks.single.title, 'Site');
+    // ignore: deprecated_member_use
+    expect(page.channelLinks.single.icon.toString(), isEmpty);
   });
 
   test('a channel page with no banner thumbnails has no banner', () {
