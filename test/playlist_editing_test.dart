@@ -72,6 +72,119 @@ void main() {
     ]);
   });
 
+  test('single removal keeps tracks added since the page opened', () async {
+    final snapshot = playlist('source');
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'b', 'c', 'new']),
+    ];
+
+    expect(removeSongFromPlaylist(snapshot, snapshot['list'][0]), isTrue);
+    await Hive.box('user').flush();
+    final stored = (Hive.box('user').get('customPlaylists') as List).single;
+    expect((stored['list'] as List).map((song) => song['ytid']), [
+      'b',
+      'c',
+      'new',
+    ]);
+    expect((snapshot['list'] as List).map((song) => song['ytid']), [
+      'b',
+      'c',
+      'new',
+    ]);
+  });
+
+  test('single removal takes every copy, in a folder too', () {
+    final snapshot = playlist('target', ids: ['b', 'x', 'b']);
+    userPlaylistFolders.value = [
+      {
+        'id': 'folder',
+        'name': 'Folder',
+        'playlists': [
+          playlist('target', ids: ['b', 'x', 'b', 'new']),
+        ],
+      },
+    ];
+
+    expect(removeSongFromPlaylist(snapshot, {'ytid': 'b'}), isTrue);
+    final stored =
+        (userPlaylistFolders.value.single['playlists'] as List).single;
+    expect((stored['list'] as List).map((song) => song['ytid']), ['x', 'new']);
+  });
+
+  test('removing one occurrence checks the index on the stored list', () {
+    final snapshot = playlist('source', ids: ['a', 'b', 'a']);
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['a', 'b', 'a', 'new']),
+    ];
+
+    // Only the second copy goes; the track added meanwhile stays.
+    expect(
+      removeSongFromPlaylist(snapshot, {'ytid': 'a'}, removeOneAtIndex: 2),
+      isTrue,
+    );
+    expect(
+      (userCustomPlaylists.value.single['list'] as List).map(
+        (song) => song['ytid'],
+      ),
+      ['a', 'b', 'new'],
+    );
+
+    // A track inserted at the front meanwhile shifts every index: the
+    // stale index no longer holds the song, so nothing is removed.
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['new', 'a', 'b']),
+    ];
+    expect(
+      removeSongFromPlaylist(snapshot, {'ytid': 'a'}, removeOneAtIndex: 0),
+      isFalse,
+    );
+    expect(
+      removeSongFromPlaylist(snapshot, {'ytid': 'b'}, removeOneAtIndex: 9),
+      isFalse,
+    );
+    expect(
+      (userCustomPlaylists.value.single['list'] as List).map(
+        (song) => song['ytid'],
+      ),
+      ['new', 'a', 'b'],
+    );
+  });
+
+  test('removing from a playlist that is gone changes nothing', () {
+    final snapshot = playlist('ghost');
+
+    expect(removeSongFromPlaylist(snapshot, snapshot['list'][0]), isFalse);
+    expect((snapshot['list'] as List).map((song) => song['ytid']), [
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(
+      (userCustomPlaylists.value.single['list'] as List).map(
+        (song) => song['ytid'],
+      ),
+      ['a', 'b', 'c'],
+    );
+  });
+
+  test('undoing a single removal restores the stored place', () {
+    final snapshot = playlist('source');
+    userCustomPlaylists.value = [
+      playlist('source', ids: ['new', 'a', 'b', 'c']),
+    ];
+
+    final places = playlistSongPlaces(snapshot, [snapshot['list'][0]]);
+    expect(places.single.index, 1);
+    expect(removeSongFromPlaylist(snapshot, {'ytid': 'a'}), isTrue);
+    expect(restoreSongsInPlaylist(snapshot, places), 1);
+    expect(
+      (userCustomPlaylists.value.single['list'] as List).map(
+        (song) => song['ytid'],
+      ),
+      ['new', 'a', 'b', 'c'],
+    );
+  });
+
   testWidgets('moving to a folder keeps songs added after the download', (
     tester,
   ) async {

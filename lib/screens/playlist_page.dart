@@ -682,6 +682,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       song,
       removeOneAtIndex: canonicalIndex,
     )) {
+      if (mounted) showToast(context, context.l10n!.error);
       return;
     }
     _updateSongsListOnRemove(canonicalIndex, song);

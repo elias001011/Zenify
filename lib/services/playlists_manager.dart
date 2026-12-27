@@ -581,17 +581,31 @@ bool reorderCustomPlaylist(String playlistId, List<dynamic> orderedSongs) {
   return true;
 }
 
+/// Removes [songToRemove] from [playlist] as stored, keeping tracks added
+/// since the caller's copy was taken. With [removeOneAtIndex], only that
+/// occurrence goes, and only if it still holds the song; without it, every
+/// copy goes.
 bool removeSongFromPlaylist(
   Map playlist,
   Map songToRemove, {
   int? removeOneAtIndex,
 }) {
   try {
-    if (playlist['list'] == null) return false;
+    final Map current;
+    if (playlist['source'] == 'user-created') {
+      final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
+      if (stored == null) return false;
+      current = stored.playlist;
+    } else {
+      current = playlist;
+    }
+    if (current['list'] == null) return false;
 
-    final playlistSongs = List<dynamic>.from(playlist['list']);
+    final playlistSongs = List<dynamic>.from(current['list']);
     if (removeOneAtIndex != null) {
-      if (removeOneAtIndex < 0 || removeOneAtIndex >= playlistSongs.length) {
+      if (removeOneAtIndex < 0 ||
+          removeOneAtIndex >= playlistSongs.length ||
+          playlistSongs[removeOneAtIndex]['ytid'] != songToRemove['ytid']) {
         return false;
       }
       playlistSongs.removeAt(removeOneAtIndex);
@@ -637,13 +651,21 @@ int removeSongsFromPlaylist(Map playlist, Iterable<Map> songs) {
 /// A song taken out of a playlist and the place it had in it.
 typedef RemovedPlaylistSong = ({int index, Map song});
 
-/// Where each of [songs] stands in [playlist]'s songs, to put them back with
-/// [restoreSongsInPlaylist] after [removeSongsFromPlaylist].
+/// Where each of [songs] stands in [playlist]'s stored songs, to put them
+/// back with [restoreSongsInPlaylist] after a removal.
 List<RemovedPlaylistSong> playlistSongPlaces(
   Map playlist,
   Iterable<Map> songs,
 ) {
-  final remaining = List<dynamic>.from(playlist['list'] as List? ?? const []);
+  final Map current;
+  if (playlist['source'] == 'user-created') {
+    final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
+    if (stored == null) return const [];
+    current = stored.playlist;
+  } else {
+    current = playlist;
+  }
+  final remaining = List<dynamic>.from(current['list'] as List? ?? const []);
   final places = List<int>.generate(remaining.length, (i) => i);
   final found = <RemovedPlaylistSong>[];
   for (final song in songs) {
