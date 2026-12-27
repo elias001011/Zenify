@@ -763,6 +763,53 @@ void main() {
     await server.setEnabled(false);
   });
 
+  test('an incoming merge is refused while an interrupted restore is '
+      'unreconciled', () async {
+    await Hive.box('user').put('likedSongs', [song('keep')]);
+    await LibraryMergeService.exportLibrary();
+    await Hive.box('userNoBackup').put('localSyncPendingRestoreV2', true);
+    await Hive.box('userNoBackup').flush();
+
+    final reply = await secure('merge', {
+      'categories': ['favourites'],
+      'library': payload(
+        document({
+          'likedSongs': [song('remote')],
+        }),
+        categories: {SyncCategory.favourites},
+      ),
+    });
+
+    expect(reply.status, 503);
+    expect(reply.body['error'], 'sync_off');
+    expect((Hive.box('user').get('likedSongs') as List).single['ytid'], 'keep');
+    expect(
+      Hive.box('userNoBackup').containsKey('localSyncPendingRestoreV2'),
+      isTrue,
+    );
+  });
+
+  test(
+    'opening the sync page during a restore does not restart sync',
+    () async {
+      // No paired device: the automatic tick must not go discovering.
+      server.pairedDevices.value = const [];
+      await server.setEnabled(true);
+      await server.setAutomatic(true);
+      expect(server.serverPort, isNotNull);
+
+      await server.pauseForStorageRestore();
+      await server.pageOpened();
+      expect(server.serverPort, isNull);
+
+      await server.resumeAfterStorageRestore(storageChanged: false);
+      expect(server.serverPort, isNotNull);
+      await server.pageClosed();
+      await server.setAutomatic(false);
+      await server.setEnabled(false);
+    },
+  );
+
   test('turning sync on starts one sync, not two', () async {
     await server.dispose();
     await Hive.box('settings').put('localSyncEnabled', false);

@@ -34,6 +34,7 @@ import 'package:musify/constants/app_constants.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/lan_multicast_lock.dart';
 import 'package:musify/services/library_merge_service.dart';
+import 'package:musify/services/local_sync/restore_guard.dart';
 import 'package:musify/services/local_sync/sync_data.dart';
 import 'package:musify/services/local_sync/sync_pairing.dart';
 import 'package:musify/services/local_sync/sync_security.dart';
@@ -336,6 +337,10 @@ class LocalSyncService {
         stackTrace: stackTrace,
       );
     }
+    // After the merge journal, so a baseline it restored is forgotten too.
+    // Unlike the journal, failing here leaves sync stopped: nothing starts
+    // while the marker is pending, and export/merge refuse as well.
+    await _reconcileInterruptedRestore();
     _loadPairedDevices();
 
     // Turned off, local sync leaves nothing running: no server, no timer and
@@ -363,11 +368,31 @@ class LocalSyncService {
   @visibleForTesting
   void debugSetRestoreStartedAt(DateTime? value) => _restoreStartedAt = value;
 
+  /// Retried where the user asks for sync, so a marker that startup could
+  /// not reconcile does not need a restart once storage works again.
+  Future<void> _reconcileInterruptedRestore() async {
+    try {
+      await LibraryMergeService.recoverInterruptedRestore();
+    } catch (e, stackTrace) {
+      logger.log(
+        'Local sync could not reconcile an interrupted restore',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   bool get _backgroundWanted =>
-      localSyncEnabled.value && localSyncAutomatic.value;
+      localSyncEnabled.value &&
+      localSyncAutomatic.value &&
+      !_storageRestoreInProgress &&
+      !storageRestorePending;
 
   bool get _serverWanted =>
-      localSyncEnabled.value && (localSyncAutomatic.value || _pageHolds > 0);
+      localSyncEnabled.value &&
+      (localSyncAutomatic.value || _pageHolds > 0) &&
+      !_storageRestoreInProgress &&
+      !storageRestorePending;
 
   bool get _busy =>
       _activeTransfers > 0 ||
@@ -378,6 +403,7 @@ class LocalSyncService {
   /// The Local Sync page is open: its server runs even with automatic sync off.
   Future<void> pageOpened() async {
     _pageHolds++;
+    await _reconcileInterruptedRestore();
     await _settleServer();
   }
 
@@ -422,7 +448,11 @@ class LocalSyncService {
   /// Manual mode keeps the server only while the page is open, so a tick must
   /// not start one the page did not ask for, and must not sync on its own.
   Future<void> _tick() async {
-    if (!localSyncEnabled.value || _storageRestoreInProgress) return;
+    if (!localSyncEnabled.value ||
+        _storageRestoreInProgress ||
+        storageRestorePending) {
+      return;
+    }
     if (_serverWanted && _httpServer == null) {
       try {
         await startServer();
@@ -477,14 +507,24 @@ class LocalSyncService {
     await stopServer();
     await Future.wait(_outbound.values.toList());
     await LibraryMergeService.awaitIdle();
+    // An orphan marker from an earlier crash is reconciled now, so a
+    // cancelled picker afterwards leaves sync as it was. Failing here does
+    // not block the restore itself: its own marker and resume still guard.
+    await _reconcileInterruptedRestore();
   }
 
   /// [storageChanged] is false when the restore was cancelled or rolled back:
-  /// the library is as it was, so the baseline still describes it.
+  /// the library is as it was, so the baseline still describes it. Only a
+  /// changed restore forgets the baseline and consumes the marker here; an
+  /// unchanged one already cleared its own marker, and an orphan marker is
+  /// not this attempt's to clear.
   Future<void> resumeAfterStorageRestore({bool storageChanged = true}) async {
     try {
       reloadSettingsFromStorage();
       if (storageChanged) await LibraryMergeService.forgetBaseline();
+      // Only now may the server and background work want to run again; a
+      // marker that is still pending keeps both stopped.
+      _restoreStartedAt = null;
       if (_backgroundWanted) {
         await _startBackgroundWork();
       } else {
@@ -516,6 +556,12 @@ class LocalSyncService {
       await stopServer();
       return true;
     }
+    await _reconcileInterruptedRestore();
+    if (storageRestorePending) {
+      // The choice stays recorded, so startup reconciles and starts sync;
+      // until then nothing runs against the old baseline.
+      return false;
+    }
     if (_serverWanted) {
       try {
         await startServer();
@@ -538,10 +584,13 @@ class LocalSyncService {
     localSyncAutomatic.value = enabled;
     if (!localSyncEnabled.value) return;
     if (enabled) {
+      await _reconcileInterruptedRestore();
       _clearBackoff();
       await _settleServer();
-      await _startBackgroundWork();
-      unawaited(_tick());
+      if (_backgroundWanted) {
+        await _startBackgroundWork();
+        unawaited(_tick());
+      }
     } else {
       await _stopBackgroundWork();
       await _settleServer();
@@ -1236,7 +1285,9 @@ class LocalSyncService {
       if (library['schemaVersion'] != syncSchemaVersion) {
         return (426, {'error': 'upgrade_required'});
       }
-      if (_httpServer == null) return (503, {'error': 'sync_off'});
+      if (_httpServer == null || storageRestorePending) {
+        return (503, {'error': 'sync_off'});
+      }
       final result = await LibraryMergeService.mergeLibrary(
         Map<String, dynamic>.from(library),
         categories: categories,
@@ -1456,7 +1507,7 @@ class LocalSyncService {
 
     var pairing = false;
     try {
-      if (_httpServer == null) {
+      if (_httpServer == null || storageRestorePending) {
         throw const _LocalSyncException(LocalSyncError.notRunning);
       }
 
@@ -1580,7 +1631,11 @@ class LocalSyncService {
   /// Resuming fires on every desktop window focus, so it syncs at most every
   /// 10 minutes, and not at all while local sync is off or a restore is open.
   Future<void> syncOnResume() async {
-    if (!localSyncEnabled.value || _storageRestoreInProgress) return;
+    if (!localSyncEnabled.value ||
+        _storageRestoreInProgress ||
+        storageRestorePending) {
+      return;
+    }
     final last = _lastResumeSync;
     if (last != null &&
         DateTime.now().difference(last) < const Duration(minutes: 10)) {
