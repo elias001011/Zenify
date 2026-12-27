@@ -424,11 +424,21 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           (position, bufferedPosition, duration) =>
               _castPositionData ??
               PositionData(
-                _resumePosition == null ? position : _displayedResumePosition,
-                bufferedPosition,
-                _displayedDuration(duration),
-                wholeSongPosition:
-                    _resumePosition ?? _wholeSongPosition(position),
+                // A song that failed to load waits for Play at its saved
+                // spot or its start: the player still reports where the
+                // song before it stopped, which is not this song's place.
+                _resumePosition != null
+                    ? _displayedResumePosition
+                    : _reloadOnPlay
+                    ? Duration.zero
+                    : position,
+                _reloadOnPlay ? wholeSongPosition : bufferedPosition,
+                _reloadOnPlay
+                    ? mediaItem.valueOrNull?.duration ?? Duration.zero
+                    : _displayedDuration(duration),
+                wholeSongPosition: _reloadOnPlay || _resumePosition != null
+                    ? wholeSongPosition
+                    : _wholeSongPosition(position),
                 wholeSongDuration: wholeSongDuration,
               ),
         ),
@@ -530,9 +540,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// player's position otherwise.
   Duration get _position =>
       CastManager.activeSession?.position.value ??
-      (_resumePosition == null
-          ? audioPlayer.position
-          : _displayedResumePosition);
+      (_resumePosition != null
+          ? _displayedResumePosition
+          : _reloadOnPlay
+          ? Duration.zero
+          : audioPlayer.position);
 
   PositionData? get _castPositionData {
     final cast = CastManager.activeSession;
@@ -550,7 +562,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// shows 1:00 there, and the player reports the same while it plays
   /// the second clip.
   Duration get wholeSongPosition =>
-      _resumePosition ?? _wholeSongPosition(audioPlayer.position);
+      _resumePosition ??
+      (_reloadOnPlay
+          ? Duration.zero
+          : _wholeSongPosition(audioPlayer.position));
 
   /// The whole song's length, for a receiver reporting back to its
   /// controller: the player only knows the current SponsorBlock clip's
@@ -654,8 +669,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _castPositionData ??
       PositionData(
         _position,
-        audioPlayer.bufferedPosition,
-        _displayedDuration(audioPlayer.duration),
+        _reloadOnPlay ? wholeSongPosition : audioPlayer.bufferedPosition,
+        _reloadOnPlay
+            ? mediaItem.valueOrNull?.duration ?? Duration.zero
+            : _displayedDuration(audioPlayer.duration),
         wholeSongPosition: wholeSongPosition,
         wholeSongDuration: wholeSongDuration,
       );
@@ -1808,9 +1825,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // behind the song.
       final currentPosition = systemPosition;
       final playerProcessingState = audioPlayer.processingState;
+      // A song that failed to load is stopped in the player and waits for
+      // Play to try it again. Publishing that as idle closes the media
+      // session and leaves the notification frozen on whatever it last
+      // showed (playing, at the end of the song before it) while the app
+      // shows the failed song paused at its start: it is paused, ready
+      // for Play, at the spot Play will start from.
+      final failedWaitingForPlay =
+          _reloadOnPlay && cast == null && !_playsRadio;
       final isPlaying =
           cast?.isPlaying ??
-          ((audioPlayer.playing || _playsWhenLoaded) &&
+          (!failedWaitingForPlay &&
+              (audioPlayer.playing || _playsWhenLoaded) &&
               playerProcessingState != ProcessingState.completed);
       final currentState = playbackState.valueOrNull;
       // Idle closes the media session and the notification, and only a pause
@@ -1824,12 +1850,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           cast?.processingState ??
           (reloading
               ? AudioProcessingState.loading
+              : failedWaitingForPlay &&
+                    playerProcessingState == ProcessingState.idle
+              ? AudioProcessingState.ready
               : _processingStateMap[playerProcessingState]) ??
           AudioProcessingState.idle;
       final bufferedPosition =
           cast?.position.value ??
-          _resumePosition ??
-          _wholeSongPosition(audioPlayer.bufferedPosition);
+          (failedWaitingForPlay
+              ? currentPosition
+              : _resumePosition ??
+                    _wholeSongPosition(audioPlayer.bufferedPosition));
       final speed = cast?.playbackSpeed ?? audioPlayer.speed;
 
       final shouldEmitProgressTick =
@@ -2969,15 +3000,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         });
       }
 
+      // The controls and the position are the load's own: a load that
+      // lands paused shows Play, not Pause, and a song loading from its
+      // saved spot does not flash the start (or the end of the song
+      // before it) in the notification while it loads.
+      final entryId = mediaId ?? song?['queueEntryId']?.toString();
       playbackState.add(
         PlaybackState(
-          controls: [
-            MediaControl.skipToPrevious,
-            MediaControl.pause,
-            MediaControl.skipToNext,
-            ..._customControls(),
-            MediaControl.stop,
-          ],
+          controls: _controls(_queuePlayWhenReady),
           systemActions: const {
             MediaAction.seek,
             MediaAction.seekForward,
@@ -2987,7 +3017,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           repeatMode: repeatNotifier.value,
           shuffleMode: _shuffleMode,
           processingState: AudioProcessingState.loading,
-          playing: _playsWhenLoaded,
+          playing: _queuePlayWhenReady,
+          updatePosition: entryId != null && entryId == _resumeEntryId
+              ? _resumePosition ?? Duration.zero
+              : Duration.zero,
           speed: audioPlayer.speed,
           queueIndex:
               queueIndex ?? (_hasCurrentQueueIndex ? _currentQueueIndex : null),
@@ -3171,6 +3204,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       }),
     );
     _updatePlaybackState();
+    // The bar follows the same spot: stopping the player moves no
+    // position stream of its own on every platform.
+    _resumeSeeks.add(null);
   }
 
   void _preloadUpcomingSongs() {
@@ -3482,6 +3518,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           return;
         }
       }
+      if (audioPlayer.processingState == ProcessingState.completed) {
+        // Play at the end of the song (the notification's and the mini
+        // player's Play, where the full player offers replay instead):
+        // the player still says it is playing and play() alone starts
+        // nothing, so the song goes back to its start first, as replay
+        // does, and only then plays. A pause meanwhile wins.
+        await _repeatCurrentSong();
+        if (!isCurrentPlaybackRequest(request) || !_queuePlayWhenReady) {
+          return;
+        }
+      }
       // Do NOT await play(): its future only completes when playback pauses/
       // stops/finishes (just_audio semantics), which would defer the resume
       // below until the song ended - losing the whole session.
@@ -3682,7 +3729,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     } catch (e, stackTrace) {
       logger.log('Error in stop()', error: e, stackTrace: stackTrace);
     }
-    if (transition == _songTransitionCounter) await super.stop();
+    if (transition == _songTransitionCounter) {
+      // super.stop() only flips the last published state to idle, keeping
+      // its playing flag and controls: publish the stopped player first,
+      // so what closes the session is paused, with a Play control.
+      _updatePlaybackState(force: true);
+      await super.stop();
+    }
   }
 
   /// Returns unplayed manually added songs after the current queue index.
@@ -4707,12 +4760,19 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           await pause();
         }
       } else if (_continuesQueue && _currentLoadingIndex == -1) {
-        // At end of queue with auto-play enabled - trigger background fetch
+        // At end of queue with auto-play enabled - trigger background fetch.
+        // Offline (or with nothing picked) that fetch adds nothing, and
+        // the song stays completed: publish that end state either way,
+        // so the notification does not keep extrapolating a playing
+        // song the app already shows finished.
         unawaited(_backgroundAddSongsToQueue());
+        _updatePlaybackState(force: true);
       } else {
         if (audioPlayer.processingState != ProcessingState.completed &&
             !CastManager.hasActiveSession) {
           await _stop();
+        } else {
+          _updatePlaybackState(force: true);
         }
       }
 

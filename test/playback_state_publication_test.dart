@@ -1,0 +1,286 @@
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:musify/main.dart' show audioHandler;
+import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/settings_manager.dart';
+
+import 'support/app_harness.dart';
+
+/// A player that plays nothing: the test ends songs, refuses loads, holds
+/// a load open and reads back what the handler asked for and published.
+/// What the handler publishes is what the notification shows; the app
+/// reads the same state, so the two only diverge when a terminal state
+/// is published wrong (or not at all).
+class _Platform extends JustAudioPlatform {
+  _Player? current;
+  final log = <String>[];
+  int failNextLoads = 0;
+  bool holdNextLoad = false;
+  Completer<void>? heldLoad;
+  static const length = Duration(seconds: 309);
+
+  @override
+  Future<AudioPlayerPlatform> init(InitRequest request) async =>
+      current = _Player(this, request.id);
+
+  @override
+  Future<DisposePlayerResponse> disposePlayer(
+    DisposePlayerRequest request,
+  ) async => DisposePlayerResponse();
+
+  void emit(Duration position, ProcessingStateMessage state) =>
+      current!.emit(position, state);
+}
+
+class _Player extends AudioPlayerPlatform {
+  _Player(this.platform, super.id);
+
+  final _Platform platform;
+  final _events = StreamController<PlaybackEventMessage>.broadcast();
+  Completer<void>? _playing;
+
+  @override
+  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
+
+  void emit(Duration position, ProcessingStateMessage state) {
+    _events.add(
+      PlaybackEventMessage(
+        processingState: state,
+        updateTime: DateTime.now(),
+        updatePosition: position,
+        bufferedPosition: _Platform.length,
+        duration: _Platform.length,
+        icyMetadata: null,
+        currentIndex: 0,
+        androidAudioSessionId: null,
+      ),
+    );
+  }
+
+  @override
+  Future<LoadResponse> load(LoadRequest request) async {
+    platform.log.add('load');
+    if (platform.holdNextLoad) {
+      platform.holdNextLoad = false;
+      emit(Duration.zero, ProcessingStateMessage.loading);
+      await (platform.heldLoad = Completer<void>()).future;
+    }
+    if (platform.failNextLoads > 0) {
+      platform.failNextLoads--;
+      emit(Duration.zero, ProcessingStateMessage.idle);
+      throw PlatformException(code: '0', message: 'Source error');
+    }
+    emit(
+      request.initialPosition ?? Duration.zero,
+      ProcessingStateMessage.ready,
+    );
+    return LoadResponse(duration: _Platform.length);
+  }
+
+  @override
+  Future<PlayResponse> play(PlayRequest request) async {
+    platform.log.add('play');
+    _playing = Completer<void>();
+    await _playing!.future;
+    return PlayResponse();
+  }
+
+  @override
+  Future<PauseResponse> pause(PauseRequest request) async {
+    platform.log.add('pause');
+    if (_playing case final pending? when !pending.isCompleted) {
+      pending.complete();
+    }
+    return PauseResponse();
+  }
+
+  @override
+  Future<SeekResponse> seek(SeekRequest request) async {
+    platform.log.add('seek:${request.position?.inSeconds}');
+    emit(request.position ?? Duration.zero, ProcessingStateMessage.ready);
+    return SeekResponse();
+  }
+
+  @override
+  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async =>
+      SetVolumeResponse();
+
+  @override
+  Future<SetSpeedResponse> setSpeed(SetSpeedRequest request) async =>
+      SetSpeedResponse();
+
+  @override
+  Future<SetLoopModeResponse> setLoopMode(SetLoopModeRequest request) async =>
+      SetLoopModeResponse();
+
+  @override
+  Future<SetShuffleModeResponse> setShuffleMode(
+    SetShuffleModeRequest request,
+  ) async => SetShuffleModeResponse();
+
+  @override
+  Future<DisposeResponse> dispose(DisposeRequest request) async {
+    if (_playing case final pending? when !pending.isCompleted) {
+      pending.complete();
+    }
+    return DisposeResponse();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  useAppSettings(inMemory: true);
+
+  late _Platform platform;
+  late MusifyAudioHandler handler;
+  late JustAudioPlatform previousPlatform;
+
+  Future<void> settle() => pumpEventQueue(times: 100);
+
+  setUp(() async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    previousPlatform = JustAudioPlatform.instance;
+    JustAudioPlatform.instance = platform = _Platform();
+    songFadeSeconds.value = 0;
+    repeatNotifier.value = AudioServiceRepeatMode.none;
+    shuffleNotifier.value = false;
+    // Offline, as in the report: a downloaded song plays from its file
+    // and a song without one cannot load at all.
+    offlineMode.value = true;
+    playNextSongAutomatically.value = true;
+    wrappedEnabled.value = false;
+    sponsorBlockSupport.value = false;
+    await Hive.box('userNoBackup').clear();
+    audioHandler = handler = MusifyAudioHandler();
+    await handler.audioPlayer.setSpeed(0.001);
+  });
+
+  tearDown(() async {
+    if (platform.heldLoad case final held? when !held.isCompleted) {
+      held.complete();
+    }
+    await handler.stop();
+    await handler.audioPlayer.dispose();
+    JustAudioPlatform.instance = previousPlatform;
+  });
+
+  Future<void> start(List<Map> songs) async {
+    await handler.addPlaylistToQueue(songs);
+    for (final song in handler.browserQueue) {
+      song['audioPath'] = 'pubspec.yaml';
+    }
+    await handler.skipToSong(0);
+    await settle();
+    expect(handler.audioPlayer.playing, isTrue);
+  }
+
+  Map song(String id, String title, int duration) => {
+    'ytid': id,
+    'title': title,
+    'artist': 'Artist',
+    'duration': duration,
+  };
+
+  test('Play at the end of the queue plays the song again', () async {
+    await start([song('aaa', 'Glory Box', 309)]);
+    platform.emit(_Platform.length, ProcessingStateMessage.completed);
+    await settle();
+
+    // The end of the queue, offline: finished, paused, at the end, with
+    // a Play control, in the app and the notification alike.
+    var state = handler.playbackState.value;
+    expect(state.playing, isFalse);
+    expect(state.processingState, AudioProcessingState.completed);
+    expect(state.updatePosition, _Platform.length);
+    expect(state.controls, contains(MediaControl.play));
+
+    // The player still says it is playing, so play() alone started
+    // nothing: the notification's Play was dead at the end of a song.
+    // Going back to the start is what revives it (the player's playing
+    // flag never dropped, so no new platform play request follows).
+    platform.log.clear();
+    await handler.play();
+    await settle();
+    expect(platform.log, contains('seek:0'));
+    state = handler.playbackState.value;
+    expect(state.playing, isTrue);
+    expect(state.processingState, AudioProcessingState.ready);
+    expect(state.updatePosition, lessThan(const Duration(seconds: 1)));
+    expect(state.controls, contains(MediaControl.pause));
+  });
+
+  test(
+    'a refused reload of the same song stays paused in the session',
+    () async {
+      repeatNotifier.value = AudioServiceRepeatMode.all;
+      await start([song('aaa', 'Glory Box', 309)]);
+      platform
+        ..failNextLoads = 99
+        ..emit(_Platform.length, ProcessingStateMessage.completed);
+      await settle();
+
+      // The app shows the song paused at its start, waiting for Play.
+      // Publishing that as idle closed the media session and left the
+      // notification frozen playing at 5:09/5:09.
+      final state = handler.playbackState.value;
+      expect(handler.mediaItem.value?.title, 'Glory Box');
+      expect(state.playing, isFalse);
+      expect(state.processingState, AudioProcessingState.ready);
+      expect(state.updatePosition, Duration.zero);
+      expect(state.controls, contains(MediaControl.play));
+      expect(handler.currentPositionData.position, Duration.zero);
+      expect(handler.currentPositionData.duration, _Platform.length);
+    },
+  );
+
+  test(
+    'a next song that cannot load offline publishes its own start',
+    () async {
+      await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+      handler.browserQueue[1].remove('audioPath');
+      platform.emit(_Platform.length, ProcessingStateMessage.completed);
+      await settle();
+
+      // Not idle (which closes the session) and not the previous song's
+      // end position against this song's duration.
+      final state = handler.playbackState.value;
+      expect(handler.mediaItem.value?.title, 'Next');
+      expect(state.playing, isFalse);
+      expect(state.processingState, AudioProcessingState.ready);
+      expect(state.updatePosition, Duration.zero);
+      expect(state.controls, contains(MediaControl.play));
+      expect(handler.currentPositionData.position, Duration.zero);
+      expect(
+        handler.currentPositionData.duration,
+        const Duration(seconds: 200),
+      );
+    },
+  );
+
+  test('a load that lands paused shows Play while it loads', () async {
+    await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToNext(playWhenReady: false);
+    await settle();
+
+    final state = handler.playbackState.value;
+    expect(state.processingState, AudioProcessingState.loading);
+    expect(state.playing, isFalse);
+    expect(state.controls, contains(MediaControl.play));
+    expect(state.controls, isNot(contains(MediaControl.pause)));
+    expect(state.updatePosition, Duration.zero);
+
+    platform.heldLoad!.complete();
+    await skipping;
+    await settle();
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.playbackState.value.playing, isFalse);
+  });
+}
