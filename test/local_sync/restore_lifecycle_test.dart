@@ -520,5 +520,46 @@ void main() {
         });
       },
     );
+
+    testWidgets('a resume that cannot forget the baseline keeps sync stopped '
+        'instead of throwing, and a later retry recovers', (tester) async {
+      await tester.runAsync(() async {
+        await Hive.box('settings')
+            .putAll({'localSyncEnabled': true, 'localSyncAutomatic': true});
+        reloadSettingsFromStorage();
+        await seedBaseline();
+        await Hive.box('userNoBackup').put(markerKey, true);
+        await Hive.box('userNoBackup').flush();
+        LibraryMergeService.fault = (stage) async {
+          if (stage == 'forgetBaseline') throw StateError(stage);
+        };
+
+        final service = LocalSyncService.forTesting();
+        try {
+          await service.pauseForStorageRestore();
+          // No error escapes the resume: the marker and the baseline
+          // both stay, so nothing may sync against the old baseline.
+          await service.resumeAfterStorageRestore();
+          expect(markerPresent(), isTrue);
+          expect(baseline(), isNotNull);
+          expect(service.serverPort, isNull);
+          expect(service.hasBackgroundWork, isFalse);
+          await expectLater(
+            LibraryMergeService.exportLibrary(),
+            throwsStateError,
+          );
+
+          LibraryMergeService.fault = null;
+          await service.pageOpened();
+          expect(markerPresent(), isFalse);
+          expect(baseline(), isNull);
+          expect(service.serverPort, isNotNull);
+          await service.pageClosed();
+        } finally {
+          LibraryMergeService.fault = null;
+          await service.dispose();
+        }
+      });
+    });
   });
 }

@@ -521,16 +521,38 @@ class LocalSyncService {
   Future<void> resumeAfterStorageRestore({bool storageChanged = true}) async {
     try {
       reloadSettingsFromStorage();
-      if (storageChanged) await LibraryMergeService.forgetBaseline();
+      var baselineForgotten = !storageChanged;
+      if (storageChanged) {
+        try {
+          await LibraryMergeService.forgetBaseline();
+          baselineForgotten = true;
+        } catch (e, stackTrace) {
+          // The marker stays pending, so sync stays stopped and a
+          // later pageOpened/setEnabled/startup retries the
+          // reconciliation. Letting the error escape here would leave
+          // the caller with an unhandled failure on top of a restore
+          // that already happened.
+          logger.log(
+            'Local sync could not forget the baseline after a restore',
+            error: e,
+            stackTrace: stackTrace,
+          );
+        }
+      }
       // Only now may the server and background work want to run again; a
-      // marker that is still pending keeps both stopped.
+      // marker that is still pending keeps both stopped, and so does a
+      // baseline that could not be forgotten even without a marker.
       _restoreStartedAt = null;
-      if (_backgroundWanted) {
+      if (baselineForgotten && _backgroundWanted) {
         await _startBackgroundWork();
       } else {
         await _stopBackgroundWork();
       }
-      await _settleServer();
+      if (baselineForgotten) {
+        await _settleServer();
+      } else {
+        await stopServer();
+      }
     } finally {
       _restoreStartedAt = null;
     }
