@@ -8,6 +8,7 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/common_services.dart' show userOfflineSongs;
 import 'package:musify/services/settings_manager.dart';
 
 import 'support/app_harness.dart';
@@ -289,6 +290,53 @@ void main() {
     await settle();
     expect(handler.audioPlayer.playing, isFalse);
     expect(handler.playbackState.value.playing, isFalse);
+  });
+
+  test('a downloaded next song does not publish a loading state', () async {
+    // The next song is a known download: it plays from its file, with
+    // no network to wait for, so the switch must not flash the loading
+    // spinner the controls show once loading lasts.
+    userOfflineSongs.value = [
+      {'ytid': 'bbb', 'audioPath': 'pubspec.yaml'},
+    ];
+    addTearDown(() => userOfflineSongs.value = []);
+    await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+    platform.emit(const Duration(seconds: 120), ProcessingStateMessage.ready);
+    await settle();
+
+    final published = <({String? title, PlaybackState state})>[];
+    final subscription = handler.playbackState.listen(
+      (state) =>
+          published.add((title: handler.mediaItem.value?.title, state: state)),
+    );
+    addTearDown(subscription.cancel);
+    await settle();
+    published.clear();
+
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToNext();
+    await settle();
+
+    // Held mid-load, the published state is the new song's own: its
+    // start, playing, and no loading.
+    var state = handler.playbackState.value;
+    expect(handler.mediaItem.value?.title, 'Next');
+    expect(state.processingState, AudioProcessingState.ready);
+    expect(state.playing, isTrue);
+    expect(state.updatePosition, Duration.zero);
+    expect(state.controls, contains(MediaControl.pause));
+
+    platform.heldLoad!.complete();
+    await skipping;
+    await settle();
+
+    for (final entry in published.where((e) => e.title == 'Next')) {
+      expect(entry.state.processingState, isNot(AudioProcessingState.loading));
+      expect(entry.state.updatePosition, lessThan(const Duration(seconds: 1)));
+    }
+    state = handler.playbackState.value;
+    expect(state.processingState, AudioProcessingState.ready);
+    expect(state.playing, isTrue);
   });
 
   test(

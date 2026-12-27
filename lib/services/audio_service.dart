@@ -1811,6 +1811,33 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         const Duration(milliseconds: 500);
   }
 
+  /// Whether [song] is known to play from the device itself: a local
+  /// file, or a download the app has registered. Its switch waits on no
+  /// network, so publishing it as loading only flashes the spinner the
+  /// controls show once loading lasts; it is published ready, at its
+  /// own start, with the load's play/pause intention.
+  bool _playsFromDevice(Map? song) {
+    final ytid = song?['ytid']?.toString();
+    if (ytid == null || ytid.isEmpty) return false;
+    // Registered is not enough: a download whose file is gone falls
+    // back to the network, and that load is a real one to show.
+    try {
+      if (isLocalSongId(ytid)) {
+        final path = localFileCopyPath(ytid) ?? song?['audioPath']?.toString();
+        return path != null && path.isNotEmpty && File(path).existsSync();
+      }
+      return isSongAlreadyOffline(ytid) &&
+          downloadedAudioPaths(ytid).any((path) => File(path).existsSync());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map? get _loadingSong =>
+      _currentLoadingIndex >= 0 && _currentLoadingIndex < _queueList.length
+      ? _queueList[_currentLoadingIndex]
+      : null;
+
   void _updatePlaybackState({bool force = false}) {
     if (_isUpdatingState) {
       _pendingPlaybackStateUpdate = true;
@@ -1873,7 +1900,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _playerSourceMatchesCurrentSong();
       final newProcessingState =
           cast?.processingState ??
-          (loadingQueueSong || reloading
+          (loadingQueueSong && _playsFromDevice(_loadingSong)
+              ? AudioProcessingState.ready
+              : loadingQueueSong || reloading
               ? AudioProcessingState.loading
               : failedWaitingForPlay &&
                     playerProcessingState == ProcessingState.idle
@@ -3033,6 +3062,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // saved spot does not flash the start (or the end of the song
       // before it) in the notification while it loads.
       final entryId = mediaId ?? song?['queueEntryId']?.toString();
+      final target =
+          song ??
+          (queueIndex != null &&
+                  queueIndex >= 0 &&
+                  queueIndex < _queueList.length
+              ? _queueList[queueIndex]
+              : _loadingSong);
       playbackState.add(
         PlaybackState(
           controls: _controls(_queuePlayWhenReady),
@@ -3044,7 +3080,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           androidCompactActionIndices: const [0, 1, 2],
           repeatMode: repeatNotifier.value,
           shuffleMode: _shuffleMode,
-          processingState: AudioProcessingState.loading,
+          // A song known to play from the device is not loading in any
+          // sense the listener can act on: ready, at its own start. A
+          // receiver loading it remotely is a real load, and shows.
+          processingState:
+              _playsFromDevice(target) && CastManager.activeSession == null
+              ? AudioProcessingState.ready
+              : AudioProcessingState.loading,
           playing: _queuePlayWhenReady,
           updatePosition: entryId != null && entryId == _resumeEntryId
               ? _resumePosition ?? Duration.zero
