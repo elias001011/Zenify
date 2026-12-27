@@ -116,6 +116,37 @@ void main() {
     await disposePlayer(tester);
   });
 
+  testWidgets('the cover slide decelerates into place', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await pumpPlayer(tester);
+
+    double shiftOf(String id) {
+      final transform = tester.widget<Transform>(
+        find
+            .ancestor(
+              of: find.byKey(ValueKey(id)),
+              matching: find.byType(Transform),
+            )
+            .first,
+      );
+      return transform.transform.getTranslation().x;
+    }
+
+    await tester.tap(find.byIcon(FluentIcons.next_24_filled));
+    await tester.pump();
+    // A quarter into the 300 ms slide the entering cover, a screen width
+    // out at the start, is already more than halfway in; linear motion
+    // would still be three quarters out.
+    await tester.pump(const Duration(milliseconds: 75));
+    final width = tester.view.physicalSize.width;
+    expect(shiftOf('b'), greaterThan(0));
+    expect(shiftOf('b'), lessThan(width * 0.55));
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(shiftOf('b'), lessThan(width * 0.25));
+
+    await disposePlayer(tester);
+  });
+
   testWidgets(
     'skipping back before a forward skip finishes keeps the first cover leaving left',
     (tester) async {
