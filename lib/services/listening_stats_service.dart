@@ -55,6 +55,10 @@ class ListeningStatsService {
   // transport and lifecycle, not on stats-specific state transitions.
   Map<String, dynamic>? _sessionSong;
   String? _sessionSongId;
+  // The queue entry the session belongs to, when it came from the queue:
+  // the same song as another entry, or played on its own, is another
+  // listen, however equal the ytid.
+  String? _sessionQueueEntryId;
   Duration? _sessionDuration;
   Duration _sessionListened = Duration.zero;
   DateTime? _sessionLastTick;
@@ -198,6 +202,10 @@ class ListeningStatsService {
 
     _sessionSong = cloneMap(song);
     _sessionSongId = ytid;
+    final queueEntryId = song['queueEntryId']?.toString();
+    _sessionQueueEntryId = queueEntryId == null || queueEntryId.isEmpty
+        ? null
+        : queueEntryId;
     _sessionDuration = duration ?? _durationFromSong(song);
     _sessionListened = Duration.zero;
     _sessionQualified = false;
@@ -230,6 +238,32 @@ class ListeningStatsService {
 
     _sessionLastTick = _now();
     _sessionLastAudioPlayerPlaying = true;
+  }
+
+  /// Keeps the open session across the automatic reload of a stalled
+  /// queue entry: it is the same listen resuming at the same spot, so the
+  /// time already heard and a play already counted carry over instead of
+  /// the reload splitting one listen into two. Returns false when the
+  /// open session is not that entry (another entry of the same song, a
+  /// song played outside the queue, or no session at all), leaving the
+  /// caller to finish it and start a new one as usual.
+  bool continueListeningSessionAfterStallRecovery(Map song) {
+    if (!wrappedEnabled.value) return false;
+
+    final queueEntryId = song['queueEntryId']?.toString();
+    if (queueEntryId == null ||
+        queueEntryId.isEmpty ||
+        queueEntryId != _sessionQueueEntryId ||
+        _sessionSongId != song['ytid']?.toString()) {
+      return false;
+    }
+
+    // Close the current tick without closing the session: the silent
+    // stall and reload between the two stretches never count, and the
+    // next ready-and-playing state resumes the tick from there.
+    pauseListeningSession();
+    _sessionLastTick = _now();
+    return true;
   }
 
   void recordListeningSessionProgress({bool? wasPlaying}) {
@@ -319,6 +353,7 @@ class ListeningStatsService {
 
     _sessionSong = null;
     _sessionSongId = null;
+    _sessionQueueEntryId = null;
     _sessionDuration = null;
     _sessionListened = Duration.zero;
     _sessionLastTick = null;

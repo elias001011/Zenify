@@ -64,6 +64,7 @@ class _LocalFailingHandler extends _TrackingAudioHandler {
     String? mediaId,
     int? transitionId,
     bool playWhenReady = true,
+    bool recoveringStalledEntry = false,
   }) async => song['title'] != 'Second';
 }
 

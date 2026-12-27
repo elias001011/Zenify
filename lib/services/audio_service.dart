@@ -2137,7 +2137,11 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         await invalidateSongStreamCache(songId);
       // Paused or skipped meanwhile: Play loads it again from its spot.
       if (transition != _songTransitionCounter || !audioPlayer.playing) return;
-      await _playFromQueue(_currentQueueIndex, stayOnFailure: true);
+      await _playFromQueue(
+        _currentQueueIndex,
+        stayOnFailure: true,
+        recoveringStalledEntry: true,
+      );
     }());
   }
 
@@ -3129,11 +3133,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// start one load, and only while nothing has replaced it. Any
   /// other load replaces that advance instead of queueing behind it,
   /// however slow the advance's load is.
+  /// [recoveringStalledEntry] is the watchdog reloading the entry that
+  /// died at its spot: the same listen, so its stats session carries over
+  /// instead of the reload counting as a new play.
   Future<void> _playFromQueue(
     int index, {
     bool playWhenReady = true,
     bool stayOnFailure = false,
     bool completionAdvance = false,
+    bool recoveringStalledEntry = false,
   }) async {
     if (index < 0 || index >= _queueList.length) {
       logger.log('Invalid queue index: $index');
@@ -3215,6 +3223,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               mediaId: uniqueId,
               transitionId: currentTransitionId,
               playWhenReady: playWhenReady,
+              recoveringStalledEntry: recoveringStalledEntry,
             );
 
       // Only process result if this is still the current transition
@@ -4065,6 +4074,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     String? mediaId,
     int? transitionId,
     bool playWhenReady = true,
+    bool recoveringStalledEntry = false,
   }) async {
     if (transitionId == null) {
       final request = beginPlaybackRequest();
@@ -4165,6 +4175,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         playback.isOffline,
         mediaId: mediaId,
         transitionId: transitionId,
+        recoveringStalledEntry: recoveringStalledEntry,
       );
     } catch (e, stackTrace) {
       if (_isStaleTransition(transitionId)) return false;
@@ -4291,6 +4302,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     bool allowOnlineRetry = true,
     int offlineFileRetries = 0,
     int? transitionId,
+    bool recoveringStalledEntry = false,
   }) async {
     try {
       // Final staleness check before we touch the audio player.
@@ -4333,19 +4345,28 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // after every abort path above is cleared. Finishing before the staleness
       // re-check let a stale transition kill a newer transition's session.
       // Do this before awaiting play() so Wrapped starts counting from the
-      // first moments of the new track, not after the async handoff.
-      listeningStatsService
-        ..finishListeningSession(
-          countCurrentTick: true,
-          wasPlaying: wasPlayingBeforeSwap,
-        )
-        ..startListeningSession(
-          song,
-          duration: audioPlayer.duration,
-          isPlaying:
-              audioPlayer.playing &&
-              audioPlayer.processingState == ProcessingState.ready,
-        );
+      // first moments of the new track, not after the async handoff. A
+      // stalled entry the watchdog reloaded at its spot is the exception:
+      // the same listen continues, heard time and counted play included.
+      final continuedStalledSession =
+          recoveringStalledEntry &&
+          listeningStatsService.continueListeningSessionAfterStallRecovery(
+            song,
+          );
+      if (!continuedStalledSession) {
+        listeningStatsService
+          ..finishListeningSession(
+            countCurrentTick: true,
+            wasPlaying: wasPlayingBeforeSwap,
+          )
+          ..startListeningSession(
+            song,
+            duration: audioPlayer.duration,
+            isPlaying:
+                audioPlayer.playing &&
+                audioPlayer.processingState == ProcessingState.ready,
+          );
+      }
       // A song that fades in starts silent: set before it plays, not after.
       _songFade.fadeIn = transitionId == _fadeInTransitionId;
       await _songFade.update();
@@ -4403,6 +4424,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             // on the device, when there is one.
             excludePath: offlineFileRetries == 1 ? songUrl : null,
             transitionId: transitionId,
+            recoveringStalledEntry: recoveringStalledEntry,
           );
         }
         // Even the plain file was refused: it is damaged, so the stream
@@ -4416,6 +4438,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             mediaId: mediaId,
             transitionId: transitionId,
             preferDownloaded: false,
+            recoveringStalledEntry: recoveringStalledEntry,
           );
         }
         _lastError = e.toString();
@@ -4432,6 +4455,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           mediaId: mediaId,
           transitionId: transitionId,
           invalidateCache: true,
+          recoveringStalledEntry: recoveringStalledEntry,
         );
       }
 
@@ -4446,6 +4470,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     int? transitionId,
     bool invalidateCache = false,
     bool preferDownloaded = true,
+    bool recoveringStalledEntry = false,
   }) async {
     if (_isStaleTransition(transitionId)) return false;
     final songId = song['ytid']?.toString();
@@ -4477,6 +4502,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             true,
             mediaId: mediaId,
             transitionId: transitionId,
+            recoveringStalledEntry: recoveringStalledEntry,
           );
         }
       }
@@ -4503,6 +4529,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       mediaId: mediaId,
       allowOnlineRetry: false,
       transitionId: transitionId,
+      recoveringStalledEntry: recoveringStalledEntry,
     );
   }
 
@@ -4517,6 +4544,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     int retries = 1,
     String? excludePath,
     int? transitionId,
+    bool recoveringStalledEntry = false,
   }) async {
     if (_isStaleTransition(transitionId)) return false;
     final fileUrl =
@@ -4533,6 +4561,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           mediaId: mediaId,
           transitionId: transitionId,
           preferDownloaded: false,
+          recoveringStalledEntry: recoveringStalledEntry,
         );
       }
       return false;
@@ -4546,6 +4575,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       allowOnlineRetry: allowOnlineRetry,
       offlineFileRetries: retries,
       transitionId: transitionId,
+      recoveringStalledEntry: recoveringStalledEntry,
     );
   }
 
