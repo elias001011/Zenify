@@ -1820,24 +1820,46 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     try {
       final now = DateTime.now();
       final cast = CastManager.activeSession;
+      // A queue song is loading while the player still holds the one
+      // before it, paused where it stopped (or completed at its end,
+      // when the same entry is loading again): that pause must not
+      // overwrite the loading state already published for the new
+      // song, and Play or Pause in the interval must not republish
+      // the old song's place under the new title. Until the load
+      // lands or fails, what is published is the load's own: its
+      // play/pause intention and the spot it will start from. A
+      // receiver reports its own state instead, and a radio station
+      // is not a queue load.
+      final loadingQueueSong =
+          _currentLoadingIndex >= 0 && cast == null && !_playsRadio;
+      final loadingPosition =
+          _loadingEntryId != null && _loadingEntryId == _resumeEntryId
+          ? _resumePosition ?? Duration.zero
+          : Duration.zero;
       // Whole-song time, matching the duration the media item publishes:
       // a clip position against it put the notification half a cut
       // behind the song.
-      final currentPosition = systemPosition;
+      final currentPosition = loadingQueueSong
+          ? loadingPosition
+          : systemPosition;
       final playerProcessingState = audioPlayer.processingState;
       // A song that failed to load is stopped in the player and waits for
       // Play to try it again. Publishing that as idle closes the media
       // session and leaves the notification frozen on whatever it last
       // showed (playing, at the end of the song before it) while the app
       // shows the failed song paused at its start: it is paused, ready
-      // for Play, at the spot Play will start from.
+      // for Play, at the spot Play will start from. While its load is
+      // still ending, the loading state above stands; the terminal
+      // state is published as soon as the load clears.
       final failedWaitingForPlay =
-          _reloadOnPlay && cast == null && !_playsRadio;
+          !loadingQueueSong && _reloadOnPlay && cast == null && !_playsRadio;
       final isPlaying =
           cast?.isPlaying ??
-          (!failedWaitingForPlay &&
-              (audioPlayer.playing || _playsWhenLoaded) &&
-              playerProcessingState != ProcessingState.completed);
+          (loadingQueueSong
+              ? _queuePlayWhenReady
+              : !failedWaitingForPlay &&
+                    (audioPlayer.playing || _playsWhenLoaded) &&
+                    playerProcessingState != ProcessingState.completed);
       final currentState = playbackState.valueOrNull;
       // Idle closes the media session and the notification, and only a pause
       // and a play bring them back: a song about to be reloaded is loading.
@@ -1848,7 +1870,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _playerSourceMatchesCurrentSong();
       final newProcessingState =
           cast?.processingState ??
-          (reloading
+          (loadingQueueSong || reloading
               ? AudioProcessingState.loading
               : failedWaitingForPlay &&
                     playerProcessingState == ProcessingState.idle
@@ -1857,7 +1879,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           AudioProcessingState.idle;
       final bufferedPosition =
           cast?.position.value ??
-          (failedWaitingForPlay
+          (loadingQueueSong
+              ? Duration.zero
+              : failedWaitingForPlay
               ? currentPosition
               : _resumePosition ??
                     _wholeSongPosition(audioPlayer.bufferedPosition));

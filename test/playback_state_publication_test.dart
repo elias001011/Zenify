@@ -44,11 +44,15 @@ class _Player extends AudioPlayerPlatform {
   final _Platform platform;
   final _events = StreamController<PlaybackEventMessage>.broadcast();
   Completer<void>? _playing;
+  Duration _lastPosition = Duration.zero;
+  ProcessingStateMessage _lastState = ProcessingStateMessage.idle;
 
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
 
   void emit(Duration position, ProcessingStateMessage state) {
+    _lastPosition = position;
+    _lastState = state;
     _events.add(
       PlaybackEventMessage(
         processingState: state,
@@ -94,6 +98,9 @@ class _Player extends AudioPlayerPlatform {
   @override
   Future<PauseResponse> pause(PauseRequest request) async {
     platform.log.add('pause');
+    // As the real player does: pausing reports the song it still holds,
+    // at the place it stopped, before the next song's source is resolved.
+    emit(_lastPosition, _lastState);
     if (_playing case final pending? when !pending.isCompleted) {
       pending.complete();
     }
@@ -283,4 +290,149 @@ void main() {
     expect(handler.audioPlayer.playing, isFalse);
     expect(handler.playbackState.value.playing, isFalse);
   });
+
+  test(
+    'the pause of the song before does not overwrite the loading state',
+    () async {
+      await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+      platform.emit(const Duration(seconds: 120), ProcessingStateMessage.ready);
+      await settle();
+
+      final published = <({String? title, PlaybackState state})>[];
+      final subscription = handler.playbackState.listen(
+        (state) => published.add((
+          title: handler.mediaItem.value?.title,
+          state: state,
+        )),
+      );
+      addTearDown(subscription.cancel);
+      await settle();
+      published.clear();
+
+      // The next song is announced and loading, but its source is not
+      // resolved yet: the player still holds the song before it, paused
+      // at 2:00. Play in that interval keeps the loading state, with
+      // the new song's own start, instead of republishing the old one.
+      final skipping = handler.skipToNext();
+      final playing = handler.play();
+      var state = handler.playbackState.value;
+      expect(handler.mediaItem.value?.title, 'Next');
+      expect(state.processingState, AudioProcessingState.loading);
+      expect(state.playing, isTrue);
+      expect(state.updatePosition, Duration.zero);
+      expect(state.controls, contains(MediaControl.pause));
+
+      await skipping;
+      await playing;
+      await settle();
+
+      // Nothing published for the new song ever carried the old place.
+      for (final entry in published.where((e) => e.title == 'Next')) {
+        expect(
+          entry.state.updatePosition,
+          lessThan(const Duration(seconds: 1)),
+          reason:
+              '${entry.state.processingState} at '
+              '${entry.state.updatePosition}',
+        );
+      }
+      state = handler.playbackState.value;
+      expect(state.processingState, AudioProcessingState.ready);
+      expect(state.playing, isTrue);
+      expect(state.updatePosition, lessThan(const Duration(seconds: 1)));
+
+      // Stopping still closes the session: no loading state is left.
+      await handler.stop();
+      await settle();
+      state = handler.playbackState.value;
+      expect(state.processingState, AudioProcessingState.idle);
+      expect(state.playing, isFalse);
+      expect(state.controls, contains(MediaControl.play));
+    },
+  );
+
+  test(
+    'a paused load is not overwritten by the pause of the song before',
+    () async {
+      await start([song('aaa', 'Glory Box', 309), song('bbb', 'Next', 200)]);
+      platform.emit(const Duration(seconds: 120), ProcessingStateMessage.ready);
+      await settle();
+
+      final published = <({String? title, PlaybackState state})>[];
+      final subscription = handler.playbackState.listen(
+        (state) => published.add((
+          title: handler.mediaItem.value?.title,
+          state: state,
+        )),
+      );
+      addTearDown(subscription.cancel);
+      await settle();
+      published.clear();
+
+      final skipping = handler.skipToNext(playWhenReady: false);
+      var state = handler.playbackState.value;
+      expect(state.processingState, AudioProcessingState.loading);
+      expect(state.playing, isFalse);
+      expect(state.updatePosition, Duration.zero);
+      expect(state.controls, contains(MediaControl.play));
+
+      await skipping;
+      await settle();
+
+      for (final entry in published.where((e) => e.title == 'Next')) {
+        expect(
+          entry.state.updatePosition,
+          lessThan(const Duration(seconds: 1)),
+          reason:
+              '${entry.state.processingState} at '
+              '${entry.state.updatePosition}',
+        );
+        if (entry.state.processingState == AudioProcessingState.loading) {
+          expect(entry.state.playing, isFalse);
+          expect(entry.state.controls, contains(MediaControl.play));
+        }
+      }
+      state = handler.playbackState.value;
+      expect(state.processingState, AudioProcessingState.ready);
+      expect(state.playing, isFalse);
+      expect(state.updatePosition, lessThan(const Duration(seconds: 1)));
+    },
+  );
+
+  test(
+    'reloading the song that just ended does not republish its end',
+    () async {
+      repeatNotifier.value = AudioServiceRepeatMode.all;
+      await start([song('aaa', 'Glory Box', 309)]);
+
+      final published = <PlaybackState>[];
+      final subscription = handler.playbackState.listen(published.add);
+      addTearDown(subscription.cancel);
+      await settle();
+      published.clear();
+
+      // The song ends and repeat loads it again. The player still holds
+      // the same entry, completed at its end, while the source resolves:
+      // after the loading state, that end must not come back.
+      platform.emit(_Platform.length, ProcessingStateMessage.completed);
+      await settle();
+
+      final loadingAt = published.indexWhere(
+        (state) => state.processingState == AudioProcessingState.loading,
+      );
+      expect(loadingAt, isNonNegative);
+      for (final state in published.skip(loadingAt)) {
+        expect(state.processingState, isNot(AudioProcessingState.completed));
+        expect(
+          state.updatePosition,
+          lessThan(const Duration(seconds: 1)),
+          reason: '${state.processingState} at ${state.updatePosition}',
+        );
+      }
+      final state = handler.playbackState.value;
+      expect(state.processingState, AudioProcessingState.ready);
+      expect(state.playing, isTrue);
+      expect(state.updatePosition, lessThan(const Duration(seconds: 1)));
+    },
+  );
 }
