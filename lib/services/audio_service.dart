@@ -398,7 +398,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _updatePlaybackState(force: true);
   }
 
-  // Background stream preload state.
+  // Background stream preload state. The generation is bumped whenever
+  // the state is reset, so a preload from before the reset neither
+  // starts nor touches the counter and marks of the new state.
+  int _preloadGeneration = 0;
   int _activePreloadCount = 0;
   final Set<String> _preloadingYtIds = <String>{};
   final Set<String> _preloadedYtIds = <String>{};
@@ -3269,21 +3272,29 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   Future<void> _preloadSongsSequentially(List<Map> songsToPreload) async {
+    final generation = _preloadGeneration;
     for (final song in songsToPreload) {
       while (_activePreloadCount >= _maxConcurrentPreloads) {
         await Future.delayed(const Duration(milliseconds: 100));
+        // The queue these songs came from was left behind while this
+        // waited for a slot: do not fetch them into the new state.
+        if (generation != _preloadGeneration) return;
       }
+      if (generation != _preloadGeneration) return;
 
       final ytid = song['ytid'];
       if (ytid == null || _preloadingYtIds.contains(ytid)) {
         continue;
       }
 
-      unawaited(_preloadSingleSongControlled(song));
+      unawaited(_preloadSingleSongControlled(song, generation));
     }
   }
 
-  Future<void> _preloadSingleSongControlled(Map nextSong) async {
+  Future<void> _preloadSingleSongControlled(
+    Map nextSong,
+    int generation,
+  ) async {
     final ytid = nextSong['ytid'];
     // A local file is never looked up as a stream.
     if (ytid == null || isLocalSongId(ytid)) return;
@@ -3315,12 +3326,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         stackTrace: stackTrace,
       );
     } finally {
-      _preloadingYtIds.remove(ytid);
-      if (_activePreloadCount > 0) {
-        _activePreloadCount--;
-      }
-      if (preloadUrl != null && preloadUrl.isNotEmpty) {
-        _preloadedYtIds.add(ytid);
+      // Reset while this ran: the counter and marks now belong to the
+      // new queue, and this landing must not decrement or mark in it.
+      if (generation == _preloadGeneration) {
+        _preloadingYtIds.remove(ytid);
+        if (_activePreloadCount > 0) {
+          _activePreloadCount--;
+        }
+        if (preloadUrl != null && preloadUrl.isNotEmpty) {
+          _preloadedYtIds.add(ytid);
+        }
       }
     }
   }
@@ -3774,6 +3789,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   void _resetPreloadingState() {
+    _preloadGeneration++;
     _activePreloadCount = 0;
     _preloadingYtIds.clear();
     _preloadedYtIds.clear();
