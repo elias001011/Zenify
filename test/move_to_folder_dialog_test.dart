@@ -2,6 +2,7 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/services/playlists_manager.dart';
+import 'package:musify/utilities/playlist_dialogs.dart';
 import 'package:musify/widgets/playlist_bar.dart';
 
 import 'support/app_harness.dart';
@@ -75,6 +76,91 @@ void main() {
       'p1',
     ]);
     expect(userCustomPlaylists.value, isEmpty);
+  });
+
+  testWidgets('a duplicate name warns, keeps the dialog and the move', (
+    tester,
+  ) async {
+    userPlaylistFolders.value = [
+      {'id': 'f1', 'name': 'Trips', 'playlists': []},
+    ];
+    await _openMoveDialog(tester);
+    await tester.tap(find.text('Create folder'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'trips');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    // Still open, saying why, and nothing moved or was created.
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('A folder with this name already exists'), findsOneWidget);
+    expect(userPlaylistFolders.value.map((folder) => folder['name']), [
+      'Trips',
+    ]);
+    expect(userCustomPlaylists.value.single['ytid'], 'p1');
+
+    // Fixing the name in the same dialog still moves the playlist.
+    await tester.enterText(find.byType(TextField), 'Roads');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    final roads = userPlaylistFolders.value.firstWhere(
+      (folder) => folder['name'] == 'Roads',
+    );
+    expect((roads['playlists'] as List).map((playlist) => playlist['ytid']), [
+      'p1',
+    ]);
+    expect(userCustomPlaylists.value, isEmpty);
+  });
+
+  testWidgets('creating from the library, a duplicate name keeps the dialog', (
+    tester,
+  ) async {
+    // Phone width: the error under the field must fit without overflow.
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    userPlaylistFolders.value = [
+      {'id': 'f1', 'name': 'Trips', 'playlists': []},
+    ];
+    await tester.pumpWidget(
+      localizedApp(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showCreateFolderDialog(context),
+              child: const Text('New folder'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('New folder'));
+    await tester.pumpAndSettle();
+
+    // An empty name warns in place too, instead of closing.
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Please enter a folder name'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Trips');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('A folder with this name already exists'), findsOneWidget);
+    expect(userPlaylistFolders.value, hasLength(1));
+
+    await tester.enterText(find.byType(TextField), 'Roads');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(userPlaylistFolders.value.map((folder) => folder['name']), [
+      'Trips',
+      'Roads',
+    ]);
   });
 
   testWidgets('the create button sits beside the existing folders', (

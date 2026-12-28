@@ -364,71 +364,100 @@ void showCreatePlaylistDialog(
 
 /// The dialog to create a folder. With [playlistToMove], the playlist goes
 /// into the new folder, as a song goes into a playlist created from its list.
+///
+/// A name that cannot be used (empty, or a folder already has it) is said
+/// in the field and the dialog stays open, so the name can be fixed in
+/// place and a playlist waiting to move into the folder is not lost.
 void showCreateFolderDialog(BuildContext context, {Map? playlistToMove}) {
   showDialog(
     context: context,
     builder: (BuildContext context) {
       var folderName = '';
-      final colorScheme = Theme.of(context).colorScheme;
+      String? nameError;
 
-      return AlertDialog(
-        icon: const DialogIconHeader(icon: FluentIcons.folder_add_24_regular),
-        title: Text(
-          context.l10n!.createFolder,
-          style: TextStyle(
-            color: colorScheme.onSurface,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        content: TextField(
-          decoration: InputDecoration(
-            labelText: context.l10n!.folderName,
-            hintText: context.l10n!.newFolder,
-            prefixIcon: Icon(
-              FluentIcons.folder_20_regular,
-              color: colorScheme.onSurfaceVariant,
+      return StatefulBuilder(
+        builder: (context, dialogSetState) {
+          final colorScheme = Theme.of(context).colorScheme;
+
+          return AlertDialog(
+            icon: const DialogIconHeader(
+              icon: FluentIcons.folder_add_24_regular,
             ),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            filled: true,
-            fillColor: colorScheme.surfaceContainerLow,
-          ),
-          onChanged: (value) {
-            folderName = value;
-          },
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: <Widget>[
-          const DialogCancel(),
-          DialogConfirm(
-            onPressed: () {
-              if (folderName.trim().isNotEmpty) {
-                final knownIds = userPlaylistFolders.value
-                    .map((folder) => folder['id'])
-                    .toSet();
-                final result = createPlaylistFolder(folderName.trim(), context);
-                final created = userPlaylistFolders.value
-                    .where((folder) => !knownIds.contains(folder['id']))
-                    .firstOrNull;
-                if (playlistToMove != null && created != null) {
-                  showToast(
-                    context,
-                    movePlaylistToFolder(
-                      playlistToMove,
-                      created['id'],
-                      context,
-                    ),
-                  );
-                } else {
-                  showToast(context, result);
+            title: Text(
+              context.l10n!.createFolder,
+              style: TextStyle(
+                color: colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            content: TextField(
+              decoration: InputDecoration(
+                labelText: context.l10n!.folderName,
+                hintText: context.l10n!.newFolder,
+                errorText: nameError,
+                prefixIcon: Icon(
+                  FluentIcons.folder_20_regular,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                filled: true,
+                fillColor: colorScheme.surfaceContainerLow,
+              ),
+              onChanged: (value) {
+                folderName = value;
+                if (nameError != null) {
+                  dialogSetState(() => nameError = null);
                 }
-              } else {
-                showToast(context, context.l10n!.enterFolderName);
-              }
-              Navigator.pop(context);
-            },
-            label: context.l10n!.create,
-          ),
-        ],
+              },
+            ),
+            actionsAlignment: MainAxisAlignment.center,
+            actions: <Widget>[
+              const DialogCancel(),
+              DialogConfirm(
+                onPressed: () {
+                  if (folderName.trim().isEmpty) {
+                    dialogSetState(
+                      () => nameError = context.l10n!.enterFolderName,
+                    );
+                    return;
+                  }
+                  final knownIds = userPlaylistFolders.value
+                      .map((folder) => folder['id'])
+                      .toSet();
+                  final result = createPlaylistFolder(
+                    folderName.trim(),
+                    context,
+                  );
+                  final created = userPlaylistFolders.value
+                      .where((folder) => !knownIds.contains(folder['id']))
+                      .firstOrNull;
+                  if (created == null) {
+                    // The name is taken: say so here and keep the dialog,
+                    // and with it the playlist waiting to move.
+                    dialogSetState(() => nameError = result);
+                    return;
+                  }
+                  if (playlistToMove != null) {
+                    showToast(
+                      context,
+                      movePlaylistToFolder(
+                        playlistToMove,
+                        created['id'],
+                        context,
+                      ),
+                    );
+                  } else {
+                    showToast(context, result);
+                  }
+                  Navigator.pop(context);
+                },
+                label: context.l10n!.create,
+              ),
+            ],
+          );
+        },
       );
     },
   );
