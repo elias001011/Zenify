@@ -30,6 +30,8 @@ Future<void> handleYoutubeSharedTextIntent(
   String? value, {
   required MusifyAudioHandler audioHandler,
   required void Function(Object error, StackTrace stackTrace) onError,
+  Future<Map<String, dynamic>> Function(int index, String songId) fetchSong =
+      getSongDetails,
 }) async {
   if (value == null ||
       !_youtubeLinkRegex.hasMatch(value) ||
@@ -42,8 +44,12 @@ Future<void> handleYoutubeSharedTextIntent(
     return;
   }
 
+  // Reserve this choice before the network lookup: if the user picks
+  // another song or stops meanwhile, the shared song must not start.
+  final request = audioHandler.beginPlaybackRequest();
   try {
-    final song = await getSongDetails(0, songId);
+    final song = await fetchSong(0, songId);
+    if (!audioHandler.isCurrentPlaybackRequest(request)) return;
     await audioHandler.playSong(song);
   } catch (e, stackTrace) {
     onError(e, stackTrace);
