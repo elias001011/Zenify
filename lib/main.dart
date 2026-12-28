@@ -568,9 +568,11 @@ Future<String?> initialisation() async {
       await Hive.initFlutter();
     }
 
-    // A backup restore interrupted mid-swap leaves the library beside a
-    // missing box file; put a valid copy back before Hive opens an empty
-    // box in its place.
+    // Settle a backup restore interrupted before it committed, before
+    // Hive opens any box. If that cannot be done safely this throws and
+    // the startup error screen shows instead: the files stay untouched
+    // for the next launch rather than a fresh empty box being opened and
+    // written beside the copies.
     await recoverInterruptedRestore(
       isDesktopPlatform
           ? applicationDirPath

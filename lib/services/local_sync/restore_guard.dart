@@ -42,6 +42,14 @@ Future<Box> _store() async => Hive.isBoxOpen('userNoBackup')
     ? Hive.box('userNoBackup')
     : Hive.openBox('userNoBackup');
 
+/// Whether a marker is already pending, without writing one. A restore
+/// records this in its journal before marking, so rolling it back knows
+/// whether the marker is its own to clear.
+Future<bool> storageRestoreWasPending() async {
+  final store = await _store();
+  return store.containsKey(storageRestorePendingKey);
+}
+
 /// Persists the marker before a restore swaps any file. Returns whether a
 /// marker was already pending, which only its own reconciliation may clear.
 Future<bool> markStorageRestorePending() async {

@@ -1,198 +1,1122 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:musify/localization/app_localizations.dart';
 import 'package:musify/services/data_manager.dart';
+import 'package:musify/services/local_sync/restore_guard.dart';
 
-/// Bytes of a real Hive box holding [entries], as `_replaceHiveFile` would
-/// have written to `.restore.tmp` or renamed aside to `.restore.bak`.
-Future<Uint8List> _boxBytes(
-  Directory seedDir,
-  String boxName,
-  Map<String, dynamic> entries,
-) async {
-  Hive.init(seedDir.path);
-  final box = await Hive.openBox(boxName);
-  await box.putAll(entries);
-  await box.flush();
-  final bytes = await File(box.path!).readAsBytes();
-  await Hive.close();
-  return bytes;
+final class MemoryFile extends PlatformFile {
+  MemoryFile(this.name, this.data);
+  @override
+  final String name;
+  final Uint8List data;
+  @override
+  Uri get uri => Uri.parse('memory:///$name');
+  @override
+  Never get xFile => throw UnimplementedError();
+  @override
+  int? lengthSync() => data.length;
+  @override
+  Future<int?> length() async => data.length;
+  @override
+  Future<Uint8List> readAsBytes() async => data;
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream.value(data);
 }
+
+class FakePicker extends FilePickerPlatform {
+  FakePicker(this.files);
+  final List<PlatformFile> files;
+  @override
+  Future<List<PlatformFile>> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => files;
+}
+
+const originalUser = {
+  'likedSongs': ['original'],
+  'customPlaylists': [
+    {'id': 'keep', 'list': <String>[]},
+  ],
+};
+const restoredUser = {
+  'likedSongs': ['restored'],
+};
+const deviceSettings = {
+  'offlineMode': true,
+  'localSyncEnabled': true,
+  'localSyncAutomatic': false,
+  'localSyncCategories': ['favourites'],
+  'localSyncLastSyncedAt': '2026-01-01T00:00:00.000Z',
+  'interfaceScale': 1.25,
+  'equalizerBandGains': [1.0, -2.5, 0.0],
+  'volume': 0.7,
+};
+const originalSettings = {'theme': 'light', ...deviceSettings};
+const backupSettings = {
+  'theme': 'dark',
+  'offlineMode': false,
+  'localSyncEnabled': false,
+  'localSyncAutomatic': true,
+  'localSyncCategories': ['recap'],
+  'localSyncLastSyncedAt': '2020-01-01T00:00:00.000Z',
+  'interfaceScale': 0.75,
+  'equalizerBandGains': [9.0],
+  'volume': 0.1,
+};
+const restoredSettings = {'theme': 'dark', ...deviceSettings};
+
+const restoreFileNames = [
+  'user.hive',
+  'settings.hive',
+  'usernobackup.hive',
+  'user.hive.restore.tmp',
+  'user.hive.restore.bak',
+  'settings.hive.restore.tmp',
+  'settings.hive.restore.bak',
+  'backup-restore.journal',
+  'backup-restore.journal.tmp',
+];
 
 void main() {
   late Directory root;
-  late Directory appDir;
-  var seedCount = 0;
-
-  Future<Uint8List> library(String ytid) =>
-      _boxBytes(Directory('${root.path}/seed${seedCount++}'), 'user', {
-        'likedSongs': [
-          {'ytid': ytid, 'title': 'Song $ytid'},
-        ],
-      });
-
-  File appFile(String name) => File('${appDir.path}/$name');
-
-  /// What startup does: recover, then open the boxes.
-  Future<Box> openUser() async {
-    Hive.init(appDir.path);
-    await recoverInterruptedRestore(appDir.path);
-    return Hive.openBox('user');
-  }
+  late FilePickerPlatform originalPicker;
+  var counter = 0;
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('zenify_restore_crash');
-    appDir = await Directory('${root.path}/app').create();
+    root = await Directory.systemTemp.createTemp('restore_crash_test');
+    originalPicker = FilePickerPlatform.instance;
   });
   tearDown(() async {
+    restoreFault = null;
+    FilePickerPlatform.instance = originalPicker;
     await Hive.close();
     await root.delete(recursive: true);
   });
 
-  // The process died after `_replaceHiveFile` renamed the live library to
-  // `.restore.bak` and before the restored file took its place.
-  test('recovers the library left as .restore.bak', () async {
-    await appFile('user.hive.restore.bak')
-        .writeAsBytes(await library('kept'), flush: true);
+  Future<Directory> freshDir(String label) =>
+      Directory('${root.path}/${label}_${counter++}').create();
 
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'kept');
-    expect(await appFile('user.hive.restore.bak').exists(), isFalse);
-  });
-
-  test('completes the restore from .restore.tmp, keeping the .bak', () async {
-    final previous = await library('previous');
-    await appFile('user.hive.restore.bak').writeAsBytes(previous);
-    await appFile('user.hive.restore.tmp')
-        .writeAsBytes(await library('restored'));
-
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'restored');
-    expect(await appFile('user.hive.restore.tmp').exists(), isFalse);
-    // Not deleted behind the user's back; the next restore replaces it.
-    expect(await appFile('user.hive.restore.bak').readAsBytes(), previous);
-  });
-
-  test('recovers from .restore.tmp alone', () async {
-    await appFile('user.hive.restore.tmp')
-        .writeAsBytes(await library('restored'));
-
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'restored');
-  });
-
-  test('never overwrites a box file that is already there', () async {
-    final current = await library('current');
-    final bak = await library('previous');
-    final tmp = await library('restored');
-    await appFile('user.hive').writeAsBytes(current);
-    await appFile('user.hive.restore.bak').writeAsBytes(bak);
-    await appFile('user.hive.restore.tmp').writeAsBytes(tmp);
-
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'current');
-    expect(await appFile('user.hive.restore.bak').readAsBytes(), bak);
-    expect(await appFile('user.hive.restore.tmp').readAsBytes(), tmp);
-  });
-
-  // A startup without recovery already opened the missing box, leaving the
-  // zero-byte file Hive creates; the copies are still beside it.
-  test('recovers over the zero-byte box an earlier startup created', () async {
-    await appFile('user.hive').writeAsBytes(const []);
-    await appFile('user.hive.restore.bak').writeAsBytes(await library('kept'));
-
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'kept');
-  });
-
-  test('falls back to the .bak when the .tmp is cut off', () async {
-    final restored = await library('restored');
-    final cutOff = Uint8List.sublistView(restored, 0, restored.length - 2);
-    await appFile('user.hive.restore.tmp').writeAsBytes(cutOff);
-    await appFile('user.hive.restore.bak')
-        .writeAsBytes(await library('previous'));
-
-    final box = await openUser();
-
-    expect(box.get('likedSongs').single['ytid'], 'previous');
-    expect(await appFile('user.hive.restore.tmp').readAsBytes(), cutOff);
-  });
-
-  test('an empty .tmp does not complete over a valid .bak', () async {
-    // A whole Hive log with nothing left in it: not a backup worth
-    // completing, unlike the .bak, which was the live library.
-    final seedDir = Directory('${root.path}/seed${seedCount++}');
+  /// Bytes of a real Hive box holding [entries].
+  Future<Uint8List> boxBytes(
+    String boxName,
+    Map<String, dynamic> entries,
+  ) async {
+    final seedDir = await freshDir('seed');
     Hive.init(seedDir.path);
-    final seed = await Hive.openBox('user');
-    await seed.put('likedSongs', const []);
-    await seed.delete('likedSongs');
-    await seed.flush();
-    final emptied = await File(seed.path!).readAsBytes();
+    final box = await Hive.openBox(boxName);
+    await box.putAll(entries);
+    await box.flush();
+    final bytes = await File(box.path!).readAsBytes();
     await Hive.close();
-    expect(emptied, isNotEmpty);
+    return bytes;
+  }
 
-    await appFile('user.hive.restore.tmp').writeAsBytes(emptied);
-    await appFile('user.hive.restore.bak')
-        .writeAsBytes(await library('previous'));
+  Future<Map<String, Uint8List>> snapshotDir(Directory dir) async {
+    final snapshot = <String, Uint8List>{};
+    for (final name in restoreFileNames) {
+      final file = File('${dir.path}/$name');
+      if (await file.exists()) snapshot[name] = await file.readAsBytes();
+    }
+    return snapshot;
+  }
 
-    final box = await openUser();
+  Future<Directory> writeSnapshot(Map<String, Uint8List> snapshot) async {
+    final dir = await freshDir('replay');
+    for (final entry in snapshot.entries) {
+      await File('${dir.path}/${entry.key}')
+          .writeAsBytes(entry.value, flush: true);
+    }
+    return dir;
+  }
 
-    expect(box.get('likedSongs').single['ytid'], 'previous');
-  });
+  Map<String, List<int>> comparable(Map<String, Uint8List> snapshot) => {
+    for (final entry in snapshot.entries) entry.key: entry.value.toList(),
+  };
 
-  test('a corrupt .bak is left alone and the box opens empty', () async {
-    final corrupt = Uint8List.fromList([1, 2, 3, 4, 5]);
-    await appFile('user.hive.restore.bak').writeAsBytes(corrupt);
-
-    final box = await openUser();
-
-    expect(box.isEmpty, isTrue);
-    expect(await appFile('user.hive.restore.bak').readAsBytes(), corrupt);
-  });
-
-  test('an empty .bak is not renamed into place', () async {
-    await appFile('user.hive.restore.bak').writeAsBytes(const []);
-
-    final box = await openUser();
-
-    expect(box.isEmpty, isTrue);
-    expect(await appFile('user.hive.restore.bak').exists(), isTrue);
-  });
-
-  test('a corrupt box file that is present is not overwritten', () async {
-    final corrupt = Uint8List.fromList([1, 2, 3, 4, 5]);
-    await appFile('user.hive').writeAsBytes(corrupt);
-    await appFile('user.hive.restore.bak')
-        .writeAsBytes(await library('previous'));
-
-    Hive.init(appDir.path);
-    await recoverInterruptedRestore(appDir.path);
-
-    expect(await appFile('user.hive').readAsBytes(), corrupt);
-    expect(await appFile('user.hive.restore.bak').exists(), isTrue);
-  });
-
-  test('recovers settings too, and tolerates no copies at all', () async {
-    final settings = await _boxBytes(
-      Directory('${root.path}/seed${seedCount++}'),
-      'settings',
-      {'theme': 'dark'},
+  /// Opens the boxes the way startup does after recovery and reads them.
+  Future<({Map user, Map settings, bool marker})> readState(
+    Directory dir,
+  ) async {
+    Hive.init(dir.path);
+    final user = await Hive.openBox('user');
+    final settings = await Hive.openBox('settings');
+    final store = await Hive.openBox('userNoBackup');
+    final state = (
+      user: {for (final key in user.keys) key: user.get(key)},
+      settings: {for (final key in settings.keys) key: settings.get(key)},
+      marker: store.containsKey(storageRestorePendingKey),
     );
-    await appFile('settings.hive.restore.bak').writeAsBytes(settings);
+    await Hive.close();
+    return state;
+  }
 
-    Hive.init(appDir.path);
-    await recoverInterruptedRestore(appDir.path);
-    final settingsBox = await Hive.openBox('settings');
-    final userBox = await Hive.openBox('user');
+  Future<void> expectNoRestoreFiles(Directory dir) async {
+    for (final name in restoreFileNames.skip(3)) {
+      expect(
+        await File('${dir.path}/$name').exists(),
+        isFalse,
+        reason: '$name should be gone',
+      );
+    }
+  }
 
-    expect(settingsBox.get('theme'), 'dark');
-    expect(userBox.isEmpty, isTrue);
+  Future<BuildContext> contextFor(WidgetTester tester) async {
+    late BuildContext result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            result = context;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    return result;
+  }
+
+  /// A live app directory with the original boxes open, as restoreData
+  /// finds it.
+  Future<Directory> setUpApp({
+    Map<String, dynamic> settingsEntries = originalSettings,
+    bool markerPending = false,
+  }) async {
+    final dir = await freshDir('app');
+    Hive.init(dir.path);
+    final user = await Hive.openBox('user');
+    await user.putAll(originalUser);
+    final settings = await Hive.openBox('settings');
+    await settings.putAll(settingsEntries);
+    final store = await Hive.openBox('userNoBackup');
+    if (markerPending) await store.put(storageRestorePendingKey, true);
+    await user.flush();
+    await settings.flush();
+    await store.flush();
+    return dir;
+  }
+
+  void pickBackup(Uint8List? userBytes, Uint8List? settingsBytes) {
+    FilePickerPlatform.instance = FakePicker([
+      if (userBytes != null) MemoryFile('user.hive', userBytes),
+      if (settingsBytes != null) MemoryFile('settings.hive', settingsBytes),
+    ]);
+  }
+
+  /// Runs a restore while snapshotting the directory at every stage, then
+  /// replays each snapshot as a crash at that point: recovery must land on
+  /// the original pair or the restored pair, never a mix.
+  Future<void> crashMatrix(
+    BuildContext context, {
+    required Uint8List settingsBackup,
+    required Map<String, dynamic> settingsBefore,
+    required Map<String, dynamic> settingsAfter,
+    bool markerPending = false,
+    bool pickUser = true,
+    bool pickSettings = true,
+  }) async {
+    final userBackup = await boxBytes('user', restoredUser);
+    final dir = await setUpApp(
+      settingsEntries: settingsBefore,
+      markerPending: markerPending,
+    );
+    pickBackup(
+      pickUser ? userBackup : null,
+      pickSettings ? settingsBackup : null,
+    );
+    final snapshots = <String, Map<String, Uint8List>>{
+      'initial': await snapshotDir(dir),
+    };
+    restoreFault = (stage) async {
+      snapshots[stage] = await snapshotDir(dir);
+    };
+    final result = await restoreData(context);
+    restoreFault = null;
+    expect(result.success, isTrue, reason: result.message);
+    expect(
+      Hive.box('user').get('likedSongs'),
+      pickUser ? ['restored'] : ['original'],
+    );
+    await Hive.close();
+
+    final pickedBoxes = [if (pickUser) 'user', if (pickSettings) 'settings'];
+    final originalStages = [
+      'initial',
+      for (final box in pickedBoxes) 'staged:$box',
+      'journal',
+      'marker',
+      for (final box in pickedBoxes) ...['bakMoved:$box', 'restored:$box'],
+      if (pickSettings) 'deviceSettingsApplied',
+    ];
+    const restoredStages = ['committed', 'cleaned'];
+    expect(snapshots.keys, containsAll([...originalStages, ...restoredStages]));
+
+    for (final stage in [...originalStages, ...restoredStages]) {
+      final replayDir = await writeSnapshot(snapshots[stage]!);
+      Hive.init(replayDir.path);
+      await recoverInterruptedRestore(replayDir.path);
+      await Hive.close();
+      final state = await readState(replayDir);
+      final expectRestored = restoredStages.contains(stage);
+      expect(
+        state.user,
+        expectRestored && pickUser ? restoredUser : originalUser,
+        reason: 'user after crash at $stage',
+      );
+      expect(
+        state.settings,
+        expectRestored ? settingsAfter : settingsBefore,
+        reason: 'settings after crash at $stage',
+      );
+      // A rolled-back restore clears its own marker; a committed one and a
+      // marker that was already pending stay for sync reconciliation.
+      expect(
+        state.marker,
+        expectRestored || markerPending,
+        reason: 'marker after crash at $stage',
+      );
+      await expectNoRestoreFiles(replayDir);
+    }
+  }
+
+  testWidgets('crash at every restore stage lands on one consistent pair', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        settingsBefore: originalSettings,
+        settingsAfter: restoredSettings,
+      );
+    });
+  });
+
+  testWidgets('crash matrix with an empty settings backup', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      await crashMatrix(
+        context,
+        settingsBackup: Uint8List(0),
+        settingsBefore: originalSettings,
+        // Only this device's settings survive an empty backup.
+        settingsAfter: deviceSettings,
+      );
+    });
+  });
+
+  testWidgets('crash matrix without device settings to preserve', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        settingsBefore: const {'theme': 'light'},
+        // The other device's settings must not arrive either.
+        settingsAfter: const {'theme': 'dark'},
+      );
+    });
+  });
+
+  testWidgets('crash matrix keeps a marker that was already pending', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        settingsBefore: originalSettings,
+        settingsAfter: restoredSettings,
+        markerPending: true,
+      );
+    });
+  });
+
+  testWidgets('crash matrix restoring the user box alone', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      await crashMatrix(
+        context,
+        settingsBackup: Uint8List(0),
+        settingsBefore: originalSettings,
+        settingsAfter: originalSettings,
+        pickSettings: false,
+      );
+    });
+  });
+
+  testWidgets('crash matrix restoring the settings box alone', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        settingsBefore: originalSettings,
+        settingsAfter: restoredSettings,
+        pickUser: false,
+      );
+    });
+  });
+
+  testWidgets('a failure at every pre-commit stage rolls both boxes back', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final userBackup = await boxBytes('user', restoredUser);
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      for (final stage in [
+        'staged:user',
+        'staged:settings',
+        'journal',
+        'marker',
+        'bakMoved:user',
+        'restored:user',
+        'bakMoved:settings',
+        'restored:settings',
+        'deviceSettingsApplied',
+      ]) {
+        final dir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        var changed = false;
+        restoreFault = (current) async {
+          if (current == stage) throw StateError(stage);
+        };
+        final result = await restoreData(
+          context,
+          onStorageChanged: (value) => changed = value,
+        );
+        restoreFault = null;
+        expect(result.success, isFalse, reason: stage);
+        expect(changed, isFalse, reason: 'changed after failure at $stage');
+        expect(Hive.box('user').get('likedSongs'), ['original'], reason: stage);
+        expect(Hive.box('settings').get('theme'), 'light', reason: stage);
+        expect(
+          Hive.box('settings').get('localSyncEnabled'),
+          isTrue,
+          reason: stage,
+        );
+        expect(
+          Hive.box('userNoBackup').containsKey(storageRestorePendingKey),
+          isFalse,
+          reason: 'marker after failure at $stage',
+        );
+        await Hive.close();
+        await expectNoRestoreFiles(dir);
+      }
+    });
+  });
+
+  testWidgets('a failure after commit reports the restored state', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final userBackup = await boxBytes('user', restoredUser);
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      for (final stage in ['committed', 'cleaned']) {
+        final dir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        var changed = false;
+        restoreFault = (current) async {
+          if (current == stage) throw StateError(stage);
+        };
+        final result = await restoreData(
+          context,
+          onStorageChanged: (value) => changed = value,
+        );
+        restoreFault = null;
+        expect(result.success, isFalse, reason: stage);
+        expect(changed, isTrue, reason: stage);
+        expect(Hive.box('user').get('likedSongs'), ['restored'], reason: stage);
+        expect(Hive.box('settings').get('theme'), 'dark', reason: stage);
+        expect(
+          Hive.box('settings').get('localSyncEnabled'),
+          isTrue,
+          reason: stage,
+        );
+        await Hive.close();
+        // Startup recovery cleans any originals the interruption left.
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+        await expectNoRestoreFiles(dir);
+        final state = await readState(dir);
+        expect(state.user, restoredUser, reason: stage);
+        expect(state.settings, restoredSettings, reason: stage);
+        expect(state.marker, isTrue, reason: stage);
+      }
+    });
+  });
+
+  testWidgets('consecutive restores work and keep device settings', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final backups = <String, (Uint8List, Uint8List)>{};
+      for (final theme in ['dark', 'sepia']) {
+        backups[theme] = (
+          await boxBytes('user', {
+            'likedSongs': [theme],
+          }),
+          await boxBytes('settings', {...backupSettings, 'theme': theme}),
+        );
+      }
+      final dir = await setUpApp();
+      for (final theme in ['dark', 'sepia']) {
+        pickBackup(backups[theme]!.$1, backups[theme]!.$2);
+        final result = await restoreData(context);
+        expect(result.success, isTrue, reason: result.message);
+        expect(Hive.box('user').get('likedSongs'), [theme]);
+        expect(Hive.box('settings').get('theme'), theme);
+        expect(Hive.box('settings').get('localSyncEnabled'), isTrue);
+      }
+      await Hive.close();
+      await expectNoRestoreFiles(dir);
+    });
+  });
+
+  testWidgets('a restore refuses to start over an unfinished journal', (
+    tester,
+  ) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final userBackup = await boxBytes('user', restoredUser);
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      final dir = await setUpApp();
+      await File('${dir.path}/backup-restore.journal')
+          .writeAsString('{"version":1}', flush: true);
+      pickBackup(userBackup, settingsBackup);
+      final result = await restoreData(context);
+      expect(result.success, isFalse);
+      expect(Hive.box('user').get('likedSongs'), ['original']);
+      expect(Hive.box('settings').get('theme'), 'light');
+      await Hive.close();
+      expect(await File('${dir.path}/backup-restore.journal').exists(), isTrue);
+    });
+  });
+
+  String hash(Uint8List bytes) => sha256.convert(bytes).toString();
+
+  Future<void> writeJournal(
+    Directory dir, {
+    required Map<String, (Uint8List, Uint8List)> boxes,
+    Map<String, dynamic>? deviceSettings = deviceSettings,
+    bool markerWasPending = false,
+  }) => File('${dir.path}/backup-restore.journal').writeAsString(
+    jsonEncode({
+      'version': 1,
+      'markerWasPending': markerWasPending,
+      'boxes': {
+        for (final entry in boxes.entries)
+          entry.key: {
+            'original': hash(entry.value.$1),
+            'staged': hash(entry.value.$2),
+          },
+      },
+      'deviceSettings': deviceSettings,
+    }),
+    flush: true,
+  );
+
+  Future<void> putFile(Directory dir, String name, Uint8List bytes) =>
+      File('${dir.path}/$name').writeAsBytes(bytes, flush: true);
+
+  test(
+    'journal recovery completes both boxes when an original is gone',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      // User already swapped and its original lost; settings not yet swapped.
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(dir, 'settings.hive', settingsOriginal);
+      await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.user, restoredUser);
+      expect(state.settings, restoredSettings);
+      expect(state.marker, isTrue);
+      await expectNoRestoreFiles(dir);
+    },
+  );
+
+  test('journal recovery completes an empty settings backup', () async {
+    final dir = await freshDir('app');
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    await putFile(dir, 'user.hive', userStaged);
+    await putFile(dir, 'settings.hive.restore.tmp', Uint8List(0));
+    await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+    await writeJournal(
+      dir,
+      boxes: {
+        'user': (userOriginal, userStaged),
+        'settings': (settingsOriginal, Uint8List(0)),
+      },
+    );
+
+    Hive.init(dir.path);
+    await recoverInterruptedRestore(dir.path);
+    await Hive.close();
+
+    final state = await readState(dir);
+    expect(state.user, restoredUser);
+    expect(state.settings, deviceSettings);
+    await expectNoRestoreFiles(dir);
+  });
+
+  test(
+    'journal recovery rolls back a settings swap interrupted midway',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      // User swapped, settings live file renamed aside but staged not in.
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(dir, 'user.hive.restore.bak', userOriginal);
+      await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.user, originalUser);
+      expect(state.settings, originalSettings);
+      expect(state.marker, isFalse);
+      await expectNoRestoreFiles(dir);
+    },
+  );
+
+  test(
+    'journal recovery refuses an impossible state and preserves it',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      // Neither direction is possible: the user original and the staged
+      // settings are both gone.
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(dir, 'settings.hive', settingsOriginal);
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+      final before = comparable(await snapshotDir(dir));
+
+      Hive.init(dir.path);
+      await expectLater(recoverInterruptedRestore(dir.path), throwsStateError);
+      await Hive.close();
+      expect(comparable(await snapshotDir(dir)), before);
+
+      // Once the staged settings are back, the next launch completes both.
+      await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+      final state = await readState(dir);
+      expect(state.user, restoredUser);
+      expect(state.settings, restoredSettings);
+    },
+  );
+
+  test('a corrupt journal blocks recovery and preserves every file', () async {
+    final dir = await freshDir('app');
+    await putFile(dir, 'user.hive', await boxBytes('user', originalUser));
+    await putFile(
+      dir,
+      'settings.hive',
+      await boxBytes('settings', originalSettings),
+    );
+    for (final journal in [
+      'not json',
+      '{"version":2,"markerWasPending":false,"boxes":{},"deviceSettings":null}',
+      // ignore: no_adjacent_strings_in_list
+      '{"version":1,"markerWasPending":false,"boxes":{"cache":'
+          '{"original":"${'a' * 64}","staged":"${'b' * 64}"}},'
+          '"deviceSettings":null}',
+      // ignore: no_adjacent_strings_in_list
+      '{"version":1,"markerWasPending":false,"boxes":{"user":'
+          '{"original":"xyz","staged":"${'b' * 64}"}},"deviceSettings":null}',
+    ]) {
+      await File('${dir.path}/backup-restore.journal')
+          .writeAsString(journal, flush: true);
+      final before = comparable(await snapshotDir(dir));
+      Hive.init(dir.path);
+      await expectLater(
+        recoverInterruptedRestore(dir.path),
+        throwsFormatException,
+        reason: journal,
+      );
+      await Hive.close();
+      expect(comparable(await snapshotDir(dir)), before, reason: journal);
+    }
+  });
+
+  test('a tampered staged file is never installed over the original', () async {
+    final dir = await freshDir('app');
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    final settingsStaged = await boxBytes('settings', backupSettings);
+    final tampered = Uint8List.fromList(userStaged)..[10] ^= 0xff;
+    await putFile(dir, 'user.hive.restore.tmp', tampered);
+    await putFile(dir, 'user.hive.restore.bak', userOriginal);
+    await putFile(dir, 'settings.hive', settingsOriginal);
+    await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+    await writeJournal(
+      dir,
+      boxes: {
+        'user': (userOriginal, userStaged),
+        'settings': (settingsOriginal, settingsStaged),
+      },
+    );
+
+    Hive.init(dir.path);
+    await recoverInterruptedRestore(dir.path);
+    await Hive.close();
+
+    final state = await readState(dir);
+    expect(state.user, originalUser);
+    expect(state.settings, originalSettings);
+  });
+
+  test('a tampered original copy makes recovery complete instead', () async {
+    final dir = await freshDir('app');
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    final settingsStaged = await boxBytes('settings', backupSettings);
+    final tampered = Uint8List.fromList(userOriginal)..[10] ^= 0xff;
+    await putFile(dir, 'user.hive.restore.tmp', userStaged);
+    await putFile(dir, 'user.hive.restore.bak', tampered);
+    await putFile(dir, 'settings.hive', settingsOriginal);
+    await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+    await writeJournal(
+      dir,
+      boxes: {
+        'user': (userOriginal, userStaged),
+        'settings': (settingsOriginal, settingsStaged),
+      },
+    );
+
+    Hive.init(dir.path);
+    await recoverInterruptedRestore(dir.path);
+    await Hive.close();
+
+    final state = await readState(dir);
+    expect(state.user, restoredUser);
+    expect(state.settings, restoredSettings);
+    expect(state.marker, isTrue);
+  });
+
+  test('a zero-byte placeholder beside a journal still rolls back', () async {
+    final dir = await freshDir('app');
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    final settingsStaged = await boxBytes('settings', backupSettings);
+    // A startup that opened the missing user box left a zero-byte file and
+    // the settings box already swapped.
+    await putFile(dir, 'user.hive', Uint8List(0));
+    await putFile(dir, 'user.hive.restore.tmp', userStaged);
+    await putFile(dir, 'user.hive.restore.bak', userOriginal);
+    await putFile(dir, 'settings.hive', settingsStaged);
+    await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+    await writeJournal(
+      dir,
+      boxes: {
+        'user': (userOriginal, userStaged),
+        'settings': (settingsOriginal, settingsStaged),
+      },
+    );
+
+    Hive.init(dir.path);
+    await recoverInterruptedRestore(dir.path);
+    await Hive.close();
+
+    final state = await readState(dir);
+    expect(state.user, originalUser);
+    expect(state.settings, originalSettings);
+  });
+
+  test('completing without recorded device settings is refused', () async {
+    final dir = await freshDir('app');
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    final settingsStaged = await boxBytes('settings', backupSettings);
+    await putFile(dir, 'user.hive', userStaged);
+    await putFile(dir, 'settings.hive', settingsOriginal);
+    await putFile(dir, 'settings.hive.restore.tmp', settingsStaged);
+    await writeJournal(
+      dir,
+      boxes: {
+        'user': (userOriginal, userStaged),
+        'settings': (settingsOriginal, settingsStaged),
+      },
+      deviceSettings: null,
+    );
+    final before = comparable(await snapshotDir(dir));
+
+    Hive.init(dir.path);
+    await expectLater(recoverInterruptedRestore(dir.path), throwsStateError);
+    await Hive.close();
+    expect(comparable(await snapshotDir(dir)), before);
+  });
+
+  test('single-box journals settle that box alone', () async {
+    final userOriginal = await boxBytes('user', originalUser);
+    final userStaged = await boxBytes('user', restoredUser);
+    final settingsOriginal = await boxBytes('settings', originalSettings);
+    final settingsStaged = await boxBytes('settings', backupSettings);
+
+    final rollbackDir = await freshDir('app');
+    await putFile(rollbackDir, 'user.hive', userStaged);
+    await putFile(rollbackDir, 'user.hive.restore.bak', userOriginal);
+    await putFile(rollbackDir, 'settings.hive', settingsOriginal);
+    await writeJournal(
+      rollbackDir,
+      boxes: {'user': (userOriginal, userStaged)},
+    );
+    Hive.init(rollbackDir.path);
+    await recoverInterruptedRestore(rollbackDir.path);
+    await Hive.close();
+    var state = await readState(rollbackDir);
+    expect(state.user, originalUser);
+    expect(state.settings, originalSettings);
+
+    final forwardDir = await freshDir('app');
+    await putFile(forwardDir, 'user.hive', userOriginal);
+    await putFile(forwardDir, 'settings.hive.restore.tmp', settingsStaged);
+    await writeJournal(
+      forwardDir,
+      boxes: {'settings': (settingsOriginal, settingsStaged)},
+    );
+    Hive.init(forwardDir.path);
+    await recoverInterruptedRestore(forwardDir.path);
+    await Hive.close();
+    state = await readState(forwardDir);
+    expect(state.user, originalUser);
+    expect(state.settings, restoredSettings);
+    expect(state.marker, isTrue);
+  });
+
+  test(
+    'crashing during rollback or completion still settles consistently',
+    () async {
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+
+      Future<void> replayRecoverySnapshots(
+        Directory dir, {
+        required Map expectedUser,
+        required Map expectedSettings,
+      }) async {
+        final snapshots = <String, Map<String, Uint8List>>{};
+        restoreFault = (stage) async {
+          snapshots[stage] = await snapshotDir(dir);
+        };
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+        restoreFault = null;
+        expect(snapshots, isNotEmpty);
+        for (final entry in snapshots.entries) {
+          final replayDir = await writeSnapshot(entry.value);
+          Hive.init(replayDir.path);
+          await recoverInterruptedRestore(replayDir.path);
+          await Hive.close();
+          final state = await readState(replayDir);
+          expect(state.user, expectedUser, reason: 'crash at ${entry.key}');
+          expect(
+            state.settings,
+            expectedSettings,
+            reason: 'crash at ${entry.key}',
+          );
+          await expectNoRestoreFiles(replayDir);
+        }
+      }
+
+      final rollbackDir = await freshDir('app');
+      await putFile(rollbackDir, 'user.hive', userStaged);
+      await putFile(rollbackDir, 'user.hive.restore.bak', userOriginal);
+      await putFile(rollbackDir, 'settings.hive.restore.tmp', settingsStaged);
+      await putFile(rollbackDir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        rollbackDir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+      await replayRecoverySnapshots(
+        rollbackDir,
+        expectedUser: originalUser,
+        expectedSettings: originalSettings,
+      );
+
+      final forwardDir = await freshDir('app');
+      await putFile(forwardDir, 'user.hive', userStaged);
+      await putFile(forwardDir, 'settings.hive', settingsOriginal);
+      await putFile(forwardDir, 'settings.hive.restore.tmp', settingsStaged);
+      await putFile(forwardDir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        forwardDir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+      await replayRecoverySnapshots(
+        forwardDir,
+        expectedUser: restoredUser,
+        expectedSettings: restoredSettings,
+      );
+    },
+  );
+
+  group('states left by builds without a journal', () {
+    test('an empty staged settings file is installed, not skipped', () async {
+      final dir = await freshDir('app');
+      await putFile(dir, 'user.hive', await boxBytes('user', originalUser));
+      await putFile(dir, 'settings.hive.restore.tmp', Uint8List(0));
+      await putFile(
+        dir,
+        'settings.hive.restore.bak',
+        await boxBytes('settings', originalSettings),
+      );
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.settings, isEmpty);
+      await expectNoRestoreFiles(dir);
+    });
+
+    test(
+      'a zero-byte settings file with only its original beside it stays',
+      () async {
+        final dir = await freshDir('app');
+        await putFile(dir, 'user.hive', await boxBytes('user', originalUser));
+        await putFile(dir, 'settings.hive', Uint8List(0));
+        await putFile(
+          dir,
+          'settings.hive.restore.bak',
+          await boxBytes('settings', originalSettings),
+        );
+
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+
+        final state = await readState(dir);
+        expect(state.settings, isEmpty);
+        await expectNoRestoreFiles(dir);
+      },
+    );
+
+    test('leftover copies beside whole live files are removed', () async {
+      final dir = await freshDir('app');
+      await putFile(dir, 'user.hive', await boxBytes('user', originalUser));
+      await putFile(
+        dir,
+        'settings.hive',
+        await boxBytes('settings', originalSettings),
+      );
+      await putFile(
+        dir,
+        'user.hive.restore.tmp',
+        await boxBytes('user', restoredUser),
+      );
+      await putFile(
+        dir,
+        'settings.hive.restore.bak',
+        await boxBytes('settings', backupSettings),
+      );
+      await File('${dir.path}/backup-restore.journal.tmp')
+          .writeAsString('partial', flush: true);
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      // A second launch finds nothing to mistake for an active restore.
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.user, originalUser);
+      expect(state.settings, originalSettings);
+      await expectNoRestoreFiles(dir);
+    });
+
+    test(
+      'a missing box falls back to its original when staged is cut off',
+      () async {
+        final dir = await freshDir('app');
+        final staged = await boxBytes('user', restoredUser);
+        await putFile(
+          dir,
+          'user.hive.restore.tmp',
+          Uint8List.sublistView(staged, 0, staged.length - 2),
+        );
+        await putFile(
+          dir,
+          'user.hive.restore.bak',
+          await boxBytes('user', originalUser),
+        );
+        await putFile(
+          dir,
+          'settings.hive',
+          await boxBytes('settings', originalSettings),
+        );
+
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+
+        final state = await readState(dir);
+        expect(state.user, originalUser);
+        await expectNoRestoreFiles(dir);
+      },
+    );
+
+    test(
+      'invalid copies beside a missing box block and are preserved',
+      () async {
+        final dir = await freshDir('app');
+        await putFile(
+          dir,
+          'user.hive.restore.tmp',
+          Uint8List.fromList([1, 2, 3, 4, 5]),
+        );
+        await putFile(
+          dir,
+          'user.hive.restore.bak',
+          Uint8List.fromList([6, 7, 8]),
+        );
+        await putFile(
+          dir,
+          'settings.hive',
+          await boxBytes('settings', originalSettings),
+        );
+        final before = comparable(await snapshotDir(dir));
+
+        Hive.init(dir.path);
+        await expectLater(
+          recoverInterruptedRestore(dir.path),
+          throwsStateError,
+        );
+        await Hive.close();
+        expect(comparable(await snapshotDir(dir)), before);
+        expect(await File('${dir.path}/user.hive').exists(), isFalse);
+
+        // The next launch retries and succeeds once a valid copy is there.
+        await putFile(
+          dir,
+          'user.hive.restore.bak',
+          await boxBytes('user', originalUser),
+        );
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+        final state = await readState(dir);
+        expect(state.user, originalUser);
+      },
+    );
+
+    test('a damaged live file keeps its rescue copies and blocks', () async {
+      final dir = await freshDir('app');
+      await putFile(dir, 'user.hive', Uint8List.fromList([1, 2, 3, 4, 5]));
+      await putFile(
+        dir,
+        'user.hive.restore.bak',
+        await boxBytes('user', originalUser),
+      );
+      await putFile(
+        dir,
+        'settings.hive',
+        await boxBytes('settings', originalSettings),
+      );
+      final before = comparable(await snapshotDir(dir));
+
+      Hive.init(dir.path);
+      await expectLater(recoverInterruptedRestore(dir.path), throwsStateError);
+      await Hive.close();
+      expect(comparable(await snapshotDir(dir)), before);
+    });
+
+    test('no files at all is a fresh start, not an error', () async {
+      final dir = await freshDir('app');
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+      expect(await dir.list().toList(), isEmpty);
+    });
   });
 }
