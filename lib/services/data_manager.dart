@@ -362,6 +362,7 @@ class _RestoreJournal {
     required this.markerWasPending,
     required this.boxes,
     required this.deviceSettings,
+    this.settingsContentHash,
   });
 
   /// Whether the sync restore marker was already pending before this
@@ -373,6 +374,13 @@ class _RestoreJournal {
   /// when they could not be recorded in the journal. Rolling back does not
   /// need them; completing a restore whose original copy is gone does.
   final Map<String, dynamic>? deviceSettings;
+
+  /// Hash of the staged settings content without the device settings, or
+  /// null when it could not be recorded. Once the device settings are put
+  /// back the installed file matches neither recorded file hash, so this
+  /// is what proves it is the staged settings and not, say, the original
+  /// settings beside a restored user box.
+  final String? settingsContentHash;
 }
 
 Future<({String message, bool success})> restoreData(
@@ -458,6 +466,10 @@ Future<({String message, bool success})> restoreData(
   var recoveryPending = false;
   String? restoreDir;
   _RestoreJournal? journal;
+  // The settings content a completed restore must hold: the backup's own
+  // entries with this device's settings put back over them.
+  Map<String, dynamic>? expectedSettings;
+  Map<String, dynamic>? expectedSettingsContent;
   final settings = Hive.box('settings');
   final deviceSettings = {
     for (final key in _deviceSettings)
@@ -470,7 +482,14 @@ Future<({String message, bool success})> restoreData(
       if (boxName == 'user' && backupBytes[boxName]!.isEmpty) {
         throw const FormatException('Empty backup: user');
       }
-      await validateHiveBackup(boxName, backupBytes[boxName]!);
+      if (boxName == 'settings') {
+        expectedSettingsContent = _withoutDeviceSettings(
+          await _decodeHiveBackup(boxName, backupBytes[boxName]!),
+        );
+        expectedSettings = {...expectedSettingsContent, ...deviceSettings};
+      } else {
+        await validateHiveBackup(boxName, backupBytes[boxName]!);
+      }
     }
     for (final boxName in boxNames) {
       if (Hive.isBoxOpen(boxName)) {
@@ -515,6 +534,9 @@ Future<({String message, bool success})> restoreData(
           ),
       },
       deviceSettings: _jsonSnapshot(deviceSettings),
+      settingsContentHash: expectedSettingsContent == null
+          ? null
+          : _settingsContentHash(expectedSettingsContent),
     );
     await _writeRestoreJournal(restoreDir, journal);
     journalWritten = true;
@@ -543,11 +565,23 @@ Future<({String message, bool success})> restoreData(
       await _applyDeviceSettings(deviceSettings, closeAfter: false);
       deviceSettingsApplied = true;
       await restoreFault?.call('deviceSettingsApplied');
+      // Prove the installed settings are the backup's content with this
+      // device's values over it before committing; anything else rolls
+      // back while the journal can still settle the pair.
+      final liveSettings = await _liveSettingsContent(
+        File(boxPaths['settings']!),
+      );
+      if (liveSettings == null ||
+          !_deepValueEquals(liveSettings, expectedSettings)) {
+        throw StateError('Restored settings do not match the backup');
+      }
     }
 
-    // Deleting the journal commits the restore. The `.restore.bak`
-    // originals are removed afterwards; a crash in between leaves them as
-    // orphans next to the restored files, which startup cleans up.
+    // Deleting the journal commits the restore, so everything the commit
+    // depends on is final and proven above. The `.restore.bak` originals
+    // are removed afterwards; a crash in between leaves them as orphans
+    // next to the restored files, which startup cleans up.
+    await restoreFault?.call('journalRemoval');
     await File('$restoreDir/$_restoreJournalName').delete();
     committed = true;
     await restoreFault?.call('committed');
@@ -570,6 +604,9 @@ Future<({String message, bool success})> restoreData(
           if (Hive.isBoxOpen(boxName)) await Hive.box(boxName).close();
         }
         await _rollbackRestore(restoreDir, journal);
+        // The original pair is proven back in place, device settings
+        // included; the finally block must not write them again.
+        deviceSettingsApplied = true;
       } catch (rollbackError, rollbackStackTrace) {
         logger.log(
           'Failed to roll back the restore',
@@ -577,36 +614,86 @@ Future<({String message, bool success})> restoreData(
           stackTrace: rollbackStackTrace,
         );
         // The journal only goes when the live files provably form one
-        // coherent pair: every box back on its original file, or every
-        // box on its staged file (settings may already carry this
-        // device's values). Mere existence would accept a mixed pair
-        // a failed rollback left behind. Anything else keeps the
-        // journal and the boxes stay closed, so startup recovery
-        // settles the pair before anything writes over it.
-        var allOriginal = true;
-        var allStaged = true;
-        for (final entry in journal.boxes.entries) {
-          final liveFile = File(boxPaths[entry.key]!);
-          final liveHash = await _fileHash(liveFile);
-          allOriginal &= liveHash == entry.value.originalHash;
-          var staged = liveHash == entry.value.stagedHash;
-          if (!staged && entry.key == 'settings' && deviceSettingsApplied) {
-            staged = await _isWholeHiveFile(entry.key, liveFile);
+        // coherent pair: every box back on its original file by hash, or
+        // every box on its staged file, with the settings content proven
+        // to be the backup's own entries. A whole settings file proves
+        // nothing on its own: the original settings beside a restored
+        // user box are whole too, and accepting that mixed pair would
+        // delete the journal that could still settle it. The device
+        // settings and the sync marker are final before the journal is
+        // removed, never in the finally block after it. Anything that
+        // cannot be proven keeps the journal and the boxes stay closed,
+        // so startup recovery settles the pair before anything writes
+        // over it.
+        try {
+          var allOriginal = true;
+          var allStaged = true;
+          for (final entry in journal.boxes.entries) {
+            final liveFile = File(boxPaths[entry.key]!);
+            final liveHash = await _fileHash(liveFile);
+            allOriginal &= liveHash == entry.value.originalHash;
+            var staged = liveHash == entry.value.stagedHash;
+            if (!staged && entry.key == 'settings') {
+              final liveSettings = await _liveSettingsContent(liveFile);
+              staged =
+                  liveSettings != null &&
+                  _deepValueEquals(
+                    _withoutDeviceSettings(liveSettings),
+                    expectedSettingsContent,
+                  );
+            }
+            allStaged &= staged;
           }
-          allStaged &= staged;
-        }
-        if (allOriginal || allStaged) {
-          await _deleteQuietly(File('$restoreDir/$_restoreJournalName'));
+          if (allOriginal) {
+            if (!journal.markerWasPending) {
+              try {
+                await clearStorageRestorePending();
+              } catch (e, stackTrace) {
+                logger.log(
+                  'Failed to clear the restore marker after rollback',
+                  error: e,
+                  stackTrace: stackTrace,
+                );
+              }
+            }
+            await restoreFault?.call('journalRemoval');
+            await _removeRestoreJournal(restoreDir);
+            deviceSettingsApplied = true;
+          } else if (allStaged) {
+            await markStorageRestorePending();
+            if (boxNames.contains('settings')) {
+              await _applyDeviceSettings(deviceSettings, closeAfter: true);
+              final liveSettings = await _liveSettingsContent(
+                File(boxPaths['settings']!),
+              );
+              if (liveSettings == null ||
+                  !_deepValueEquals(liveSettings, expectedSettings)) {
+                throw StateError('Restored settings do not match the backup');
+              }
+              deviceSettingsApplied = true;
+            }
+            await restoreFault?.call('journalRemoval');
+            await _removeRestoreJournal(restoreDir);
+          } else {
+            throw StateError('Restore rollback left a mixed state');
+          }
           for (final boxName in boxNames) {
             await _deleteQuietly(File('${boxPaths[boxName]}.restore.tmp'));
             await _deleteQuietly(File('${boxPaths[boxName]}.restore.bak'));
           }
-        } else {
-          recoveryPending = true;
+        } catch (acceptError, acceptStackTrace) {
           logger.log(
-            'Restore rollback left a mixed state; keeping the journal '
-            'for startup recovery and leaving the boxes closed',
+            'Keeping the restore journal for startup recovery and '
+            'leaving the boxes closed',
+            error: acceptError,
+            stackTrace: acceptStackTrace,
           );
+          recoveryPending = true;
+          for (final boxName in boxNames) {
+            try {
+              if (Hive.isBoxOpen(boxName)) await Hive.box(boxName).close();
+            } catch (_) {}
+          }
         }
       }
     } else if (!journalWritten && staged) {
@@ -707,6 +794,76 @@ String _hashBytes(Uint8List bytes) => sha256.convert(bytes).toString();
 Future<String?> _fileHash(File file) async =>
     await file.exists() ? _hashBytes(await file.readAsBytes()) : null;
 
+/// The settings entries that come from the backup, without the device
+/// settings that are put back over them.
+Map<String, dynamic> _withoutDeviceSettings(Map<String, dynamic> content) => {
+  for (final entry in content.entries)
+    if (!_deviceSettings.contains(entry.key)) entry.key: entry.value,
+};
+
+/// The decoded content of a settings file, or null when it is missing or
+/// not a whole Hive file. An empty file is empty content.
+Future<Map<String, dynamic>?> _liveSettingsContent(File file) async {
+  try {
+    if (!await file.exists()) return null;
+    return await _decodeHiveBackup('settings', await file.readAsBytes());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Hash of settings content in a canonical JSON form, or null when a
+/// value is not JSON-shaped and so cannot be recorded in the journal.
+String? _settingsContentHash(Map<String, dynamic> content) {
+  try {
+    return _hashBytes(
+      Uint8List.fromList(utf8.encode(jsonEncode(_canonicalValue(content)))),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+Object? _canonicalValue(Object? value) {
+  final safe = _jsonSafeValue(value);
+  if (safe is Map<String, Object?>) {
+    final keys = safe.keys.toList()..sort();
+    return {for (final key in keys) key: _canonicalValue(safe[key])};
+  }
+  if (safe is List) return [for (final item in safe) _canonicalValue(item)];
+  return safe;
+}
+
+bool _deepValueEquals(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.entries.every(
+          (entry) =>
+              b.containsKey(entry.key) &&
+              _deepValueEquals(entry.value, b[entry.key]),
+        );
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_deepValueEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+/// Removes the journal, the commit point of a restore, and proves it is
+/// gone; a journal that could not be removed must keep the boxes closed
+/// for startup recovery instead of being forgotten.
+Future<void> _removeRestoreJournal(String directoryPath) async {
+  final journalFile = File('$directoryPath/$_restoreJournalName');
+  if (await journalFile.exists()) await journalFile.delete();
+  if (await journalFile.exists()) {
+    throw StateError('The backup restore journal could not be removed');
+  }
+}
+
 Future<bool> _boxesUnchanged(
   Map<String, String> boxPaths,
   Map<String, Uint8List> originalBytes,
@@ -786,6 +943,7 @@ Future<void> _writeRestoreJournal(
           },
       },
       'deviceSettings': journal.deviceSettings,
+      'settingsContent': journal.settingsContentHash,
     }),
     flush: true,
   );
@@ -836,10 +994,16 @@ _RestoreJournal _parseRestoreJournal(Uint8List bytes) {
     }
     deviceSettings = rawSettings;
   }
+  final rawContentHash = decoded['settingsContent'];
+  if (rawContentHash != null &&
+      (rawContentHash is! String || !hashPattern.hasMatch(rawContentHash))) {
+    throw const FormatException('Corrupt backup restore journal');
+  }
   return _RestoreJournal(
     markerWasPending: markerWasPending,
     boxes: boxes,
     deviceSettings: deviceSettings,
+    settingsContentHash: rawContentHash as String?,
   );
 }
 
@@ -924,15 +1088,26 @@ Future<void> _recoverJournal(
         liveHash != null &&
         liveHash != entry.value.originalHash) {
       // The settings file was already installed and this device's settings
-      // put back into it, so it no longer matches the staged hash.
-      forwardBox = await _isWholeHiveFile(entry.key, liveFile);
-      // An empty settings file is only the installed backup when the
-      // staged file was empty too; otherwise it is a placeholder an
-      // earlier startup created, not settings already reapplied.
-      if (forwardBox &&
-          await liveFile.length() == 0 &&
-          entry.value.stagedHash != _hashBytes(Uint8List(0))) {
-        forwardBox = false;
+      // put back into it, so it no longer matches the staged hash. The
+      // recorded content hash proves the backup's own entries are the
+      // ones installed; a whole file alone would also accept the
+      // original settings beside a restored user box. Journals written
+      // before the content hash existed fall back to wholeness, with an
+      // empty file only counting when the staged file was empty too,
+      // since otherwise it is a placeholder an earlier startup created.
+      if (journal.settingsContentHash != null) {
+        final liveSettings = await _liveSettingsContent(liveFile);
+        forwardBox =
+            liveSettings != null &&
+            _settingsContentHash(_withoutDeviceSettings(liveSettings)) ==
+                journal.settingsContentHash;
+      } else {
+        forwardBox = await _isWholeHiveFile(entry.key, liveFile);
+        if (forwardBox &&
+            await liveFile.length() == 0 &&
+            entry.value.stagedHash != _hashBytes(Uint8List(0))) {
+          forwardBox = false;
+        }
       }
     }
     forwardPossible &= forwardBox;
@@ -993,8 +1168,8 @@ Future<void> _rollbackRestore(
       );
     }
   }
-  final journalFile = File('$directoryPath/$_restoreJournalName');
-  if (await journalFile.exists()) await journalFile.delete();
+  await restoreFault?.call('journalRemoval');
+  await _removeRestoreJournal(directoryPath);
   await restoreFault?.call('journalCleared');
   logger.log('Rolled back an interrupted backup restore');
 }
@@ -1036,14 +1211,40 @@ Future<void> _completeRestore(
   if (deviceSettingsNeeded) {
     await _applyDeviceSettings(journal.deviceSettings!, closeAfter: true);
     await restoreFault?.call('deviceSettingsApplied');
+    // Prove the final settings before committing: the backup's own
+    // entries by content hash, this device's values exactly as recorded.
+    final liveSettings = await _liveSettingsContent(
+      File('$directoryPath/settings.hive'),
+    );
+    final deviceMatches =
+        liveSettings != null &&
+        _deviceSettings.every(
+          (key) =>
+              liveSettings.containsKey(key) ==
+                  journal.deviceSettings!.containsKey(key) &&
+              _deepValueEquals(liveSettings[key], journal.deviceSettings![key]),
+        );
+    final contentMatches =
+        liveSettings != null &&
+        (journal.settingsContentHash == null ||
+            _settingsContentHash(_withoutDeviceSettings(liveSettings)) ==
+                journal.settingsContentHash);
+    if (!deviceMatches || !contentMatches) {
+      throw StateError(
+        'Completing the settings restore did not produce the recorded '
+        'content; the journal was kept.',
+      );
+    }
   }
+  // Removing the journal commits the completed restore; the copies are
+  // cleaned up afterwards and startup removes any an interruption left.
+  await restoreFault?.call('journalRemoval');
+  await _removeRestoreJournal(directoryPath);
+  await restoreFault?.call('journalCleared');
   for (final boxName in journal.boxes.keys) {
     await _deleteQuietly(File('$directoryPath/$boxName.hive.restore.tmp'));
     await _deleteQuietly(File('$directoryPath/$boxName.hive.restore.bak'));
   }
-  final journalFile = File('$directoryPath/$_restoreJournalName');
-  if (await journalFile.exists()) await journalFile.delete();
-  await restoreFault?.call('journalCleared');
   logger.log('Completed an interrupted backup restore');
 }
 

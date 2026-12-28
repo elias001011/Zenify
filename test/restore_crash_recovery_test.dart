@@ -268,6 +268,7 @@ void main() {
       'marker',
       for (final box in pickedBoxes) ...['bakMoved:$box', 'restored:$box'],
       if (pickSettings) 'deviceSettingsApplied',
+      'journalRemoval',
     ];
     const restoredStages = ['committed', 'cleaned'];
     expect(snapshots.keys, containsAll([...originalStages, ...restoredStages]));
@@ -564,6 +565,171 @@ void main() {
         state = await readState(stagedDir);
         expect(state.user, restoredUser);
         expect(state.settings, restoredSettings);
+      });
+    },
+  );
+
+  testWidgets(
+    'a failure after device settings are applied cannot accept a mixed pair',
+    (tester) async {
+      final context = await contextFor(tester);
+      await tester.runAsync(() async {
+        final userBackup = await boxBytes('user', restoredUser);
+        final settingsBackup = await boxBytes('settings', backupSettings);
+        final dir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        // Device settings are already back in the restored settings box
+        // when the failure hits; rollback then restores the original
+        // settings but cannot restore the user box. The live pair is
+        // restored user + original settings, which must not be accepted
+        // as the staged pair just because the settings file is whole.
+        restoreFault = (stage) async {
+          if (stage == 'deviceSettingsApplied' || stage == 'rollback:user') {
+            throw StateError(stage);
+          }
+        };
+        final result = await restoreData(context);
+        restoreFault = null;
+        expect(result.success, isFalse);
+        expect(
+          await File('${dir.path}/backup-restore.journal').exists(),
+          isTrue,
+        );
+        expect(Hive.isBoxOpen('user'), isFalse);
+        expect(Hive.isBoxOpen('settings'), isFalse);
+        await Hive.close();
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+        final state = await readState(dir);
+        expect(state.user, originalUser);
+        expect(state.settings, originalSettings);
+        expect(state.marker, isFalse);
+        await expectNoRestoreFiles(dir);
+      });
+    },
+  );
+
+  testWidgets(
+    'device settings are final before the journal removal is attempted',
+    (tester) async {
+      final context = await contextFor(tester);
+      await tester.runAsync(() async {
+        final userBackup = await boxBytes('user', restoredUser);
+        final settingsBackup = await boxBytes('settings', backupSettings);
+        final dir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        // Failure before device settings are applied, rollback fails
+        // before touching anything, and the interruption lands right
+        // before the journal would be removed to accept the staged
+        // pair. At that point the live settings must already carry
+        // this device's values, because removing the journal is the
+        // commit and nothing after it may be load-bearing.
+        Map<String, Uint8List>? atRemoval;
+        restoreFault = (stage) async {
+          if (stage == 'journalRemoval') {
+            atRemoval = await snapshotDir(dir);
+            throw StateError(stage);
+          }
+          if (stage == 'restored:settings' || stage == 'rollback:settings') {
+            throw StateError(stage);
+          }
+        };
+        final result = await restoreData(context);
+        restoreFault = null;
+        expect(result.success, isFalse);
+        expect(atRemoval, isNotNull);
+        expect(atRemoval!.containsKey('backup-restore.journal'), isTrue);
+        final replayDir = await writeSnapshot(atRemoval!);
+        Hive.init(replayDir.path);
+        final settings = await Hive.openBox('settings');
+        expect({
+          for (final key in settings.keys) key: settings.get(key),
+        }, restoredSettings);
+        await Hive.close();
+        // The interrupted removal keeps the journal and the boxes
+        // closed; startup recovery settles one consistent pair, here
+        // the original one because its copies are still beside it.
+        expect(
+          await File('${dir.path}/backup-restore.journal').exists(),
+          isTrue,
+        );
+        expect(Hive.isBoxOpen('user'), isFalse);
+        expect(Hive.isBoxOpen('settings'), isFalse);
+        await Hive.close();
+        Hive.init(dir.path);
+        await recoverInterruptedRestore(dir.path);
+        await Hive.close();
+        final state = await readState(dir);
+        expect(state.user, originalUser);
+        expect(state.settings, originalSettings);
+        expect(state.marker, isFalse);
+        await expectNoRestoreFiles(dir);
+      });
+    },
+  );
+
+  testWidgets(
+    'journal recovery proves the installed settings content, not wholeness',
+    (tester) async {
+      final context = await contextFor(tester);
+      await tester.runAsync(() async {
+        final userBackup = await boxBytes('user', restoredUser);
+        final settingsBackup = await boxBytes('settings', backupSettings);
+        final dir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        Map<String, Uint8List>? atApplied;
+        restoreFault = (stage) async {
+          if (stage == 'deviceSettingsApplied') {
+            atApplied = await snapshotDir(dir);
+          }
+        };
+        final result = await restoreData(context);
+        restoreFault = null;
+        expect(result.success, isTrue, reason: result.message);
+        await Hive.close();
+        expect(atApplied, isNotNull);
+
+        // The user original is gone, so recovery would have to complete
+        // forwards, but the live settings hold this device's original
+        // entries in a whole file that matches neither recorded hash.
+        // Completing would accept a mixed pair; recovery must refuse
+        // and preserve every file.
+        final mixedDir = await writeSnapshot(atApplied!);
+        await File('${mixedDir.path}/user.hive.restore.bak').delete();
+        await File('${mixedDir.path}/settings.hive').writeAsBytes(
+          await boxBytes('settings', {...originalSettings, 'extra': true}),
+          flush: true,
+        );
+        final before = comparable(await snapshotDir(mixedDir));
+        Hive.init(mixedDir.path);
+        await expectLater(
+          recoverInterruptedRestore(mixedDir.path),
+          throwsStateError,
+        );
+        await Hive.close();
+        expect(comparable(await snapshotDir(mixedDir)), before);
+
+        // The same journal with the backup's settings only partly
+        // reapplied still completes: the backup's own entries prove
+        // the file, and reapplying the device settings is idempotent.
+        final partialDir = await writeSnapshot(atApplied!);
+        await File('${partialDir.path}/user.hive.restore.bak').delete();
+        await File('${partialDir.path}/settings.hive').writeAsBytes(
+          await boxBytes('settings', {
+            ...backupSettings,
+            'localSyncEnabled': true,
+          }),
+          flush: true,
+        );
+        Hive.init(partialDir.path);
+        await recoverInterruptedRestore(partialDir.path);
+        await Hive.close();
+        final state = await readState(partialDir);
+        expect(state.user, restoredUser);
+        expect(state.settings, restoredSettings);
+        expect(state.marker, isTrue);
+        await expectNoRestoreFiles(partialDir);
       });
     },
   );
