@@ -506,6 +506,68 @@ void main() {
     });
   });
 
+  testWidgets(
+    'a failed rollback keeps the journal unless the pair is coherent',
+    (tester) async {
+      final context = await contextFor(tester);
+      await tester.runAsync(() async {
+        final userBackup = await boxBytes('user', restoredUser);
+        final settingsBackup = await boxBytes('settings', backupSettings);
+
+        // Mixed pair: settings rolls back, user does not. The journal
+        // stays, the boxes stay closed, and startup recovery settles
+        // the original pair.
+        final mixedDir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        restoreFault = (stage) async {
+          if (stage == 'restored:settings' || stage == 'rollback:user') {
+            throw StateError(stage);
+          }
+        };
+        var result = await restoreData(context);
+        restoreFault = null;
+        expect(result.success, isFalse);
+        expect(
+          await File('${mixedDir.path}/backup-restore.journal').exists(),
+          isTrue,
+        );
+        expect(Hive.isBoxOpen('user'), isFalse);
+        expect(Hive.isBoxOpen('settings'), isFalse);
+        await Hive.close();
+        Hive.init(mixedDir.path);
+        await recoverInterruptedRestore(mixedDir.path);
+        await Hive.close();
+        var state = await readState(mixedDir);
+        expect(state.user, originalUser);
+        expect(state.settings, originalSettings);
+        expect(state.marker, isFalse);
+        await expectNoRestoreFiles(mixedDir);
+
+        // Coherent restored pair: rollback fails before touching
+        // anything, both boxes are staged, so the journal goes and
+        // the restored pair is accepted with device settings applied.
+        final stagedDir = await setUpApp();
+        pickBackup(userBackup, settingsBackup);
+        restoreFault = (stage) async {
+          if (stage == 'restored:settings' || stage == 'rollback:settings') {
+            throw StateError(stage);
+          }
+        };
+        result = await restoreData(context);
+        restoreFault = null;
+        expect(result.success, isFalse);
+        expect(Hive.box('user').get('likedSongs'), ['restored']);
+        expect(Hive.box('settings').get('theme'), 'dark');
+        expect(Hive.box('settings').get('localSyncEnabled'), isTrue);
+        await Hive.close();
+        await expectNoRestoreFiles(stagedDir);
+        state = await readState(stagedDir);
+        expect(state.user, restoredUser);
+        expect(state.settings, restoredSettings);
+      });
+    },
+  );
+
   testWidgets('a restore refuses to start over an unfinished journal', (
     tester,
   ) async {
@@ -827,6 +889,108 @@ void main() {
     expect(comparable(await snapshotDir(dir)), before);
   });
 
+  test(
+    'completing reapplies device settings over a partial third state',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      // User original is gone, so recovery must complete; settings is
+      // the backup with only one device value reapplied, as a crash
+      // halfway through reapplying leaves it.
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(
+        dir,
+        'settings.hive',
+        await boxBytes('settings', {
+          ...backupSettings,
+          'localSyncEnabled': true,
+        }),
+      );
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.user, restoredUser);
+      expect(state.settings, restoredSettings);
+      await expectNoRestoreFiles(dir);
+    },
+  );
+
+  test(
+    'an empty settings placeholder is not a reapplied third state',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(dir, 'settings.hive', Uint8List(0));
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+      );
+      final before = comparable(await snapshotDir(dir));
+
+      Hive.init(dir.path);
+      await expectLater(recoverInterruptedRestore(dir.path), throwsStateError);
+      await Hive.close();
+      expect(comparable(await snapshotDir(dir)), before);
+    },
+  );
+
+  test(
+    'a third-state settings file without recorded values is refused',
+    () async {
+      final dir = await freshDir('app');
+      final userOriginal = await boxBytes('user', originalUser);
+      final userStaged = await boxBytes('user', restoredUser);
+      final settingsOriginal = await boxBytes('settings', originalSettings);
+      final settingsStaged = await boxBytes('settings', backupSettings);
+      await putFile(dir, 'user.hive', userStaged);
+      await putFile(
+        dir,
+        'settings.hive',
+        await boxBytes('settings', {
+          ...backupSettings,
+          'localSyncEnabled': true,
+        }),
+      );
+      await putFile(dir, 'settings.hive.restore.bak', settingsOriginal);
+      await writeJournal(
+        dir,
+        boxes: {
+          'user': (userOriginal, userStaged),
+          'settings': (settingsOriginal, settingsStaged),
+        },
+        deviceSettings: null,
+      );
+      final before = comparable(await snapshotDir(dir));
+
+      Hive.init(dir.path);
+      await expectLater(recoverInterruptedRestore(dir.path), throwsStateError);
+      await Hive.close();
+      expect(comparable(await snapshotDir(dir)), before);
+    },
+  );
+
   test('single-box journals settle that box alone', () async {
     final userOriginal = await boxBytes('user', originalUser);
     final userStaged = await boxBytes('user', restoredUser);
@@ -979,6 +1143,53 @@ void main() {
         final state = await readState(dir);
         expect(state.settings, isEmpty);
         await expectNoRestoreFiles(dir);
+      },
+    );
+
+    test('a zero-byte user file recovers its original beside it', () async {
+      final dir = await freshDir('app');
+      await putFile(dir, 'user.hive', Uint8List(0));
+      await putFile(
+        dir,
+        'user.hive.restore.bak',
+        await boxBytes('user', originalUser),
+      );
+      await putFile(
+        dir,
+        'settings.hive',
+        await boxBytes('settings', originalSettings),
+      );
+
+      Hive.init(dir.path);
+      await recoverInterruptedRestore(dir.path);
+      await Hive.close();
+
+      final state = await readState(dir);
+      expect(state.user, originalUser);
+      expect(state.settings, originalSettings);
+      await expectNoRestoreFiles(dir);
+    });
+
+    test(
+      'a zero-byte user file with an invalid original blocks and keeps it',
+      () async {
+        final dir = await freshDir('app');
+        await putFile(dir, 'user.hive', Uint8List(0));
+        await putFile(dir, 'user.hive.restore.bak', Uint8List.fromList([1, 2]));
+        await putFile(
+          dir,
+          'settings.hive',
+          await boxBytes('settings', originalSettings),
+        );
+        final before = comparable(await snapshotDir(dir));
+
+        Hive.init(dir.path);
+        await expectLater(
+          recoverInterruptedRestore(dir.path),
+          throwsStateError,
+        );
+        await Hive.close();
+        expect(comparable(await snapshotDir(dir)), before);
       },
     );
 

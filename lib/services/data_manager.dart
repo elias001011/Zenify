@@ -455,6 +455,7 @@ Future<({String message, bool success})> restoreData(
   var journalWritten = false;
   var committed = false;
   var deviceSettingsApplied = false;
+  var recoveryPending = false;
   String? restoreDir;
   _RestoreJournal? journal;
   final settings = Hive.box('settings');
@@ -575,19 +576,37 @@ Future<({String message, bool success})> restoreData(
           error: rollbackError,
           stackTrace: rollbackStackTrace,
         );
-        // With every live file present the changed state is accepted and
-        // reported, as before, and the journal goes so the next startup
-        // does not undo a library the user has kept using. A missing live
-        // file keeps the journal, so startup recovery retries instead of
-        // opening a fresh empty box beside the copies.
-        var allLivePresent = true;
-        for (final boxName in boxNames) {
-          if (!await File(boxPaths[boxName]!).exists()) {
-            allLivePresent = false;
+        // The journal only goes when the live files provably form one
+        // coherent pair: every box back on its original file, or every
+        // box on its staged file (settings may already carry this
+        // device's values). Mere existence would accept a mixed pair
+        // a failed rollback left behind. Anything else keeps the
+        // journal and the boxes stay closed, so startup recovery
+        // settles the pair before anything writes over it.
+        var allOriginal = true;
+        var allStaged = true;
+        for (final entry in journal.boxes.entries) {
+          final liveFile = File(boxPaths[entry.key]!);
+          final liveHash = await _fileHash(liveFile);
+          allOriginal &= liveHash == entry.value.originalHash;
+          var staged = liveHash == entry.value.stagedHash;
+          if (!staged && entry.key == 'settings' && deviceSettingsApplied) {
+            staged = await _isWholeHiveFile(entry.key, liveFile);
           }
+          allStaged &= staged;
         }
-        if (allLivePresent) {
+        if (allOriginal || allStaged) {
           await _deleteQuietly(File('$restoreDir/$_restoreJournalName'));
+          for (final boxName in boxNames) {
+            await _deleteQuietly(File('${boxPaths[boxName]}.restore.tmp'));
+            await _deleteQuietly(File('${boxPaths[boxName]}.restore.bak'));
+          }
+        } else {
+          recoveryPending = true;
+          logger.log(
+            'Restore rollback left a mixed state; keeping the journal '
+            'for startup recovery and leaving the boxes closed',
+          );
         }
       }
     } else if (!journalWritten && staged) {
@@ -608,6 +627,10 @@ Future<({String message, bool success})> restoreData(
         final boxPath =
             boxPaths[boxName] ??
             (restoreDir == null ? null : '$restoreDir/$boxName.hive');
+        if (recoveryPending && boxNames.contains(boxName)) {
+          logger.log('Not reopening $boxName until startup recovery');
+          continue;
+        }
         if (!Hive.isBoxOpen(boxName) &&
             boxPath != null &&
             !await File(boxPath).exists()) {
@@ -903,6 +926,14 @@ Future<void> _recoverJournal(
       // The settings file was already installed and this device's settings
       // put back into it, so it no longer matches the staged hash.
       forwardBox = await _isWholeHiveFile(entry.key, liveFile);
+      // An empty settings file is only the installed backup when the
+      // staged file was empty too; otherwise it is a placeholder an
+      // earlier startup created, not settings already reapplied.
+      if (forwardBox &&
+          await liveFile.length() == 0 &&
+          entry.value.stagedHash != _hashBytes(Uint8List(0))) {
+        forwardBox = false;
+      }
     }
     forwardPossible &= forwardBox;
   }
@@ -976,14 +1007,12 @@ Future<void> _completeRestore(
   _RestoreJournal journal,
 ) async {
   final settingsJournal = journal.boxes['settings'];
-  var deviceSettingsNeeded = false;
+  // Always reapply when completing: a settings file matching neither
+  // hash may be a crash halfway through reapplying, and reapplying is
+  // idempotent. Without the recorded values it cannot be completed.
+  final deviceSettingsNeeded = settingsJournal != null;
   if (settingsJournal != null) {
-    final settingsFile = File('$directoryPath/settings.hive');
-    deviceSettingsNeeded =
-        await _fileHash(settingsFile) == settingsJournal.stagedHash ||
-        await _fileHash(File('${settingsFile.path}.restore.tmp')) ==
-            settingsJournal.stagedHash;
-    if (deviceSettingsNeeded && journal.deviceSettings == null) {
+    if (journal.deviceSettings == null) {
       throw StateError(
         'An interrupted backup restore cannot be completed without this '
         "device's recorded settings; the files were left untouched.",
@@ -1069,14 +1098,18 @@ Future<void> _recoverLegacyBox(String directoryPath, String boxName) async {
     );
   }
   if (await backupFile.exists()) {
-    if (liveExists) {
-      // A zero-byte live file with only the original beside it is an
-      // installed empty box whose cleanup was interrupted, not a missing
-      // box: the original is the leftover.
+    if (liveExists && boxName == 'settings') {
+      // A zero-byte settings file with only the original beside it is
+      // an installed empty backup whose cleanup was interrupted, not a
+      // missing box: the original is the leftover. An empty user
+      // backup is rejected before any swap, so a zero-byte user file
+      // is never an installed restore and its original is recovered
+      // below instead of discarded.
       await _deleteQuietly(backupFile);
       return;
     }
     if (await _isWholeHiveFile(boxName, backupFile)) {
+      if (liveExists) await liveFile.delete();
       await backupFile.rename(liveFile.path);
       logger.log('Recovered $boxName from an interrupted restore (original)');
       return;
