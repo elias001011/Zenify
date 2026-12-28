@@ -592,8 +592,9 @@ void main() {
       // Two drags in quick succession are two choices, not one run.
       handler.beginVolumeGesture();
       await handler.setVolume(0.5);
-      handler.endVolumeGesture();
-      handler.beginVolumeGesture();
+      handler
+        ..endVolumeGesture()
+        ..beginVolumeGesture();
       await handler.setVolume(0);
       handler.endVolumeGesture();
       await handler.toggleMute();
