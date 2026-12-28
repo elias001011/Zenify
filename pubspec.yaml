@@ -5,8 +5,8 @@ repository: https://github.com/elias001011/Zenify
 issue_tracker: https://github.com/elias001011/Zenify/issues
 
 publish_to: 'none'
-version: 0.4.6-beta.4+44 # Flutter semantic version and Android versionCode
-release_version: 0.4.6-beta.4 # Display and package version; run update.sh after changing
+version: 0.4.6-beta.5+45 # Flutter semantic version and Android versionCode
+release_version: 0.4.6-beta.5 # Display and package version; run update.sh after changing
 
 environment:
   sdk: '>=3.14.0 <4.0.0'
@@ -33,8 +33,8 @@ dependencies:
     sdk: flutter
   flutter_multicast_lock: ^1.2.1
   go_router: ^18.2.1
-  hive_ce: ^2.26.7
-  hive_ce_flutter: ^2.6.4
+  hive_ce: ^2.27.0
+  hive_ce_flutter: ^2.7.0
   html: ^0.15.8
   http: ^1.7.0
   image: ^4.12.0

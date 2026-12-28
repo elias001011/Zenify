@@ -20,18 +20,16 @@ class PlaylistClient {
   Future<Playlist> get(dynamic id) async {
     id = PlaylistId.fromString(id);
 
-    final response =
-        await PlaylistPage.get(_httpClient, (id as PlaylistId).value);
+    final response = await PlaylistPage.get(
+      _httpClient,
+      (id as PlaylistId).value,
+    );
     return Playlist(
       id,
       response.title ?? '',
       response.author ?? '',
       response.description ?? '',
-      ThumbnailSet(
-        response.videos
-            .map((e) => e.id)
-            .firstWhere((e) => e.isNotEmpty, orElse: () => id.value),
-      ),
+      ThumbnailSet(_firstReadableVideoId(response) ?? id.value),
       Engagement(response.viewCount ?? 0, null, null),
       response.videoCount,
     );
@@ -46,7 +44,8 @@ class PlaylistClient {
   /// the error. A first page whose list could not be read at all (no
   /// recognized item container on either client) throws the same way;
   /// only a recognized container holding zero items ends the stream
-  /// empty.
+  /// empty. Invalid container values throw after the readable rows,
+  /// so a partial list is never cached whole.
   Stream<Video> getVideos(dynamic id) async* {
     id = PlaylistId.fromString(id);
     // Every id a page showed, readable or not: this is what tells the
@@ -85,17 +84,27 @@ class PlaylistClient {
         // turn that into an error.
         page = musicPage;
       }
+      if (musicPage != null &&
+          musicPage.hasInvalidItemValues &&
+          page.videos.isEmpty &&
+          !page.hasContinuation) {
+        page = musicPage;
+      }
     }
     if (page.videosUnavailable) {
       // Not an empty playlist: the request failed, or it is gone.
       // Throwing keeps callers from caching the emptiness over the
       // songs they already have.
       throw FatalFailureException(
-          'Could not read the videos of playlist ${id.value}.', 0);
+        'Could not read the videos of playlist ${id.value}.',
+        0,
+      );
     }
 
     var pagesWithoutNewVideos = 0;
+    var hasInvalidItemValues = false;
     while (page != null) {
+      hasInvalidItemValues |= page.hasInvalidItemValues;
       final before = encounteredVideoIds.length;
       for (final video in page.videos) {
         // Track every ID we've seen, even filtered ones, so the loop
@@ -142,7 +151,8 @@ class PlaylistClient {
         pagesWithoutNewVideos++;
         if (pagesWithoutNewVideos > 3) {
           throw TransientFailureException(
-              'Playlist pages stopped adding videos.');
+            'Playlist pages stopped adding videos.',
+          );
         }
       } else {
         pagesWithoutNewVideos = 0;
@@ -153,7 +163,23 @@ class PlaylistClient {
       // Rows arrived but none could be read: not a confirmed empty
       // playlist, so callers retry instead of caching the emptiness.
       throw TransientFailureException(
-          'No readable videos in playlist ${id.value}.');
+        'No readable videos in playlist ${id.value}.',
+      );
     }
+    if (hasInvalidItemValues) {
+      throw TransientFailureException(
+        'Playlist item list contained unreadable values.',
+      );
+    }
+  }
+
+  // A mistyped id field can throw on read; skip those rows.
+  String? _firstReadableVideoId(PlaylistPage page) {
+    for (final video in page.videos) {
+      try {
+        if (video.id.isNotEmpty) return video.id;
+      } catch (_) {}
+    }
+    return null;
   }
 }

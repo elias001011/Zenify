@@ -134,11 +134,14 @@ class _StartupErrorAppState extends State<StartupErrorApp> {
   }
 }
 
-/// Hive boxes written by previous desktop builds.
+/// Hive boxes that travel when the desktop data folder changes: the
+/// ones previous builds wrote, plus the SponsorBlock segments box, so
+/// prepared downloads keep their segments in the new folder.
 const List<String> legacyDesktopBoxNames = [
   'settings',
   'user',
   'userNoBackup',
+  'sponsorBlockSegments',
   'cache',
 ];
 

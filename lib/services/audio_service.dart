@@ -1254,8 +1254,25 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   /// The queue song, while it is what the player holds. When something else
   /// plays (a radio station), the recap has no queue song to credit.
-  Map? get _songForStats =>
-      _playerSourceMatchesCurrentSong() ? currentSong : null;
+  Map? get _songForStats {
+    final tag = audioPlayer.sequenceState.currentSource?.tag;
+    if (tag is MediaItem && tag.extras?['isRadio'] == true) return null;
+    return _playerSourceMatchesCurrentSong() ? currentSong : null;
+  }
+
+  /// The song the player holds, queue or not (a shared link), for
+  /// starting a stats session: after a reset, the playing shared song
+  /// counts again instead of waiting for the next track. A radio
+  /// station is no song.
+  Map? get _playingSongForStats {
+    final tag = audioPlayer.sequenceState.currentSource?.tag;
+    if (tag is! MediaItem || tag.extras?['isRadio'] == true || _playsRadio) {
+      return null;
+    }
+    return _playerSourceMatchesCurrentSong()
+        ? currentSong
+        : mediaItemToMap(tag);
+  }
 
   bool _currentPlayerSourceIsClipped() {
     // A clipped SponsorBlock child can report only its own duration. Keeping
@@ -1458,7 +1475,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   void startListeningStatsSessionIfNeeded() {
     listeningStatsService.startListeningSessionIfNeeded(
-      currentSong: _songForStats,
+      currentSong: _playingSongForStats,
       isPlaying:
           audioPlayer.playing &&
           audioPlayer.processingState == ProcessingState.ready,
@@ -4704,6 +4721,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         'lowResImage': image,
         'duration': null, // Radio streams are live
         'isLive': true,
+        'isRadio': true,
       };
 
       _lastError = null;
@@ -4719,7 +4737,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         await audioPlayer.pause();
         if (_isStaleTransition(transition)) return true;
       }
-
       // Update media item and queue for mini player visibility
       final mediaItem = mapToMediaItem(radioSong);
       this.mediaItem.add(mediaItem);
@@ -5215,12 +5232,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         index: audioPlayer.currentIndex == 0 ? null : 0,
       );
       if (transition != _songTransitionCounter) return;
-      // A shared link plays outside the queue: credit the song the player
-      // holds, not the queue entry it never replaced.
-      final tag = audioPlayer.sequenceState.currentSource?.tag;
-      final song = _playerSourceMatchesCurrentSong()
-          ? currentSong
-          : (tag is MediaItem && !_playsRadio ? mediaItemToMap(tag) : null);
+      final song = _playingSongForStats;
       if (song != null) {
         listeningStatsService.startListeningSession(
           song,

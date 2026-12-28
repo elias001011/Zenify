@@ -241,8 +241,8 @@ class ListeningStatsService {
 
     final song = currentSong;
     if (song == null) {
-      // What plays is not the queue's song (one played outside the queue):
-      // its open session goes on, without the time it was paused.
+      // What plays is not the queue's song: its open session goes on,
+      // without counting the time it was paused.
       if (_sessionSong != null) {
         _sessionLastTick = _now();
         _sessionLastAudioPlayerPlaying = true;

@@ -28,6 +28,10 @@ void main() {
     ]);
     final settings = await Hive.openBox('settings');
     await settings.put('themeIndex', 2);
+    final segments = await Hive.openBox('sponsorBlockSegments');
+    await segments.put(title, [
+      {'start': 1, 'end': 2},
+    ]);
     await Hive.close();
     return dir;
   }
@@ -101,6 +105,17 @@ void main() {
       expect(
         (await Hive.openBox('user')).get('likedSongs').single['ytid'],
         'Current library',
+      );
+      // Prepared SponsorBlock segments travel with the library.
+      expect(
+        (await Hive.openBox('sponsorBlockSegments'))
+            .get('Current library')
+            .single['end'],
+        2,
+      );
+      expect(
+        File('${previous.path}/sponsorblocksegments.hive').existsSync(),
+        isTrue,
       );
     },
   );
