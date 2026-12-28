@@ -608,6 +608,41 @@ void main() {
       expect(handler.volume, 0.8);
     });
 
+    test('a drag starting at zero keeps the unmute volume', () async {
+      await handler.setVolume(0.8);
+      await handler.toggleMute();
+      expect(handler.volume, 0);
+
+      // Up and back to zero without releasing: the drag started at zero,
+      // so it must not replace the volume unmuting returns to.
+      for (var i = 0; i < 2; i++) {
+        handler.beginVolumeGesture();
+        await handler.setVolume(0.6);
+        await handler.setVolume(0);
+        handler.endVolumeGesture();
+        await handler.toggleMute();
+        expect(handler.volume, 0.8);
+        await handler.toggleMute();
+        expect(handler.volume, 0);
+      }
+    });
+
+    test('wheel and key lowering groups within 500 ms', () async {
+      await handler.setVolume(0.5);
+      await handler.setVolume(0.8);
+      await handler.setVolume(0.5);
+      await handler.setVolume(0);
+      await handler.toggleMute();
+      expect(handler.volume, 0.8);
+
+      // A pause longer than the window starts a new run where it paused.
+      await handler.setVolume(0.5);
+      await Future<void>.delayed(const Duration(milliseconds: 550));
+      await handler.setVolume(0);
+      await handler.toggleMute();
+      expect(handler.volume, 0.5);
+    });
+
     test('the user volume is applied to a fading in song', () async {
       await handler.setVolume(0.5);
       await startSong(0);

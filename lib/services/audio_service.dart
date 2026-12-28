@@ -3987,7 +3987,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _volumeBeforeLowering = volume;
       }
       _lastVolumeLowering = now;
-      if (next == 0 && _volumeBeforeLowering != null) {
+      // A drag that started at zero has nowhere to return to: keep the
+      // volume unmuting already returns to instead of replacing it.
+      if (next == 0 && (_volumeBeforeLowering ?? 0) > 0) {
         _volumeBeforeMute = _volumeBeforeLowering!;
       }
     } else if (next > volume && _volumeGestureStart == null) {
