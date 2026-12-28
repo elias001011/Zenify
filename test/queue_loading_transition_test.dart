@@ -1260,4 +1260,151 @@ void main() {
     expect(handler.currentSong?['ytid'], 'bbb');
     expect(handler.audioPlayer.playing, isTrue);
   });
+
+  // A shared song (or a Mood or radio) reserves its choice before the
+  // network lookup: beginPlaybackRequest is that reservation.
+  test('a song already loading does not start while a newer choice is '
+      'reserved, and the reserved song then plays', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    final request = handler.beginPlaybackRequest();
+    releaseHeldLoads();
+    await skipping;
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(handler.isCurrentPlaybackRequest(request), isTrue);
+
+    await handler.playSong({
+      'ytid': 'shared',
+      'title': 'Shared',
+      'artist': 'Artist',
+      'duration': 60,
+      'audioPath': 'pubspec.yaml',
+    });
+    await settle();
+    expect(playerSourceId(), 'shared');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test(
+    're-picking the loading song cancels the reserve and it starts',
+    () async {
+      platform.holdNextLoad = true;
+      final skipping = handler.skipToSong(1);
+      await settle();
+      final request = handler.beginPlaybackRequest();
+      final repick = handler.skipToSong(1);
+      releaseHeldLoads();
+      await Future.wait([skipping, repick]);
+      await settle();
+      expect(handler.isCurrentPlaybackRequest(request), isFalse);
+      expect(playerSourceId(), 'bbb');
+      expect(handler.audioPlayer.playing, isTrue);
+    },
+  );
+
+  test('Play while a song loads under a reserve starts that song and '
+      'cancels the reserve', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    final request = handler.beginPlaybackRequest();
+    await handler.play();
+    releaseHeldLoads();
+    await skipping;
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(request), isFalse);
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pause while a song loads under a reserve holds it paused, and '
+      'Play then starts it', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    final request = handler.beginPlaybackRequest();
+    await handler.pause();
+    releaseHeldLoads();
+    await skipping;
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(request), isFalse);
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(playerSourceId(), 'bbb');
+  });
+
+  test('adding a song to an empty queue starts it and cancels a '
+      'pending reserve', () async {
+    final empty = MusifyAudioHandler();
+    await settle();
+    final request = empty.beginPlaybackRequest();
+    await empty.addToQueue({
+      'ytid': 'added',
+      'title': 'Added',
+      'artist': 'Artist',
+      'duration': 60,
+      'audioPath': 'pubspec.yaml',
+    });
+    await settle();
+    expect(empty.isCurrentPlaybackRequest(request), isFalse);
+    expect(empty.audioPlayer.playing, isTrue);
+    await empty.stop();
+    await empty.audioPlayer.dispose();
+  });
+
+  test('appending to a non-empty queue keeps a pending reserve', () async {
+    final request = handler.beginPlaybackRequest();
+    await addFourthSong();
+    expect(handler.isCurrentPlaybackRequest(request), isTrue);
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(playerSourceId(), 'aaa');
+  });
+
+  test(
+    'a direct song already loading does not start under a reserve',
+    () async {
+      platform.holdNextLoad = true;
+      final direct = handler.playSong({
+        'ytid': 'direct',
+        'title': 'Direct',
+        'artist': 'Artist',
+        'duration': 60,
+        'audioPath': 'pubspec.yaml',
+      });
+      await settle();
+      final request = handler.beginPlaybackRequest();
+      releaseHeldLoads();
+      await direct;
+      await settle();
+      expect(playerSourceId(), 'direct');
+      expect(handler.audioPlayer.playing, isFalse);
+      expect(handler.isCurrentPlaybackRequest(request), isTrue);
+    },
+  );
+
+  test('the automatic completion advance keeps a pending reserve', () async {
+    final request = handler.beginPlaybackRequest();
+    platform.current!.complete();
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(request), isTrue);
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('removing the current song starts the next and cancels a '
+      'pending reserve', () async {
+    final request = handler.beginPlaybackRequest();
+    await handler.removeFromQueue(0);
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(request), isFalse);
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
 }

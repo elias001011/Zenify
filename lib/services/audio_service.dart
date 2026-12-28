@@ -187,6 +187,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   int _songTransitionCounter = 0;
   int _playbackRequest = 0;
 
+  /// The request the loading song belongs to: a newer one (a shared
+  /// song, a Mood or a radio still reading from the network) holds
+  /// its start. It finishes loading paused, and Play can still start
+  /// it if the newer choice never lands.
+  int _loadingPlaybackRequest = 0;
+
   /// The user's latest play or pause choice for the queue. It outlives a
   /// load: a song that fails to load stops the player, so the player's own
   /// playing flag no longer says whether the advance after the error may
@@ -2465,6 +2471,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       );
 
       if (isFirstSong) {
+        // Starting playback is a manual choice: it supersedes a pending
+        // shared song instead of being replaced by it.
+        beginPlaybackRequest();
         await _playFromQueue(0);
       }
     } catch (e, stackTrace) {
@@ -2992,6 +3001,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           if (_currentQueueIndex >= _queueList.length) {
             _currentQueueIndex = _queueList.length - 1;
           }
+          // Removing the current song starts another: a manual choice.
+          beginPlaybackRequest();
           await _playFromQueue(_currentQueueIndex, playWhenReady: keepPlaying);
         }
       }
@@ -3293,6 +3304,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _fadeInTransitionId = _advancingByItself ? currentTransitionId : -1;
     _currentLoadingIndex = index;
     _currentLoadingTransitionId = currentTransitionId;
+    _loadingPlaybackRequest = _playbackRequest;
     _queuePlayWhenReady = playWhenReady;
     // The queue may be shuffled, restored or cleared while this loads:
     // where the entry ends up is read back by identity, not remembered
@@ -3336,7 +3348,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       final success = remote
           ? await session.castCurrent(
               from: Duration.zero,
-              playWhenReady: playWhenReady,
+              playWhenReady:
+                  playWhenReady && _loadingPlaybackRequest == _playbackRequest,
             )
           : await playSong(
               currentSong,
@@ -3747,6 +3760,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       await staged.future;
       if (!isCurrentPlaybackRequest(request)) return;
     }
+    // Play is a newer choice than a reserved one: the song already
+    // loading starts under it instead of being held for the reserve.
+    _loadingPlaybackRequest = request;
     if (_currentLoadingIndex >= 0) {
       _queuePlayWhenReady = true;
       _updatePlaybackState();
@@ -4206,6 +4222,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _errorAdvancePending = false;
     _clearReplayCompletionSuppression();
     _currentLoadingIndex = -1;
+    _loadingPlaybackRequest = _playbackRequest;
     return _currentLoadingTransitionId = ++_songTransitionCounter;
   }
 
@@ -4514,8 +4531,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       if (_isStaleTransition(transitionId)) return false;
       // The load recorded its intention in _queuePlayWhenReady when it
       // started, queue and direct alike, and play()/pause() have kept
-      // it current since: the last choice is the one that lands.
-      final startPlayback = _queuePlayWhenReady;
+      // it current since: the last choice is the one that lands. A
+      // choice reserved since the load started holds its start.
+      final startPlayback =
+          _queuePlayWhenReady && _loadingPlaybackRequest == _playbackRequest;
       if (startPlayback && !CastManager.hasActiveSession)
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
@@ -4839,16 +4858,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
       // play() only completes when playback pauses: the station is on the air
       // once it is called, so neither the caller nor a skip waits for that.
-      unawaited(
-        audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
-          logger.log(
-            'Error starting radio playback',
-            error: e,
-            stackTrace: stackTrace,
-          );
-          if (transition == _songTransitionCounter) _lastError = e.toString();
-        }),
-      );
+      // A choice reserved since the station started loading holds it.
+      if (_loadingPlaybackRequest == _playbackRequest)
+        unawaited(
+          audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
+            logger.log(
+              'Error starting radio playback',
+              error: e,
+              stackTrace: stackTrace,
+            );
+            if (transition == _songTransitionCounter) _lastError = e.toString();
+          }),
+        );
 
       _updatePlaybackState();
       return true;
@@ -5065,6 +5086,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         return;
       }
       beginPlaybackRequest();
+      _loadingPlaybackRequest = _playbackRequest;
       await _playFromQueue(newIndex);
     } catch (e, stackTrace) {
       logger.log('Error skipping to song', error: e, stackTrace: stackTrace);
@@ -5076,7 +5098,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> skipToNext({bool playWhenReady = true}) {
-    if (!_advancingByItself) beginPlaybackRequest();
+    if (!_advancingByItself) {
+      beginPlaybackRequest();
+      _loadingPlaybackRequest = _playbackRequest;
+    }
     return _playsRadio
         ? _skipRadio(1)
         : _skipToNextFrom(
@@ -5184,6 +5209,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   @override
   Future<void> skipToPrevious({bool playWhenReady = true}) async {
     beginPlaybackRequest();
+    _loadingPlaybackRequest = _playbackRequest;
     if (_playsRadio) return _skipRadio(-1);
     // Back a few seconds into a song means "play this again", not "play
     // the one before". A live stream has no start to go back to. While the
@@ -5253,6 +5279,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<void> playAgain({bool playWhenReady = true}) {
     beginPlaybackRequest();
+    _loadingPlaybackRequest = _playbackRequest;
     _queuePlayWhenReady = playWhenReady;
     if (CastManager.activeSession case final cast?) {
       return cast.castCurrent(
