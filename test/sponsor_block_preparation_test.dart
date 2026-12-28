@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,11 +28,14 @@ void main() {
 
   final l10n = lookupAppLocalizations(const Locale('en'));
 
-  setUp(() {
+  setUp(() async {
     sponsorBlockSupport.value = true;
     offlineMode.value = false;
     userOfflineSongs.value = [];
     sponsorBlockPreparation.value = const SponsorBlockPreparationState();
+    // Stored segments live in their own box now, so clearing the
+    // downloads alone would leave earlier tests' songs checked.
+    await Hive.box('sponsorBlockSegments').clear();
   });
 
   tearDown(() {

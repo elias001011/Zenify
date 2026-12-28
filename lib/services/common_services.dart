@@ -775,7 +775,10 @@ List<Map<String, int>> _mergeSkipSegments(List<Map<String, int>> segments) {
   return merged;
 }
 
-Future<List<Map<String, int>>> _fetchSkipSegments(String id) async {
+Future<List<Map<String, int>>> _fetchSkipSegments(
+  String id, {
+  int timeoutSeconds = 10,
+}) async {
   // A local file's id is never sent out, so it has no segments to fetch.
   if (isLocalSongId(id)) return [];
   final res = await ProxyManager().getProxiedResponse(
@@ -796,6 +799,7 @@ Future<List<Map<String, int>>> _fetchSkipSegments(String id) async {
         'actionType': 'skip',
       },
     ),
+    timeoutSeconds: timeoutSeconds,
   );
   // 404 is how the API answers "this video has no segments", so it is a real
   // empty result and safe to remember. Any other non-200 is a failure, and
@@ -815,12 +819,63 @@ Future<List<Map<String, int>>> _fetchSkipSegments(String id) async {
   ]);
 }
 
+/// Segments looked up while streaming, remembered for the session so
+/// replaying a song does not ask SponsorBlock again before it can start.
+/// A confirmed empty result is remembered too; a failed lookup is not.
+final _onlineSkipSegments =
+    <String, ({List<Map<String, int>> segments, DateTime fetchedAt})>{};
+final _onlineSkipSegmentsInFlight = <String, Future<List<Map<String, int>>>>{};
+const _onlineSkipSegmentsTtl = Duration(hours: 6);
+const _maxOnlineSkipSegments = 100;
+
+/// The play waits on this lookup, so it gives up sooner than the offline
+/// preparation, which retries in the background and keeps the longer wait.
+const _onlineSkipSegmentsTimeoutSeconds = 3;
+
+/// The SponsorBlock segments of a song about to stream. Off means off:
+/// nothing is fetched and nothing remembered is served. A downloaded
+/// song answers from its stored segments, a song already looked up this
+/// session from memory; only the rest ask, and a failure or a slow answer
+/// plays the song unskipped instead of holding it up.
 Future<List<Map<String, int>>> getSkipSegments(String id) async {
+  if (!sponsorBlockSupport.value || isLocalSongId(id)) return [];
+  final stored = getCachedSponsorBlockSegments(id);
+  if (stored != null) return stored;
+  final cached = _onlineSkipSegments[id];
+  if (cached != null &&
+      DateTime.now().difference(cached.fetchedAt) < _onlineSkipSegmentsTtl) {
+    return cached.segments;
+  }
+  if (offlineMode.value) return [];
+  final inFlight = _onlineSkipSegmentsInFlight[id];
+  if (inFlight != null) return inFlight;
+
+  final lookup = () async {
+    try {
+      final segments = await _fetchSkipSegments(
+        id,
+        timeoutSeconds: _onlineSkipSegmentsTimeoutSeconds,
+      );
+      // Turned off while this was in flight: the song plays unskipped
+      // and the answer is not kept for a later play either.
+      if (!sponsorBlockSupport.value) return <Map<String, int>>[];
+      if (_onlineSkipSegments.length >= _maxOnlineSkipSegments) {
+        _onlineSkipSegments.remove(_onlineSkipSegments.keys.first);
+      }
+      _onlineSkipSegments[id] = (segments: segments, fetchedAt: DateTime.now());
+      return segments;
+    } catch (e, stackTrace) {
+      logger.log('Error in getSkipSegments', error: e, stackTrace: stackTrace);
+      return <Map<String, int>>[];
+    }
+  }();
+  _onlineSkipSegmentsInFlight[id] = lookup;
   try {
-    return await _fetchSkipSegments(id);
-  } catch (e, stackTrace) {
-    logger.log('Error in getSkipSegments', error: e, stackTrace: stackTrace);
-    return [];
+    return await lookup;
+  } finally {
+    if (identical(_onlineSkipSegmentsInFlight[id], lookup)) {
+      _onlineSkipSegmentsInFlight.remove(id)?.ignore();
+    }
   }
 }
 
@@ -1524,6 +1579,7 @@ Future<void> removeUnneededPlaylistDownloads(
     return;
   }
 
+  await _deleteStoredSponsorSegments(toRemove);
   await Future.wait([
     for (final (path, description) in deletions)
       _deleteFileIfExists(File(path), description),
@@ -1592,6 +1648,8 @@ Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
       return 0;
     }
 
+    // Their stored SponsorBlock segments go with the entries.
+    await _deleteStoredSponsorSegments(wanted);
     await Future.wait([
       for (final (path, description) in deletions)
         _deleteFileIfExists(File(path), description),
@@ -1624,9 +1682,76 @@ Future<T> _sponsorSerialCall<T>(Future<T> Function() action) {
   return result;
 }
 
-/// Stores the SponsorBlock segments of a downloaded song next to the download
-/// itself, so they last exactly as long as it does: they are not backed up,
-/// they never expire, and removing the song removes them.
+/// The box holding each downloaded song's SponsorBlock segments under its
+/// own key, apart from the downloads list: storing one song's segments
+/// writes a few bytes and notifies nobody, instead of rewriting and
+/// re-notifying the whole list per song. Like the downloads themselves it
+/// is not backed up, and removing a song removes its key. Opened at
+/// startup; a read before that (or in a test that opened only some boxes)
+/// falls back to the entry field below.
+const _sponsorSegmentsBox = 'sponsorBlockSegments';
+
+Box? get _sponsorSegmentsBoxIfOpen =>
+    Hive.isBoxOpen(_sponsorSegmentsBox) ? Hive.box(_sponsorSegmentsBox) : null;
+
+Future<Box> _openSponsorSegmentsBox() async =>
+    _sponsorSegmentsBoxIfOpen ?? await Hive.openBox(_sponsorSegmentsBox);
+
+/// The stored segments of a downloaded song: its box entry, or the
+/// `sponsorSegments` field older builds kept in the download entry
+/// itself, so songs checked before the box existed stay checked. Null
+/// when the song was never looked up; an empty list is a confirmed
+/// "no segments".
+List<Map<String, int>>? _storedSponsorSegments(String ytid, {Map? entry}) {
+  final boxed = _sponsorSegmentsBoxIfOpen?.get(ytid);
+  final stored = boxed is List
+      ? boxed
+      : (entry ?? getOfflineSongByYtid(ytid))['sponsorSegments'];
+  if (stored is! List) return null;
+  try {
+    return [
+      for (final segment in stored) Map<String, int>.from(segment as Map),
+    ];
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _hasStoredSponsorSegments(String ytid, {Map? entry}) =>
+    _sponsorSegmentsBoxIfOpen?.get(ytid) is List ||
+    (entry ?? getOfflineSongByYtid(ytid))['sponsorSegments'] is List;
+
+/// Drops the stored segments of removed downloads. Best effort: a key
+/// left behind is never served without its download entry, and a later
+/// removal of the same song tries again.
+Future<void> _deleteStoredSponsorSegments(Iterable<String> ytids) async {
+  try {
+    await (await _openSponsorSegmentsBox()).deleteAll(ytids);
+  } catch (e, stackTrace) {
+    logger.log(
+      'Error deleting stored sponsor segments',
+      error: e,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
+/// Drops every stored segment, with every download.
+Future<void> clearStoredSponsorSegments() async {
+  try {
+    await (await _openSponsorSegmentsBox()).clear();
+  } catch (e, stackTrace) {
+    logger.log(
+      'Error clearing stored sponsor segments',
+      error: e,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
+/// Stores the SponsorBlock segments of a downloaded song in their own box,
+/// so they last exactly as long as the download does: they are not backed
+/// up, they never expire, and removing the song removes them.
 ///
 /// Looked up once per song: a stored result — including a confirmed empty one —
 /// is never fetched again.
@@ -1649,7 +1774,7 @@ Future<bool> _cacheSponsorBlockSegments(
         isLocalSongId(ytid)) {
       return false;
     }
-    if (getOfflineSongByYtid(ytid)['sponsorSegments'] != null) return true;
+    if (_hasStoredSponsorSegments(ytid)) return true;
 
     // Two attempts, spaced out by the queue above; a failure stores nothing so
     // it is not mistaken for a confirmed "no segments", and is looked up again
@@ -1665,17 +1790,19 @@ Future<bool> _cacheSponsorBlockSegments(
             return null;
           }
           final song = getOfflineSongByYtid(ytid);
-          if (song.isEmpty || song['sponsorSegments'] != null) return null;
+          if (song.isEmpty || _hasStoredSponsorSegments(ytid, entry: song)) {
+            return null;
+          }
           return _fetchSkipSegments(ytid);
         });
         if (segments == null) {
           // Already stored by a lookup that ran first counts as checked;
           // turned off or cancelled while waiting does not.
-          return getOfflineSongByYtid(ytid)['sponsorSegments'] != null;
+          return _hasStoredSponsorSegments(ytid);
         }
         if (!sponsorBlockSupport.value || offlineMode.value) return false;
         await _storeSponsorBlockSegments(ytid, segments);
-        return getOfflineSongByYtid(ytid)['sponsorSegments'] != null;
+        return _hasStoredSponsorSegments(ytid);
       } catch (_) {
         continue;
       }
@@ -1728,7 +1855,7 @@ _sponsorBlockPreparationCounts() {
     // SponsorBlock about and never enters the preparation.
     if (ytid is! String || !_youtubeVideoId.hasMatch(ytid)) continue;
     if (!seen.add(ytid)) continue;
-    if (song['sponsorSegments'] == null) {
+    if (!_hasStoredSponsorSegments(ytid, entry: song)) {
       unchecked.add(ytid);
     } else {
       checked++;
@@ -1792,7 +1919,7 @@ Future<void> startSponsorBlockPreparation() {
       if (!checked &&
           sponsorBlockSupport.value &&
           !offlineMode.value &&
-          getOfflineSongByYtid(ytid)['sponsorSegments'] == null &&
+          !_hasStoredSponsorSegments(ytid) &&
           getOfflineSongByYtid(ytid).isNotEmpty) {
         failed++;
       }
@@ -1818,39 +1945,25 @@ Future<void> _storeSponsorBlockSegments(
   String ytid,
   List<Map<String, int>> segments,
 ) async {
-  final index = userOfflineSongs.value.indexWhere((s) => s['ytid'] == ytid);
-  // The song was removed while the lookup was in flight.
-  if (index == -1) return;
-
-  final previousOfflineSongs = userOfflineSongs.value;
-  final updatedOfflineSongs = List.from(previousOfflineSongs);
-  updatedOfflineSongs[index] = {
-    ...Map<String, dynamic>.from(updatedOfflineSongs[index] as Map),
-    'sponsorSegments': segments,
-  };
-  userOfflineSongs.value = updatedOfflineSongs;
-  try {
-    await addOrUpdateData<List>(
-      'userNoBackup',
-      'offlineSongs',
-      userOfflineSongs.value,
-    );
-  } catch (_) {
-    // Not saved, so not checked: a later save must not persist segments
-    // this write failed to store as if the lookup had landed.
-    if (identical(userOfflineSongs.value, updatedOfflineSongs)) {
-      userOfflineSongs.value = previousOfflineSongs;
-    }
-    rethrow;
-  }
+  // The song was removed while the lookup was in flight: storing its
+  // segments would leave a key no download owns.
+  if (getOfflineSongByYtid(ytid).isEmpty) return;
+  final box = await _openSponsorSegmentsBox();
+  if (getOfflineSongByYtid(ytid).isEmpty) return;
+  // One small write under the song's own key; the downloads list is
+  // neither rewritten nor notified. A failed write throws, so the song
+  // stays unchecked and is looked up again instead of counting as done.
+  await box.put(ytid, segments);
 }
 
 /// The stored segments of a downloaded song, or null when it has none stored
 /// yet. An empty list means the song was looked up and has no segments.
+/// No download entry, no segments: a key left behind by a removal must
+/// not come back as a checked song.
 List<Map<String, int>>? getCachedSponsorBlockSegments(String ytid) {
-  final stored = getOfflineSongByYtid(ytid)['sponsorSegments'];
-  if (stored is! List) return null;
-  return [for (final segment in stored) Map<String, int>.from(segment as Map)];
+  final entry = getOfflineSongByYtid(ytid);
+  if (entry.isEmpty) return null;
+  return _storedSponsorSegments(ytid, entry: entry);
 }
 
 /// Writes [bytes] to [filePath] through a temporary name of its own, so a

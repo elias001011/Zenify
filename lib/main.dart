@@ -581,6 +581,7 @@ Future<String?> initialisation() async {
       Hive.openBox('settings'),
       Hive.openBox('user'),
       Hive.openBox('userNoBackup'),
+      Hive.openBox('sponsorBlockSegments'),
       Hive.openBox('cache'),
     ]);
     if (importedLibrary) await forgetImportedSyncIdentity();

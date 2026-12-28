@@ -10,7 +10,13 @@ import 'package:musify/utilities/flutter_toast.dart' show toastMessengerKey;
 /// Opens the app's Hive boxes for a test file. [inMemory] keeps them out of
 /// files, so a write the page starts finishes within the test's fake clock.
 void useAppSettings({
-  List<String> boxes = const ['settings', 'user', 'userNoBackup', 'cache'],
+  List<String> boxes = const [
+    'settings',
+    'user',
+    'userNoBackup',
+    'sponsorBlockSegments',
+    'cache',
+  ],
   bool inMemory = false,
 }) {
   late Directory directory;

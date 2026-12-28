@@ -463,6 +463,7 @@ class OfflinePlaylistService {
 
       await addOrUpdateData<List>('userNoBackup', 'offlineSongs', []);
       await addOrUpdateData<List>('userNoBackup', 'offlinePlaylists', []);
+      await clearStoredSponsorSegments();
 
       // The lists are saved first: an interruption leaves unlisted files, not
       // listed songs without their audio.
