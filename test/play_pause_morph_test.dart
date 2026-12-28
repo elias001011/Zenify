@@ -85,6 +85,12 @@ void main() {
     expect(play.painted(0.87, 0.5), isFalse);
     expect(play.painted(0.18, 0.5), isTrue);
     expect(play.painted(0.14, 0.5), isFalse);
+    // The slanted edges run straight through where the two halves meet:
+    // no notch or shoulder at the seam.
+    expect(play.painted(0.38, 0.26), isTrue);
+    expect(play.painted(0.41, 0.285), isTrue);
+    expect(play.painted(0.38, 0.74), isTrue);
+    expect(play.painted(0.41, 0.715), isTrue);
 
     await tester.pumpWidget(_icon(playing: true));
     await tester.pump(const Duration(milliseconds: 200));

@@ -207,8 +207,12 @@ class _PlayPausePainter extends CustomPainter {
       Offset.lerp(ends[0][i], ends[1][i], t)!.scale(size.width, size.height),
   ];
 
-  /// A polygon with its corners rounded by [radius], as the glyphs are.
-  Path _rounded(List<Offset> points, double radius) {
+  /// A polygon with each corner rounded by its own radius, as the glyphs
+  /// are. The corners where the halves meet in the triangle get none at
+  /// that end: rounding them cuts a notch into each slanted edge, and the
+  /// play end stops looking like the glyph. Their radius grows with the
+  /// morph, so the bars still land fully rounded.
+  Path _rounded(List<Offset> points, List<double> radii) {
     final path = Path();
     for (var i = 0; i < points.length; i++) {
       final previous = points[(i - 1) % points.length];
@@ -218,6 +222,7 @@ class _PlayPausePainter extends CustomPainter {
         final edge = towards - corner;
         final length = edge.distance;
         if (length == 0) return corner;
+        final radius = radii[i];
         final trim = radius < length / 2 ? radius : length / 2;
         return corner + edge / length * trim;
       }
@@ -246,10 +251,16 @@ class _PlayPausePainter extends CustomPainter {
     final overlap = (1 - t) * (size.width * 0.02).clamp(0.0, 1.0);
     right[0] = right[0].translate(-overlap, 0);
     right[3] = right[3].translate(-overlap, 0);
+    final seam = radius * t;
     canvas
-      ..drawPath(_rounded(right, radius), paint)
+      ..drawPath(_rounded(right, [seam, radius, radius, seam]), paint)
       ..drawPath(
-        _rounded(_half(compact ? _left16 : _left24, size, t), radius),
+        _rounded(_half(compact ? _left16 : _left24, size, t), [
+          radius,
+          seam,
+          seam,
+          radius,
+        ]),
         paint,
       );
   }
