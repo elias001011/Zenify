@@ -175,6 +175,13 @@ final bufferWholeSong = ValueNotifier<bool>(
   Hive.box('settings').get('bufferWholeSong', defaultValue: false) == true,
 );
 
+/// Resolve the next songs' streams ahead of time, so skipping to them
+/// starts at once, at the cost of the lookups for songs never reached.
+/// On unless turned off; off, no preload is started.
+final preloadNextSongs = ValueNotifier<bool>(
+  Hive.box('settings').get('preloadNextSongs', defaultValue: true) == true,
+);
+
 /// Off until turned on, except where local files already exist: they were
 /// always shown before the switch, and an update must not hide them.
 bool _readShowLocalFiles(Box settings) =>
@@ -335,6 +342,8 @@ void reloadSettingsFromStorage() {
   songFadeSeconds.value = _readSongFadeSeconds(settings);
   bufferWholeSong.value =
       settings.get('bufferWholeSong', defaultValue: false) == true;
+  preloadNextSongs.value =
+      settings.get('preloadNextSongs', defaultValue: true) == true;
   showLocalFiles.value = _readShowLocalFiles(settings);
   interfaceScale.value = _readInterfaceScale();
   startMaximized.value = settings.get('startMaximized', defaultValue: false);

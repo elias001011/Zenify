@@ -471,6 +471,8 @@
   },
   "syncedLyrics": "Letras sincronizadas",
   "syncedLyricsDescription": "Resaltar la línea actual y desplazar con la canción cuando las letras temporizadas estén disponibles.",
+  "preloadNextSongs": "Preparar las próximas canciones",
+  "preloadNextSongsDescription": "Consulta las próximas canciones de la cola por adelantado, para que empiecen al instante cuando saltes a ellas. Usa un poco de datos en canciones que quizá no alcances.",
   "tapToView": "Pulsa para ver",
   "themeMode": "Modo de tema",
   "themeModeDark": "Oscuro",

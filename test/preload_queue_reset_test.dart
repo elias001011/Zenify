@@ -141,6 +141,7 @@ void main() {
     playNextSongAutomatically.value = false;
     wrappedEnabled.value = false;
     sponsorBlockSupport.value = false;
+    preloadNextSongs.value = true;
     await Hive.box('userNoBackup').clear();
     manifestCalls = [];
     pendingManifests = {};
@@ -166,6 +167,7 @@ void main() {
 
   tearDown(() async {
     manifestOf = realManifestOf;
+    preloadNextSongs.value = true;
     await handler.stop();
     await handler.audioPlayer.dispose();
     JustAudioPlatform.instance = previousPlatform;
@@ -240,5 +242,30 @@ void main() {
       }
     }
     await settle();
+  });
+
+  test('preloading off starts no lookup at all', () async {
+    preloadNextSongs.value = false;
+    await handler.skipToSong(0);
+    await settle();
+    // Past the delayed second round too: still nothing.
+    await Future<void>.delayed(const Duration(milliseconds: 2300));
+    await settle();
+    expect(manifestCalls, isEmpty);
+  });
+
+  test('turning preloading off stops the preload waiting for a slot', () async {
+    await handler.skipToSong(0);
+    await settle();
+    expect(manifestCalls, ['bbb', 'ccc']);
+
+    // The third song waits for a slot; turning preloading off before one
+    // frees means it never starts.
+    preloadNextSongs.value = false;
+    completeManifest('bbb');
+    completeManifest('ccc');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await settle();
+    expect(manifestCalls, ['bbb', 'ccc']);
   });
 }

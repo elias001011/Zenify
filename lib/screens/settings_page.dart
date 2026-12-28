@@ -334,6 +334,22 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
+        ValueListenableBuilder<bool>(
+          valueListenable: preloadNextSongs,
+          builder: (context, value, _) => CustomBar(
+            context.l10n!.preloadNextSongs,
+            FluentIcons.flash_24_regular,
+            description: context.l10n!.preloadNextSongsDescription,
+            trailing: Switch(
+              value: value,
+              onChanged: (value) {
+                addOrUpdateData<bool>('settings', 'preloadNextSongs', value);
+                preloadNextSongs.value = value;
+                showToast(context, context.l10n!.settingChangedMsg);
+              },
+            ),
+          ),
+        ),
         const WaveReadingBar(),
         ValueListenableBuilder<bool>(
           valueListenable: syncedLyricsEnabled,

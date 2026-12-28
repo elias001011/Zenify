@@ -135,6 +135,28 @@ void main() {
     );
   }
 
+  testWidgets('the preload switch starts on and saves its choice', (
+    tester,
+  ) async {
+    preloadNextSongs.value = true;
+    addTearDown(() => preloadNextSongs.value = true);
+    await Hive.box('settings').delete('preloadNextSongs');
+    await mount(tester);
+    await tester.ensureVisible(find.text(l10n.preloadNextSongs));
+    await tester.pumpAndSettle();
+
+    final toggle = find.descendant(
+      of: barFinder(l10n.preloadNextSongs),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(preloadNextSongs.value, isFalse);
+    expect(Hive.box('settings').get('preloadNextSongs'), isFalse);
+  });
+
   test('the pure black choice is saved under Musify\'s key too', () async {
     final before = usePureBlackColor.value;
     addTearDown(() => usePureBlackColor.value = before);

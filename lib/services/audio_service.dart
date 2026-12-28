@@ -3350,8 +3350,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   }
 
   void _preloadUpcomingSongs() {
-    // Don't attempt to preload while offline mode is enabled or no current song
-    if (offlineMode.value || _currentQueueIndex < 0) return;
+    // Off means off, and offline mode has nothing to preload with; either
+    // way no lookup is started.
+    if (!preloadNextSongs.value ||
+        offlineMode.value ||
+        _currentQueueIndex < 0) {
+      return;
+    }
 
     final generation = _preloadGeneration;
     Future.microtask(() async {
@@ -3398,6 +3403,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         if (generation != _preloadGeneration) return;
       }
       if (generation != _preloadGeneration) return;
+      // Turned off while this waited for a slot: start nothing more.
+      if (!preloadNextSongs.value) return;
 
       final ytid = song['ytid'];
       if (ytid == null || _preloadingYtIds.contains(ytid)) {
@@ -3421,9 +3428,12 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     String? preloadUrl;
 
     try {
-      // Don't attempt to fetch remote streams while offline mode is enabled
-      if (offlineMode.value) {
-        logger.log('Offline mode enabled; skipping preload for $ytid');
+      // Don't attempt to fetch remote streams while offline mode is
+      // enabled, or once preloading has been turned off.
+      if (offlineMode.value || !preloadNextSongs.value) {
+        if (offlineMode.value) {
+          logger.log('Offline mode enabled; skipping preload for $ytid');
+        }
         preloadUrl = null;
       } else {
         // Stream resolution handles caching, freshness checks, and validation.

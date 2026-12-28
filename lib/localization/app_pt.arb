@@ -877,6 +877,8 @@
   "windowRestore": "Restaurar janela",
   "bufferWholeSong": "Carregar músicas bem à frente",
   "bufferWholeSongDescription": "Carrega até 10 minutos da música com antecedência, para que uma conexão lenta não a interrompa. Usa mais dados móveis ao pular músicas. Vale na próxima vez que o app abrir.",
+  "preloadNextSongs": "Preparar próximas músicas",
+  "preloadNextSongsDescription": "Consulta as próximas músicas da fila com antecedência, pra elas começarem na hora quando você pular pra elas. Usa um pouco de dados com músicas que você talvez nem alcance.",
   "songFade": "Fade entre músicas",
   "songFadeDescription": "A música some aos poucos ao terminar e a próxima entra aos poucos.",
   "songFadeOff": "Desligado",
