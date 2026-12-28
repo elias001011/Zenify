@@ -714,4 +714,550 @@ void main() {
     expect(playerSourceId(), 'ccc');
     expect(handler.audioPlayer.playing, isTrue);
   });
+
+  test('replaying the ended song while the automatic next song loads '
+      'replaces the advance', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    final replaying = handler.playAgain();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.mediaItem.value?.extras?['ytid'], 'aaa');
+
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during the automatic advance and then replaying the '
+      'ended song plays it again', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    final replaying = handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during a load and then tapping the loading song in '
+      'the queue lands playing', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    await settle();
+    expect(handler.playbackState.value.playing, isFalse);
+
+    final tapping = handler.skipToSong(1);
+    await settle();
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await skipping;
+    await tapping;
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during the automatic advance and then tapping the '
+      'loading song lands playing, not replaying the ended one', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    final tapping = handler.skipToSong(1);
+    await settle();
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await tapping;
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during the automatic advance and then pressing Play '
+      'lands on the next song playing', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    await handler.play();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying the ended song and then pausing during its reload '
+      'lands on it paused', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    platform.holdNextLoad = true;
+    final replaying = handler.playAgain();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+
+    await handler.pause();
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('replaying the ended song and then tapping another song '
+      'replaces the replay', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+
+    platform.holdNextLoad = true;
+    final replaying = handler.playAgain();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+
+    final choosing = handler.skipToSong(2);
+    await settle();
+    releaseHeldLoads();
+    await replaying;
+    await choosing;
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during a load, tapping the loading song and pausing '
+      'again lands paused', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+
+    await handler.pause();
+    final tapping = handler.skipToSong(1);
+    await settle();
+    expect(handler.playbackState.value.playing, isTrue);
+
+    await handler.pause();
+    releaseHeldLoads();
+    await skipping;
+    await tapping;
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('replaying while a chosen song loads adopts that song without '
+      'a second load', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    await handler.pause();
+    final loads = platform.loads.length;
+
+    await handler.playAgain();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await skipping;
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a completion delivered while a chosen song loads does not '
+      'advance past that choice', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    final loads = platform.loads.length;
+
+    platform.current!.complete();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    releaseHeldLoads();
+    await skipping;
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing before the automatic advance is processed lands on '
+      'the next song paused', () async {
+    platform.current!.complete();
+    await handler.pause();
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying before the automatic advance is processed stays on '
+      'the ended song', () async {
+    final loads = platform.loads.length;
+    platform.current!.complete();
+    await handler.playAgain();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying the last song while repeat all loads the first '
+      'replaces the wrap', () async {
+    await handler.skipToSong(2);
+    await settle();
+    repeatNotifier.value = AudioServiceRepeatMode.all;
+
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+
+    final replaying = handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying finds the ended entry, not another copy of the '
+      'same song', () async {
+    await addFourthSong();
+    await handler.addToQueue({
+      'ytid': 'aaa',
+      'title': 'Song aaa again',
+      'artist': 'Artist',
+      'duration': 60,
+      'audioPath': 'pubspec.yaml',
+    });
+    await settle();
+    await handler.skipToSong(4);
+    await settle();
+    expect(handler.currentQueueIndex, 4);
+    repeatNotifier.value = AudioServiceRepeatMode.all;
+
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+
+    final replaying = handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 4);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying after the ended song was removed adopts the '
+      'loading song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.removeFromQueue(0);
+    await settle();
+    expect(queueIds(), ['bbb', 'ccc']);
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    await handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying after clearing the queue during the advance adopts '
+      'the kept song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    handler.clearQueue();
+    expect(queueIds(), ['bbb']);
+
+    await handler.pause();
+    await handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying after shuffling during the advance still finds the '
+      'ended song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.setShuffleMode(AudioServiceShuffleMode.all);
+    expect(queueIds().first, 'bbb');
+
+    final replaying = handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await replaying;
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.currentQueueIndex, queueIds().indexOf('aaa'));
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('the replaced advance failing late does not skip past the '
+      'replayed song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+
+    final replaying = handler.playAgain();
+    await settle();
+    await replaying;
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+
+    platform.failNextLoads = 1;
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a replay reload that fails waits paused and Play retries the '
+      'ended song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    // The replay load and its plain retry; the held advance load is
+    // already out and must not consume either refusal.
+    platform.failNextLoads = 2;
+    final replaying = handler.playAgain();
+    await settle();
+    await replaying;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    releaseHeldLoads();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during the advance, tapping the loading song and '
+      'then replaying lands on it playing', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+
+    await handler.pause();
+    final tapping = handler.skipToSong(1);
+    await settle();
+    await handler.playAgain();
+    await settle();
+    releaseHeldLoads();
+    await tapping;
+    await settle();
+    expect(handler.currentQueueIndex, 1);
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying twice during the automatic advance still lands on '
+      'the ended song', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+
+    platform.holdNextLoad = true;
+    final first = handler.playAgain();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+    await handler.pause();
+    await handler.playAgain();
+    await settle();
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await first;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('replaying the last song after it ends seeks it without a '
+      'load', () async {
+    await handler.skipToSong(2);
+    await settle();
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'ccc');
+    final loads = platform.loads.length;
+
+    await handler.pause();
+    await handler.playAgain();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('repeat one replays the ended song without a load', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    final loads = platform.loads.length;
+    platform.current!.complete();
+    await settle();
+    expect(platform.loads, hasLength(loads));
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing before a repeat-one advance is processed lands '
+      'paused at the start', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    platform.current!.complete();
+    await handler.pause();
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.play();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('pausing during the advance and tapping the ended song in '
+      'the queue lands on it playing', () async {
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+
+    await handler.pause();
+    final tapping = handler.skipToSong(0);
+    await settle();
+    releaseHeldLoads();
+    await tapping;
+    await settle();
+    expect(handler.currentQueueIndex, 0);
+    expect(handler.currentSong?['ytid'], 'aaa');
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('tapping the loading song twice after a pause lands playing', () async {
+    platform.holdNextLoad = true;
+    final skipping = handler.skipToSong(1);
+    await settle();
+    await handler.pause();
+
+    final first = handler.skipToSong(1);
+    final second = handler.skipToSong(1);
+    await settle();
+    expect(handler.playbackState.value.playing, isTrue);
+
+    releaseHeldLoads();
+    await skipping;
+    await first;
+    await second;
+    await settle();
+    expect(handler.currentSong?['ytid'], 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
 }
