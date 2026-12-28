@@ -221,19 +221,39 @@ void main() {
       }, () => client);
 
   group('playlist item guard', () {
-    test('malformed items are skipped and the rest is kept', () async {
-      expect(await titlesOf('PLmalformedGuardGuard1'), [
-        'Good One',
-        'Good Two',
-      ]);
-    });
+    // Upstream #1120: invalid container values make the load partial.
+    // The readable rows still arrive first; the stream then throws so
+    // no caller caches the list as the whole playlist.
+    test(
+      'malformed items are skipped, the rest kept, then it throws',
+      () async {
+        final titles = <String>[];
+        await expectLater(
+          http.runWithClient(
+            () => ytClient.playlists
+                .getVideos('PLmalformedGuardGuard1')
+                .forEach((v) => titles.add(v.title)),
+            () => client,
+          ),
+          throwsA(anything),
+        );
+        expect(titles, ['Good One', 'Good Two']);
+      },
+    );
 
     test('a page of only malformed items does not end the playlist', () async {
       browseCalls = 0;
-      expect(await titlesOf('PLpagesGuardGuardGuard1'), [
-        'First Page',
-        'Last Page',
-      ]);
+      final titles = <String>[];
+      await expectLater(
+        http.runWithClient(
+          () => ytClient.playlists
+              .getVideos('PLpagesGuardGuardGuard1')
+              .forEach((v) => titles.add(v.title)),
+          () => client,
+        ),
+        throwsA(anything),
+      );
+      expect(titles, ['First Page', 'Last Page']);
       expect(browseCalls, 3);
     });
 
