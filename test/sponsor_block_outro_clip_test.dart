@@ -143,13 +143,26 @@ void main() {
     },
   );
 
-  test('a cut of the last second leaves no clip past the song', () {
+  test('a short cut right at the listed length never drops the rest', () {
+    // 100 can be the end of the first clip kept as the length, or the real
+    // one of a song whose last second is cut: the song plays whole.
+    for (final end in [101, 102]) {
+      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+        {'start': 100, 'end': end},
+      ], songDuration: const Duration(seconds: 100));
+
+      expect(built, isNull);
+    }
+  });
+
+  test('a cut before one at the listed length is still skipped', () {
     final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 0, 'end': 10},
       {'start': 308, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
 
-    final clips = clipsOf(built);
-    expect(clips, hasLength(1));
-    expect(clips.single.end, const Duration(seconds: 308));
+    final clip = clipsOf(built).single;
+    expect(clip.start, const Duration(seconds: 10));
+    expect(clip.end, isNull);
   });
 }

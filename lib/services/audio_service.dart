@@ -4856,19 +4856,29 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // rounding of the stored ends (ceiled) and the length (truncated);
     // cuts running well past it prove it is not the song's own.
     final listedSeconds = songDuration?.inSeconds;
-    final lastCutEnd = segments.fold(
+    // A cut starting where the listed length ends is either the last
+    // second or two of the song or, when that length is the end of the
+    // first clip, one in the middle. Nothing tells them apart, so it
+    // plays instead of being skipped: the rest of the song is never lost.
+    final cuts = [
+      for (final segment in segments)
+        if (listedSeconds == null ||
+            (segment['start'] ?? 0) < listedSeconds ||
+            (segment['end'] ?? 0) > listedSeconds + 2)
+          segment,
+    ];
+    if (cuts.isEmpty) return null;
+    final lastCutEnd = cuts.fold(
       0,
       (latest, segment) =>
           (segment['end'] ?? 0) > latest ? segment['end']! : latest,
     );
     final durationSeconds =
-        listedSeconds != null &&
-            segments.isNotEmpty &&
-            (lastCutEnd - listedSeconds).abs() <= 2
+        listedSeconds != null && (lastCutEnd - listedSeconds).abs() <= 2
         ? listedSeconds
         : null;
     var lastEnd = 0;
-    for (final segment in segments) {
+    for (final segment in cuts) {
       final start = segment['start'] ?? 0;
       final end = segment['end'] ?? 0;
       if (start > lastEnd &&
