@@ -29,12 +29,23 @@ import 'package:flutter/foundation.dart';
 /// Ticks are kept in the order they were made, not in the order the list
 /// reads. Ticking 3, then 2, 6 and 1 and asking for "add to queue" queues
 /// 3, 2, 6, 1: the batch actions replay [selectedSongs] as it stands.
+///
+/// By default a tick names a song, matched on its id: the liked, offline
+/// and recently played lists hold a song once and their actions work by
+/// id. With [byOccurrence], for a playlist list that can hold the same
+/// song twice as two maps, a tick names the very map in the row ticked,
+/// as the batch remove and move already tell the copies apart: ticking
+/// one copy does not tick the other, and both can be ticked.
 class SongSelectionController extends ChangeNotifier {
+  SongSelectionController({this.byOccurrence = false});
+
+  final bool byOccurrence;
+
   final List<Map> _selectedSongs = [];
 
   /// The ticked songs' keys, so asking whether a row is ticked costs nothing
   /// on long lists.
-  final Set<String> _selectedKeys = {};
+  final Set<Object> _selectedKeys = {};
   bool _isActive = false;
 
   /// Whether the list is showing checkboxes instead of playing on tap.
@@ -89,6 +100,22 @@ class SongSelectionController extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Drops the ticks whose occurrence is no longer in [songs], for when
+  /// the list was reloaded holding fresh maps: those ticks would show
+  /// nowhere while still counting, and ticking the song again would
+  /// select it twice. Selection mode itself stays on.
+  void retainOccurrencesIn(Iterable<Map> songs) {
+    if (!byOccurrence || _selectedSongs.isEmpty) return;
+    final present = songs.toSet();
+    final before = _selectedSongs.length;
+    _selectedSongs.removeWhere((song) => !present.contains(song));
+    if (_selectedSongs.length == before) return;
+    _selectedKeys
+      ..clear()
+      ..addAll(_selectedSongs.map(_keyOf));
+    notifyListeners();
+  }
+
   /// Leaves selection mode and forgets what was ticked.
   void exit() {
     if (!_isActive && _selectedSongs.isEmpty) return;
@@ -98,10 +125,14 @@ class SongSelectionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Songs travel as copies between the lists and the queue, so they are
-  /// matched on their id rather than on the map itself.
-  String _keyOf(Map song) {
+  /// Songs travel as copies between the lists and the queue, so by
+  /// default they are matched on their id rather than on the map itself.
+  /// By occurrence the map itself is the key: maps compare by identity,
+  /// so two copies of a song are two keys. A song with no id has only
+  /// its map to be told apart by either way.
+  Object _keyOf(Map song) {
+    if (byOccurrence) return song;
     final ytid = song['ytid']?.toString() ?? '';
-    return ytid.isNotEmpty ? ytid : identityHashCode(song).toString();
+    return ytid.isNotEmpty ? ytid : song;
   }
 }

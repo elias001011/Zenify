@@ -113,7 +113,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
   var _sortType = PlaylistSortType.default_;
 
   bool _reorderEnabled = false;
-  final _selection = SongSelectionController();
+  // A playlist can hold the same song twice; a tick names the copy ticked.
+  final _selection = SongSelectionController(byOccurrence: true);
 
   // Search
   final ValueNotifier<String> _searchQueryNotifier = ValueNotifier('');
@@ -765,6 +766,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (source is! Map) {
       _playlist = source;
       _originalPlaylistList = <dynamic>[];
+      _selection.retainOccurrencesIn(const []);
       return;
     }
     _playlist = Map<String, dynamic>.from(source);
@@ -772,6 +774,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
     _originalPlaylistList = list is List
         ? List<dynamic>.from(list)
         : <dynamic>[];
+    // A reload can hand back fresh maps for the same songs; ticks naming
+    // occurrences that left the list would show nowhere yet still count.
+    _selection.retainOccurrencesIn(_originalPlaylistList.whereType<Map>());
     _applySort();
   }
 

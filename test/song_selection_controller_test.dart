@@ -61,6 +61,63 @@ void main() {
     ]);
   });
 
+  test('by occurrence, ticking one copy leaves the other unticked', () {
+    final first = {'ytid': 'a', 'title': 'Track a first'};
+    final second = {'ytid': 'a', 'title': 'Track a second'};
+    final byOccurrence = SongSelectionController(byOccurrence: true);
+    addTearDown(byOccurrence.dispose);
+
+    byOccurrence.start(second);
+
+    expect(byOccurrence.isSelected(second), isTrue);
+    expect(byOccurrence.isSelected(first), isFalse);
+    expect(byOccurrence.selectedCount, 1);
+
+    // The other copy can be ticked on its own, and unticking one copy
+    // leaves the other ticked.
+    byOccurrence.toggle(first);
+    expect(byOccurrence.selectedSongs, [second, first]);
+    byOccurrence.toggle(second);
+    expect(byOccurrence.selectedSongs, [first]);
+  });
+
+  test('by occurrence, select all ticks every copy once', () {
+    final first = {'ytid': 'a', 'title': 'Track a first'};
+    final second = {'ytid': 'a', 'title': 'Track a second'};
+    final other = _song('b');
+    final byOccurrence = SongSelectionController(byOccurrence: true);
+    addTearDown(byOccurrence.dispose);
+
+    byOccurrence
+      ..start(second)
+      ..selectAll([first, other, second]);
+
+    expect(byOccurrence.selectedSongs, [second, first, other]);
+  });
+
+  test('by occurrence, a reload with fresh maps drops the stale ticks', () {
+    final first = {'ytid': 'a', 'title': 'Track a first'};
+    final second = {'ytid': 'a', 'title': 'Track a second'};
+    final other = _song('b');
+    final byOccurrence = SongSelectionController(byOccurrence: true);
+    addTearDown(byOccurrence.dispose);
+
+    byOccurrence
+      ..start(first)
+      ..toggle(second)
+      ..toggle(other)
+      // The list came back holding only the first copy as the same map;
+      // the other ticks name occurrences that are no longer on screen.
+      ..retainOccurrencesIn([
+        first,
+        {'ytid': 'a'},
+        {'ytid': 'b'},
+      ]);
+
+    expect(byOccurrence.selectedSongs, [first]);
+    expect(byOccurrence.isActive, isTrue);
+  });
+
   test('leaving selection mode forgets what was ticked', () {
     controller
       ..start(_song('1'))
