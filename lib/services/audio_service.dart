@@ -1266,7 +1266,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
   /// station is no song.
   Map? get _playingSongForStats {
     final tag = audioPlayer.sequenceState.currentSource?.tag;
-    if (tag is! MediaItem || tag.extras?['isRadio'] == true || _playsRadio) {
+    if (tag is! MediaItem || tag.extras?['isRadio'] == true) {
       return null;
     }
     return _playerSourceMatchesCurrentSong()

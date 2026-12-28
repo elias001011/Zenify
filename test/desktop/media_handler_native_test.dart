@@ -111,12 +111,17 @@ void main() {
     });
   }
 
-  Future<bool> playTestRadio() => handler.playRadioStream(
-    id: 'station',
-    name: 'Radio station',
-    streamUrl: wav.uri.toString(),
-    image: '',
-  );
+  Future<bool> playTestRadio() {
+    // Radio is online-only in Zenify; the suite setup runs offline.
+    offlineMode.value = false;
+    addTearDown(() => offlineMode.value = true);
+    return handler.playRadioStream(
+      id: 'station',
+      name: 'Radio station',
+      streamUrl: wav.uri.toString(),
+      image: '',
+    );
+  }
 
   ({Future<void> started, void Function() release}) delayManifest(String id) {
     final oldManifestOf = manifestOf;
@@ -582,7 +587,8 @@ void main() {
         await waitFor(() => handler.audioPlayer.playing);
         handler.releaseSource.complete();
 
-        expect(await radio, false);
+        // Superseded is not a failure in Zenify: no error toast.
+        expect(await radio, true);
         expect(handler.mediaItem.value!.title, 'second');
         expect(
           (handler.audioPlayer.sequenceState.currentSource!.tag as MediaItem)
@@ -601,7 +607,7 @@ void main() {
         await handler.stop();
         handler.releaseSource.complete();
 
-        expect(await radio, false);
+        expect(await radio, true);
         expect(handler.audioPlayer.playing, false);
         expect(
           (handler.audioPlayer.sequenceState.currentSource!.tag as MediaItem)
@@ -750,6 +756,8 @@ void main() {
         });
         wrappedEnabled.value = false;
         sponsorBlockSupport.value = false;
+        offlineMode.value = false;
+        addTearDown(() => offlineMode.value = true);
         handler.resetListeningStatsSession();
         await listeningStatsService.clearStats();
 
