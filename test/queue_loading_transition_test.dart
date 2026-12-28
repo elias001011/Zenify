@@ -1389,13 +1389,32 @@ void main() {
     },
   );
 
-  test('the automatic completion advance keeps a pending reserve', () async {
+  test(
+    'the automatic completion advance is held by a pending reserve',
+    () async {
+      final request = handler.beginPlaybackRequest();
+      platform.current!.complete();
+      await settle();
+      expect(handler.isCurrentPlaybackRequest(request), isTrue);
+      expect(playerSourceId(), 'bbb');
+      expect(handler.audioPlayer.playing, isFalse);
+
+      // If the reserved choice never lands, Play starts the held song.
+      await handler.play();
+      await settle();
+      expect(handler.audioPlayer.playing, isTrue);
+      expect(playerSourceId(), 'bbb');
+    },
+  );
+
+  test('repeat one completion is held by a pending reserve', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.one;
     final request = handler.beginPlaybackRequest();
     platform.current!.complete();
     await settle();
     expect(handler.isCurrentPlaybackRequest(request), isTrue);
-    expect(playerSourceId(), 'bbb');
-    expect(handler.audioPlayer.playing, isTrue);
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
   });
 
   test('removing the current song starts the next and cancels a '

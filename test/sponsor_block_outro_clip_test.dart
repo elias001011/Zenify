@@ -104,9 +104,25 @@ void main() {
     expect(clips.last.end, isNull);
   });
 
-  test('outro ending just before the duration leaves no tail clip', () {
+  test('outro ending just before the duration keeps its tail', () {
+    // Stored ends are ceiled and the length is truncated, so a cut
+    // reaching the end never ends before the listed length: ending
+    // earlier means there is song after it, however close.
+    for (final (end, listed) in [(307, 308), (198, 200), (98, 100)]) {
+      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+        {'start': end - 7, 'end': end},
+      ], songDuration: Duration(seconds: listed));
+
+      final clips = clipsOf(built);
+      expect(clips, hasLength(2), reason: 'end $end listed $listed');
+      expect(clips.last.start, Duration(seconds: end));
+      expect(clips.last.end, isNull);
+    }
+  });
+
+  test('outro ending at the duration leaves no tail clip', () {
     final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
-      {'start': 300, 'end': 307},
+      {'start': 300, 'end': 308},
     ], songDuration: const Duration(seconds: 308));
 
     final clips = clipsOf(built);

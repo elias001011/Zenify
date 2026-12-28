@@ -588,6 +588,25 @@ void main() {
       expect(platform.lastVolume, closeTo(0.8 * gainAt(58), 0.01));
     });
 
+    test('unmute returns to where the last lowering started', () async {
+      // Two drags in quick succession are two choices, not one run.
+      handler.beginVolumeGesture();
+      await handler.setVolume(0.5);
+      handler.endVolumeGesture();
+      handler.beginVolumeGesture();
+      await handler.setVolume(0);
+      handler.endVolumeGesture();
+      await handler.toggleMute();
+      expect(handler.volume, 0.5);
+
+      // Lowering, raising and lowering again is a new choice too.
+      await handler.setVolume(0.5);
+      await handler.setVolume(0.8);
+      await handler.setVolume(0);
+      await handler.toggleMute();
+      expect(handler.volume, 0.8);
+    });
+
     test('the user volume is applied to a fading in song', () async {
       await handler.setVolume(0.5);
       await startSong(0);

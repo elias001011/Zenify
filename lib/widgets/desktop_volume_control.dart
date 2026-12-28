@@ -95,7 +95,10 @@ class DesktopVolumeControl extends StatelessWidget {
                             value: volume,
                             semanticFormatterCallback: (value) =>
                                 '${(value * 100).round()}%',
+                            onChangeStart: (_) =>
+                                audioHandler.beginVolumeGesture(),
                             onChanged: audioHandler.setVolume,
+                            onChangeEnd: (_) => audioHandler.endVolumeGesture(),
                           ),
                         ),
                       ),
@@ -142,6 +145,7 @@ class DesktopVolumeControl extends StatelessWidget {
         : event.scrollDelta.dx;
     if (delta == 0) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      // A wheel notch (delta 100) is a quarter; fine steps stay fine.
       audioHandler.setVolume(
         (audioHandler.volume - delta / 400).clamp(0.0, 1.0),
       );

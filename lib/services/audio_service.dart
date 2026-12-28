@@ -158,6 +158,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       _playbackRepeatMode == AudioServiceRepeatMode.none &&
       audioPlayer.processingState == ProcessingState.completed;
   double _volumeBeforeMute = 1;
+  double? _volumeBeforeLowering;
+  DateTime? _lastVolumeLowering;
+  double? _volumeGestureStart;
   double _remoteVolumeBeforeMute = 1;
   static const _remoteVolumeSteps = 20;
 
@@ -2243,6 +2246,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         _currentQueueIndex,
         stayOnFailure: true,
         recoveringStalledEntry: true,
+        automaticAdvance: true,
       );
     }());
   }
@@ -2338,6 +2342,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _skipToNextFrom(
             index,
             playWhenReady: _queuePlayWhenReady && !(cast?.isPaused ?? false),
+            automaticAdvance: true,
           );
         }
       });
@@ -2516,9 +2521,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           playWhenReady:
               !CastManager.hasActiveSession ||
               CastManager.activeSession?.isZenifyConnect == true,
+          automaticAdvance: true,
         );
       } else if (isFirstSong) {
-        await _playFromQueue(0, playWhenReady: !CastManager.hasActiveSession);
+        await _playFromQueue(
+          0,
+          playWhenReady: !CastManager.hasActiveSession,
+          automaticAdvance: true,
+        );
       }
     } catch (e, stackTrace) {
       logger.log(
@@ -3252,6 +3262,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     bool stayOnFailure = false,
     bool completionAdvance = false,
     bool recoveringStalledEntry = false,
+    bool automaticAdvance = false,
   }) async {
     if (index < 0 || index >= _queueList.length) {
       logger.log('Invalid queue index: $index');
@@ -3304,7 +3315,13 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _fadeInTransitionId = _advancingByItself ? currentTransitionId : -1;
     _currentLoadingIndex = index;
     _currentLoadingTransitionId = currentTransitionId;
-    _loadingPlaybackRequest = _playbackRequest;
+    // An automatic advance is not a new choice: it keeps the token of
+    // the load before it, so a choice reserved while the ended song
+    // still played holds this advance paused instead of being adopted
+    // by it. Manual choices copy the current token as before.
+    if (!completionAdvance && !automaticAdvance && !recoveringStalledEntry) {
+      _loadingPlaybackRequest = _playbackRequest;
+    }
     _queuePlayWhenReady = playWhenReady;
     // The queue may be shuffled, restored or cleared while this loads:
     // where the entry ends up is read back by identity, not remembered
@@ -3829,8 +3846,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return setVolume(_remoteVolumeBeforeMute);
     }
     if (volume > 0) {
-      _volumeBeforeMute = volume;
-      return setVolume(0);
+      final current = volume;
+      // After setVolume, so its lowering tracking cannot overwrite it.
+      return setVolume(0).then((_) => _volumeBeforeMute = current);
     }
     return setVolume(_volumeBeforeMute);
   }
@@ -3899,13 +3917,47 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     }
   }
 
+  /// A slider drag starts: unmuting after dragging to zero returns to
+  /// where this drag started, however soon after the previous one.
+  void beginVolumeGesture() {
+    _volumeGestureStart = volume;
+    _volumeBeforeLowering = volume;
+    _lastVolumeLowering = null;
+  }
+
+  void endVolumeGesture() {
+    _volumeGestureStart = null;
+    _lastVolumeLowering = null;
+  }
+
   Future<void> setVolume(double value) async {
     final cast = CastManager.activeSession;
     if (cast != null && cast.supportsRemoteVolume) {
       await cast.setVolume(value);
       return;
     }
-    await setLocalVolume(value);
+    final next = value.clamp(0.0, 1.0);
+    if (next < volume) {
+      // A run of lowering (drag, wheel, keys) unmutes to where it
+      // started; a drag's start is exact, the rest group by time.
+      final now = DateTime.now();
+      final last = _lastVolumeLowering;
+      if (_volumeGestureStart != null) {
+        _volumeBeforeLowering = _volumeGestureStart;
+      } else if (last == null ||
+          now.difference(last) > const Duration(milliseconds: 500)) {
+        _volumeBeforeLowering = volume;
+      }
+      _lastVolumeLowering = now;
+      if (next == 0 && _volumeBeforeLowering != null) {
+        _volumeBeforeMute = _volumeBeforeLowering!;
+      }
+    } else if (next > volume && _volumeGestureStart == null) {
+      // Raising ends the run: lowering again is a new choice.
+      _lastVolumeLowering = null;
+      _volumeBeforeLowering = null;
+    }
+    await setLocalVolume(next);
   }
 
   Future<void> setLocalVolume(double value) async {
@@ -4535,7 +4587,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // choice reserved since the load started holds its start.
       final startPlayback =
           _queuePlayWhenReady && _loadingPlaybackRequest == _playbackRequest;
-      if (startPlayback && !CastManager.hasActiveSession)
+      if (startPlayback && !CastManager.hasActiveSession) {
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
             logger.log(
@@ -4547,6 +4599,19 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
               _lastError = e.toString();
           }),
         );
+      } else if (!startPlayback && audioPlayer.playing) {
+        // Suppressing play() alone does not hold a source whose
+        // playing flag crossed the swap: pause it for real.
+        unawaited(
+          audioPlayer.pause().catchError((Object e, StackTrace stackTrace) {
+            logger.log(
+              'Error holding playback',
+              error: e,
+              stackTrace: stackTrace,
+            );
+          }),
+        );
+      }
       unawaited(updateRecentlyPlayed(song['ytid'], songFallback: song));
 
       _updatePlaybackState();
@@ -4859,6 +4924,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // play() only completes when playback pauses: the station is on the air
       // once it is called, so neither the caller nor a skip waits for that.
       // A choice reserved since the station started loading holds it.
+      if (_loadingPlaybackRequest != _playbackRequest && audioPlayer.playing) {
+        unawaited(
+          audioPlayer.pause().catchError((Object e, StackTrace stackTrace) {
+            logger.log(
+              'Error holding radio playback',
+              error: e,
+              stackTrace: stackTrace,
+            );
+          }),
+        );
+      }
       if (_loadingPlaybackRequest == _playbackRequest)
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
@@ -5032,9 +5108,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // it: trusting it through an earlier cut ending just before it would
     // lose the kept gap before the ambiguous cut and everything after.
     final droppedAmbiguous = cuts.length != segments.length;
+    // Only a cut ending at or just past the listed length proves the
+    // length is the song's own: stored ends are ceiled and the length
+    // is truncated, so an outro reaching the end never ends before
+    // it. A cut ending earlier keeps its tail, however close.
     final durationSeconds =
         listedSeconds != null &&
-            (lastCutEnd - listedSeconds).abs() <= 2 &&
+            lastCutEnd - listedSeconds >= 0 &&
+            lastCutEnd - listedSeconds <= 2 &&
             !(droppedAmbiguous && lastCutEnd < listedSeconds)
         ? listedSeconds
         : null;
@@ -5150,6 +5231,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     int index, {
     bool playWhenReady = true,
     bool completionAdvance = false,
+    bool automaticAdvance = false,
   }) async {
     if (completionAdvance) {
       // A manual choice already replaced this advance: its
@@ -5167,6 +5249,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           index + 1,
           playWhenReady: playWhenReady,
           completionAdvance: completionAdvance,
+          automaticAdvance: automaticAdvance,
         );
       } else if (_playbackRepeatMode == AudioServiceRepeatMode.all &&
           _queueList.isNotEmpty) {
@@ -5174,6 +5257,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           0,
           playWhenReady: playWhenReady,
           completionAdvance: completionAdvance,
+          automaticAdvance: automaticAdvance,
         );
       } else if (_receivingConnectQueue) {
         if (audioPlayer.processingState == ProcessingState.completed) {
@@ -5347,6 +5431,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           _currentQueueIndex,
           playWhenReady: playWhenReady,
           completionAdvance: completionAdvance,
+          automaticAdvance: completionAdvance,
         );
       }
       return;
@@ -5368,7 +5453,9 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       // The latest play/pause choice wins over the state the seek
       // found: a replay after a pause plays, a pause during the
       // seek stays paused.
-      if (_queuePlayWhenReady && !CastManager.hasActiveSession) {
+      if (_queuePlayWhenReady &&
+          _loadingPlaybackRequest == _playbackRequest &&
+          !CastManager.hasActiveSession) {
         unawaited(
           audioPlayer.play().catchError((Object e, StackTrace stackTrace) {
             logger.log(
@@ -5378,7 +5465,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
             );
           }),
         );
-      } else if (!_queuePlayWhenReady) {
+      } else if (!_queuePlayWhenReady ||
+          _loadingPlaybackRequest != _playbackRequest) {
         unawaited(
           audioPlayer.pause().catchError((Object e, StackTrace stackTrace) {
             logger.log(
