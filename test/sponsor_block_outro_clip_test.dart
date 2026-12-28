@@ -165,4 +165,42 @@ void main() {
     expect(clip.start, const Duration(seconds: 10));
     expect(clip.end, isNull);
   });
+
+  test('a cut ending just before an ambiguous one keeps the gap', () {
+    // Dropping the ambiguous cut must not make the listed length trusted
+    // again through the earlier cut: the kept gap and the rest play.
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 90, 'end': 98},
+      {'start': 100, 'end': 101},
+    ], songDuration: const Duration(seconds: 100));
+
+    final clips = clipsOf(built);
+    expect(clips.map((clip) => clip.start), [
+      Duration.zero,
+      const Duration(seconds: 98),
+    ]);
+    expect(clips.last.end, isNull);
+  });
+
+  test('an intro cut before an ambiguous one is still skipped', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 0, 'end': 98},
+      {'start': 100, 'end': 102},
+    ], songDuration: const Duration(seconds: 100));
+
+    final clip = clipsOf(built).single;
+    expect(clip.start, const Duration(seconds: 98));
+    expect(clip.end, isNull);
+  });
+
+  test('an ambiguous cut overlapping the outro adds no tail past the end', () {
+    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      {'start': 300, 'end': 309},
+      {'start': 308, 'end': 309},
+    ], songDuration: const Duration(seconds: 308));
+
+    final clips = clipsOf(built);
+    expect(clips, hasLength(1));
+    expect(clips.single.end, const Duration(seconds: 300));
+  });
 }

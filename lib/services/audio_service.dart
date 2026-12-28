@@ -4873,8 +4873,15 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       (latest, segment) =>
           (segment['end'] ?? 0) > latest ? segment['end']! : latest,
     );
+    // Dropping an ambiguous cut also drops the proof that the listed
+    // length is the song's own, unless the remaining cuts already reach
+    // it: trusting it through an earlier cut ending just before it would
+    // lose the kept gap before the ambiguous cut and everything after.
+    final droppedAmbiguous = cuts.length != segments.length;
     final durationSeconds =
-        listedSeconds != null && (lastCutEnd - listedSeconds).abs() <= 2
+        listedSeconds != null &&
+            (lastCutEnd - listedSeconds).abs() <= 2 &&
+            !(droppedAmbiguous && lastCutEnd < listedSeconds)
         ? listedSeconds
         : null;
     var lastEnd = 0;
