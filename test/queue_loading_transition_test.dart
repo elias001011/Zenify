@@ -9,6 +9,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/settings_manager.dart';
+import 'package:musify/utilities/sharing_intent.dart';
 
 import 'support/app_harness.dart';
 
@@ -1424,6 +1425,116 @@ void main() {
     await settle();
     expect(handler.isCurrentPlaybackRequest(request), isFalse);
     expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  // A shared song reserves its choice before the lookup. If the lookup
+  // fails, the reservation ends with it: the queue must not stay held
+  // for a song that will never land.
+  Future<({Completer<Map<String, dynamic>> lookup, Future<void> sharing})>
+  shareSongWithHeldLookup() async {
+    offlineMode.value = false;
+    preloadNextSongs.value = false;
+    final lookup = Completer<Map<String, dynamic>>();
+    final sharing = handleYoutubeSharedTextIntent(
+      'https://youtu.be/sharedsong1',
+      audioHandler: handler,
+      onError: (error, stackTrace) {},
+      fetchSong: (index, songId) => lookup.future,
+    );
+    await settle();
+    return (lookup: lookup, sharing: sharing);
+  }
+
+  test('a failed shared lookup starts the advance it was holding', () async {
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    platform.current!.complete();
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a shared lookup failing before the song ends lets the advance '
+      'play', () async {
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    await settle();
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+
+    platform.current!.complete();
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a shared lookup failing while the advance loads lets it land '
+      'playing', () async {
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    platform.holdNextLoad = true;
+    platform.current!.complete();
+    await settle();
+
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    releaseHeldLoads();
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('a pause after the held advance wins over a failed shared '
+      'lookup', () async {
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    platform.current!.complete();
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    await handler.pause();
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isFalse);
+  });
+
+  test('a failed shared lookup does not disturb a newer manual '
+      'choice', () async {
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    await handler.skipToSong(1);
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+    final loads = platform.loads.length;
+
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    await settle();
+    expect(playerSourceId(), 'bbb');
+    expect(handler.audioPlayer.playing, isTrue);
+    expect(platform.loads, hasLength(loads));
+  });
+
+  test('a failed shared lookup starts a held repeat-one song', () async {
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+    final (:lookup, :sharing) = await shareSongWithHeldLookup();
+    platform.current!.complete();
+    await settle();
+    expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isFalse);
+
+    lookup.completeError(StateError('lookup failed'));
+    await sharing;
+    await settle();
+    expect(playerSourceId(), 'aaa');
     expect(handler.audioPlayer.playing, isTrue);
   });
 }

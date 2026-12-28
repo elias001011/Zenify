@@ -52,6 +52,9 @@ Future<void> handleYoutubeSharedTextIntent(
     if (!audioHandler.isCurrentPlaybackRequest(request)) return;
     await audioHandler.playSong(song);
   } catch (e, stackTrace) {
+    // The shared song will never land: end its reservation so the
+    // queue it was holding is released instead of staying paused.
+    await audioHandler.cancelPlaybackRequest(request);
     onError(e, stackTrace);
   }
 }

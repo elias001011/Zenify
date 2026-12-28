@@ -2585,6 +2585,44 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   bool isCurrentPlaybackRequest(int request) => request == _playbackRequest;
 
+  /// Ends a reservation whose lookup failed, if it is still the current
+  /// choice: a newer choice owns the player and is left alone. The song
+  /// the reservation was holding is released under the latest play or
+  /// pause choice: still loading, it lands playing; already landed, it
+  /// starts now. A song still playing, an advance that has not landed
+  /// yet and a failed song waiting for its own advance need nothing:
+  /// adopting the token is enough for what follows to play.
+  Future<void> cancelPlaybackRequest(int request) async {
+    if (!isCurrentPlaybackRequest(request)) return;
+    final held = _loadingPlaybackRequest != _playbackRequest;
+    _loadingPlaybackRequest = _playbackRequest;
+    if (!held || !_queuePlayWhenReady) return;
+    if (_currentLoadingIndex >= 0 || _errorAdvancePending || _reloadOnPlay) {
+      return;
+    }
+    if (CastManager.activeSession case final cast?) {
+      if (!cast.isPaused) await play();
+      return;
+    }
+    if (audioPlayer.playing) return;
+    // A completed song whose advance has not run yet is not held: the
+    // advance reads the adopted token and lands playing. Repeat one
+    // already ran its advance and sits paused at the start instead.
+    if (audioPlayer.processingState == ProcessingState.completed &&
+        _playbackRepeatMode != AudioServiceRepeatMode.one) {
+      return;
+    }
+    // The player must hold the song on screen: after a failed load it
+    // still holds the one before it, which must not start again.
+    final sourceTag = audioPlayer.sequenceState.currentSource?.tag;
+    if (sourceTag is! MediaItem ||
+        sourceTag.extras?['ytid']?.toString() !=
+            mediaItem.valueOrNull?.extras?['ytid']?.toString()) {
+      return;
+    }
+    await play();
+  }
+
   /// Opens the receiver's candidate while leaving the old queue intact.
   /// Commit only after the source has loaded and the remote session still owns
   /// the request. Using an initial position avoids an audible start at zero.
