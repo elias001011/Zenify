@@ -36,71 +36,48 @@ class _Handler extends BaseAudioHandler implements MusifyAudioHandler {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Just past the icon's morph.
-const _settled = Duration(milliseconds: 175);
-
 void main() {
-  for (final reducedMotion in [false, true]) {
-    testWidgets(
-      'pause dispatches on tap and the shared icon promptly settles (reduced motion: $reducedMotion)',
-      (tester) async {
-        final handler = _Handler();
-        audioHandler = handler;
-        handler.playbackState.add(
-          PlaybackState(
-            playing: true,
-            processingState: AudioProcessingState.ready,
-          ),
-        );
-        await tester.pumpWidget(
-          localizedApp(
-            MediaQuery(
-              data: MediaQueryData(disableAnimations: reducedMotion),
-              child: const Scaffold(
-                body: Center(
-                  child: PlaybackIconButton(
-                    iconSize: 36,
-                    iconColor: Colors.white,
-                    backgroundColor: Colors.transparent,
-                    buttonSize: 52,
-                  ),
-                ),
-              ),
+  testWidgets('pause dispatches on tap and the static icon swaps at once', (
+    tester,
+  ) async {
+    final handler = _Handler();
+    audioHandler = handler;
+    handler.playbackState.add(
+      PlaybackState(playing: true, processingState: AudioProcessingState.ready),
+    );
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(
+          body: Center(
+            child: PlaybackIconButton(
+              iconSize: 36,
+              iconColor: Colors.white,
+              backgroundColor: Colors.transparent,
+              buttonSize: 52,
             ),
           ),
-        );
-        await tester.pump();
-        await tester.tap(find.byTooltip('Pause'));
-        expect(handler.pauses, 1);
-        expect(handler.pauseAcknowledged.isCompleted, isFalse);
-        await tester.pump();
-        expect(find.byTooltip('Play'), findsOneWidget);
-        await tester.pump(
-          reducedMotion ? const Duration(milliseconds: 1) : _settled,
-        );
-        expect(find.byType(PlayPauseMorphIcon), findsOneWidget);
-        expect(
-          tester
-              .widget<PlayPauseMorphIcon>(find.byType(PlayPauseMorphIcon))
-              .playing,
-          isFalse,
-        );
-        await tester.tap(find.byTooltip('Play'));
-        await tester.pump();
-        expect(find.byTooltip('Pause'), findsOneWidget);
-        await tester.pump(
-          reducedMotion ? const Duration(milliseconds: 1) : _settled,
-        );
-        expect(find.byType(PlayPauseMorphIcon), findsOneWidget);
-        expect(
-          tester
-              .widget<PlayPauseMorphIcon>(find.byType(PlayPauseMorphIcon))
-              .playing,
-          isTrue,
-        );
-        handler.pauseAcknowledged.complete();
-        await tester.pumpWidget(const SizedBox());
-      },
+        ),
+      ),
     );
-  }
+    await tester.pump();
+    await tester.tap(find.byTooltip('Pause'));
+    expect(handler.pauses, 1);
+    expect(handler.pauseAcknowledged.isCompleted, isFalse);
+    await tester.pump();
+    expect(find.byTooltip('Play'), findsOneWidget);
+    expect(find.byType(AnimatedSwitcher), findsNothing);
+    expect(
+      tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
+      isFalse,
+    );
+    await tester.tap(find.byTooltip('Play'));
+    await tester.pump();
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    expect(
+      tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
+      isTrue,
+    );
+    handler.pauseAcknowledged.complete();
+    await tester.pumpWidget(const SizedBox());
+  });
 }

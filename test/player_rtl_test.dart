@@ -159,7 +159,7 @@ void main() {
       tester,
     ) async {
       await mount(tester, locale, const Scaffold(body: MiniPlayer()));
-      final pause = find.byType(PlayPauseMorphIcon);
+      final pause = find.byType(PlayPauseIcon);
       expect(next, findsOneWidget);
       expect(tester.getCenter(pause).dx, lessThan(tester.getCenter(next).dx));
       await unmount(tester);

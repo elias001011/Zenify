@@ -564,24 +564,18 @@ class _CircularPlayButton extends StatelessWidget {
                   : (isPlaying ? audioHandler.pause : audioHandler.play),
               splashColor: Colors.transparent,
               highlightColor: Colors.transparent,
-              icon: PlaybackIconSwitcher(
-                // Play and pause share the key: the morph between them is
-                // the icon's own, in the 16 glyphs' proportions the mini
-                // player has always shown at this size.
-                stateKey: isCompleted,
-                child: isCompleted
-                    ? Icon(
-                        FluentIcons.arrow_counterclockwise_24_filled,
-                        color: colorScheme.primary,
-                        size: 22,
-                      )
-                    : PlayPauseMorphIcon(
-                        playing: isPlaying,
-                        size: 22,
-                        color: colorScheme.primary,
-                        compact: true,
-                      ),
-              ),
+              icon: isCompleted
+                  ? Icon(
+                      FluentIcons.arrow_counterclockwise_24_filled,
+                      color: colorScheme.primary,
+                      size: 22,
+                    )
+                  : PlayPauseIcon(
+                      playing: isPlaying,
+                      size: 22,
+                      color: colorScheme.primary,
+                      compact: true,
+                    ),
               visualDensity: VisualDensity.compact,
             ),
         ],

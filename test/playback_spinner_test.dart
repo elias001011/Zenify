@@ -32,7 +32,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    final pause = find.byType(PlayPauseMorphIcon);
+    final pause = find.byType(PlayPauseIcon);
     expect(pause, findsOneWidget);
 
     // A skip to a song that is offline, already prepared or quick to load:
