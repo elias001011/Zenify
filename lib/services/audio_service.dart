@@ -1264,6 +1264,44 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     return audioPlayer.sequenceState.currentSource is ClippingAudioSource;
   }
 
+  /// The length a listening session qualifies against: the player's own
+  /// for a whole source, and for a SponsorBlock-clipped one the whole
+  /// track length the clips and metadata prove, never the current clip's.
+  Duration? _listeningSessionDuration(Map song) {
+    final source = audioPlayer.sequenceState.currentSource;
+    if (source is! ClippingAudioSource) return audioPlayer.duration;
+
+    var whole = readMediaDuration(song['duration']);
+    final item = mediaItem.valueOrNull;
+    if (item?.extras?['ytid']?.toString() == song['ytid']?.toString()) {
+      whole = preferStableMediaDuration(
+        whole,
+        item?.duration,
+        preserveLongerKnown: true,
+      );
+    }
+    for (final clip in audioPlayer.sequence) {
+      if (clip is! ClippingAudioSource) continue;
+      // A clip proves the song runs at least to its end, and the tail
+      // clip at least to where it starts.
+      whole = preferStableMediaDuration(
+        whole,
+        clip.end ?? clip.start,
+        preserveLongerKnown: true,
+      );
+    }
+    final playerDuration = audioPlayer.duration;
+    if (source.end == null && playerDuration != null) {
+      // The tail clip's own length plus where it starts is the whole song.
+      whole = preferStableMediaDuration(
+        whole,
+        (source.start ?? Duration.zero) + playerDuration,
+        preserveLongerKnown: true,
+      );
+    }
+    return whole;
+  }
+
   bool _isCurrentMediaItemMatchingSong(
     MediaItem? currentItem,
     MediaItem currentQueueMediaItem,
@@ -4369,7 +4407,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           )
           ..startListeningSession(
             song,
-            duration: audioPlayer.duration,
+            duration: _listeningSessionDuration(song),
+            segmented: _currentPlayerSourceIsClipped(),
             isPlaying:
                 audioPlayer.playing &&
                 audioPlayer.processingState == ProcessingState.ready,
@@ -5175,7 +5214,8 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       if (song != null) {
         listeningStatsService.startListeningSession(
           song,
-          duration: audioPlayer.duration,
+          duration: _listeningSessionDuration(song),
+          segmented: _currentPlayerSourceIsClipped(),
           isPlaying:
               audioPlayer.playing &&
               audioPlayer.processingState == ProcessingState.ready,

@@ -59,6 +59,41 @@ Duration qualifiedPlaybackThreshold(Duration? duration) {
 String listeningStatsMonthKey(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}';
 
+/// A stretch of listening inside a single month, cut at the boundaries.
+typedef ListeningIntervalSegment = ({DateTime start, DateTime end});
+
+/// [start]..[end] cut at every month boundary it crosses, so each part is
+/// credited to the month it was heard in instead of the month the interval
+/// happened to be recorded in.
+List<ListeningIntervalSegment> splitListeningInterval(
+  DateTime start,
+  DateTime end,
+) {
+  final segments = <ListeningIntervalSegment>[];
+  var segmentStart = start;
+  while (segmentStart.isBefore(end)) {
+    final nextMonth = DateTime(segmentStart.year, segmentStart.month + 1);
+    final segmentEnd = nextMonth.isBefore(end) ? nextMonth : end;
+    segments.add((start: segmentStart, end: segmentEnd));
+    segmentStart = segmentEnd;
+  }
+  return segments;
+}
+
+/// The date to normalize [source] as of for a credit heard at [listenedAt]:
+/// never before the month the stats already call current, or crediting an
+/// earlier month after the turn would move the current month into history
+/// and drop it there.
+DateTime statsDateNotBeforeCurrentMonth(
+  Map<String, dynamic> source,
+  DateTime listenedAt,
+) {
+  final currentMonth = _parseMonthKey(_readString(source['currentMonthKey']));
+  if (currentMonth == null) return listenedAt;
+  final listenedMonth = DateTime(listenedAt.year, listenedAt.month);
+  return listenedMonth.isBefore(currentMonth) ? currentMonth : listenedAt;
+}
+
 int listeningStatsAnnualYear(DateTime date) =>
     date.month == DateTime.january ? date.year - 1 : date.year;
 
@@ -158,7 +193,10 @@ Map<String, dynamic> applyListeningTimeDelta(
   required DateTime listenedAt,
 }) {
   final seconds = listenedDuration.inSeconds;
-  final stats = normalizeListeningStats(source, listenedAt);
+  final stats = normalizeListeningStats(
+    source,
+    statsDateNotBeforeCurrentMonth(source, listenedAt),
+  );
   if (seconds <= 0) return stats;
 
   final monthStats = _monthStatsForDelta(stats, listenedAt);
@@ -182,7 +220,10 @@ Map<String, dynamic> applyListeningStatsDelta(
           listenedDuration: listenedDuration,
           listenedAt: listenedAt,
         )
-      : normalizeListeningStats(source, listenedAt);
+      : normalizeListeningStats(
+          source,
+          statsDateNotBeforeCurrentMonth(source, listenedAt),
+        );
 
   if (seconds <= 0 && !incrementPlayCount) return stats;
 
@@ -244,8 +285,12 @@ Map<String, dynamic> _storeDeltaMonth(
     history[listenedMonthKey] = writtenMonth;
     // Re-pin the just-written month: retention is evaluated as of listenedAt,
     // under which this month isn't "before" now and would otherwise be pruned.
-    final retained = _retainedHistory(history, listenedAt)
-      ..[listenedMonthKey] = writtenMonth;
+    // Crediting an earlier month after the turn retains as of the current
+    // month instead, so the months between are not pruned either.
+    final retained = _retainedHistory(
+      history,
+      statsDateNotBeforeCurrentMonth(stats, listenedAt),
+    )..[listenedMonthKey] = writtenMonth;
     stats['history'] = retained;
   }
 
@@ -651,7 +696,10 @@ Map<String, dynamic> _trimmedMonth(
   final songs = _normalizeMap(normalized['songs'])
     ..removeWhere((_, value) {
       final song = _normalizeMap(value);
-      return _readInt(song['playCount']) <= 0;
+      // Seconds with no play of their own stay: a play that qualified in
+      // the month before still leaves the listening heard in this one.
+      // Only an entry with neither ever counted goes.
+      return _readInt(song['playCount']) <= 0 && _readInt(song['seconds']) <= 0;
     });
   _trimSongs(songs, songLimit, keep: keep);
   normalized['songs'] = songs;

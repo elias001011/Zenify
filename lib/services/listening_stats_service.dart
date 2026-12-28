@@ -60,7 +60,14 @@ class ListeningStatsService {
   // listen, however equal the ytid.
   String? _sessionQueueEntryId;
   Duration? _sessionDuration;
+  // The source is cut into SponsorBlock clips: the player reports a clip's
+  // length, so the session keeps the whole known track length instead and
+  // a later clip report never shrinks it back.
+  bool _sessionSegmented = false;
   Duration _sessionListened = Duration.zero;
+  // Listening heard before the play qualifies, cut at month boundaries: it
+  // is credited to the song only on qualifying, each part to its own month.
+  final List<ListeningIntervalSegment> _sessionUncredited = [];
   DateTime? _sessionLastTick;
   bool _sessionQualified = false;
   bool _sessionLastAudioPlayerPlaying = false;
@@ -184,9 +191,16 @@ class ListeningStatsService {
     String? currentSongYtid,
     Duration duration,
   ) {
-    if (_sessionSongId == currentSongYtid) {
-      _sessionDuration = duration;
+    if (_sessionSongId != currentSongYtid) return;
+    // A segmented session only ever learns a longer whole length as later
+    // clips prove more of the song; a clip's own length must not shrink it
+    // back and qualify the play on the clip instead of the track.
+    if (_sessionSegmented &&
+        _sessionDuration != null &&
+        duration < _sessionDuration!) {
+      return;
     }
+    _sessionDuration = duration;
   }
 
   void startListeningSession(
@@ -194,6 +208,7 @@ class ListeningStatsService {
     Duration? duration,
     DateTime? startedAt,
     bool isPlaying = true,
+    bool segmented = false,
   }) {
     if (!wrappedEnabled.value) return;
 
@@ -206,8 +221,16 @@ class ListeningStatsService {
     _sessionQueueEntryId = queueEntryId == null || queueEntryId.isEmpty
         ? null
         : queueEntryId;
-    _sessionDuration = duration ?? _durationFromSong(song);
+    final knownDuration = _durationFromSong(song);
+    // Segmented, [duration] is what the clips prove of the whole song and
+    // the song map may know the whole length: the longer of the two is the
+    // track the play qualifies against, never the current clip alone.
+    _sessionDuration = segmented
+        ? _longerDuration(knownDuration, duration)
+        : duration ?? knownDuration;
+    _sessionSegmented = segmented;
     _sessionListened = Duration.zero;
+    _sessionUncredited.clear();
     _sessionQualified = false;
     _sessionLastTick = startedAt ?? _now();
     _sessionLastAudioPlayerPlaying = isPlaying;
@@ -285,29 +308,84 @@ class ListeningStatsService {
       return;
     }
 
+    // The interval may cross a month (or year) turn: each part counts in
+    // the month it was heard in, for the total and for the song alike.
+    final segments = splitListeningInterval(lastTick, now);
+    for (final segment in segments) {
+      recordListeningTime(
+        segment.end.difference(segment.start),
+        listenedAt: _segmentCreditTime(segment),
+      );
+    }
+
+    final listenedBefore = _sessionListened;
     _sessionListened += listenedDuration;
-    recordListeningTime(listenedDuration, listenedAt: now);
 
     if (!_sessionQualified) {
-      if (_sessionListened >= qualifiedPlaybackThreshold(_sessionDuration)) {
-        _sessionQualified = true;
+      for (final segment in segments) {
+        // Back-to-back ticks merge, so the list stays one entry per
+        // stretch of playing instead of one per checkpoint.
+        if (_sessionUncredited.isNotEmpty &&
+            _sessionUncredited.last.end == segment.start &&
+            _sessionUncredited.last.start.month == segment.start.month &&
+            _sessionUncredited.last.start.year == segment.start.year) {
+          final last = _sessionUncredited.removeLast();
+          _sessionUncredited.add((start: last.start, end: segment.end));
+        } else {
+          _sessionUncredited.add(segment);
+        }
+      }
+      final threshold = qualifiedPlaybackThreshold(_sessionDuration);
+      if (_sessionListened < threshold) return;
+
+      _sessionQualified = true;
+      // The play counts once, in the month the threshold was reached
+      // inside this interval; the seconds keep their own months.
+      var qualifiedAt = lastTick.add(threshold - listenedBefore);
+      // A duration update can lower the threshold below what was already
+      // heard; the play then counts where this interval began.
+      if (qualifiedAt.isBefore(lastTick)) qualifiedAt = lastTick;
+      for (final segment in _sessionUncredited) {
         recordListening(
           song,
-          _sessionListened,
-          listenedAt: now,
-          incrementPlayCount: true,
+          segment.end.difference(segment.start),
+          listenedAt: _segmentCreditTime(segment),
+          incrementPlayCount: _segmentContains(segment, qualifiedAt),
           countTotalSeconds: false,
         );
       }
+      _sessionUncredited.clear();
       return;
     }
 
-    recordListening(
-      song,
-      listenedDuration,
-      listenedAt: now,
-      countTotalSeconds: false,
-    );
+    for (final segment in segments) {
+      recordListening(
+        song,
+        segment.end.difference(segment.start),
+        listenedAt: _segmentCreditTime(segment),
+        countTotalSeconds: false,
+      );
+    }
+  }
+
+  /// A moment inside [segment]'s month to credit it at: its end, unless
+  /// that is the first instant of the next month.
+  DateTime _segmentCreditTime(ListeningIntervalSegment segment) =>
+      segment.end.month == segment.start.month &&
+          segment.end.year == segment.start.year
+      ? segment.end
+      : segment.end.subtract(const Duration(microseconds: 1));
+
+  bool _segmentContains(ListeningIntervalSegment segment, DateTime moment) =>
+      (!moment.isBefore(segment.start) && moment.isBefore(segment.end)) ||
+      // Reaching the threshold exactly as the interval ends still counts
+      // in that last segment's month.
+      (moment == segment.end && segment.end == _sessionLastTick);
+
+  Duration? _longerDuration(Duration? a, Duration? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a > b ? a : b;
   }
 
   void handlePlayerStateForListeningStats(
@@ -355,7 +433,9 @@ class ListeningStatsService {
     _sessionSongId = null;
     _sessionQueueEntryId = null;
     _sessionDuration = null;
+    _sessionSegmented = false;
     _sessionListened = Duration.zero;
+    _sessionUncredited.clear();
     _sessionLastTick = null;
     _sessionQualified = false;
     _sessionLastAudioPlayerPlaying = false;
@@ -454,9 +534,12 @@ class ListeningStatsService {
   }
 
   Map<String, dynamic> _readStats([DateTime? now]) {
-    final currentDate = now ?? _now();
+    var currentDate = now ?? _now();
     final cached = _stats;
     if (cached != null) {
+      // Crediting an earlier month after the turn reads as of the current
+      // month, never backwards into dropping it.
+      currentDate = statsDateNotBeforeCurrentMonth(cached, currentDate);
       final previousMonthKey = cached['currentMonthKey']?.toString();
       _stats = normalizeListeningStats(cached, currentDate);
       if (previousMonthKey != _stats!['currentMonthKey']?.toString()) {
@@ -466,6 +549,12 @@ class ListeningStatsService {
     }
 
     final raw = Hive.box('user').get(storageKey);
+    if (raw is Map) {
+      currentDate = statsDateNotBeforeCurrentMonth(
+        Map<String, dynamic>.from(raw),
+        currentDate,
+      );
+    }
     _stats = _withStoredExtra(normalizeListeningStats(raw, currentDate));
     if (_shouldPersistNormalizedStats(raw, _stats!)) {
       _markDirty();
@@ -617,7 +706,10 @@ class ListeningStatsService {
       final playCount = song['playCount'] is int
           ? song['playCount'] as int
           : int.tryParse(song['playCount']?.toString() ?? '') ?? 0;
-      return playCount <= 0;
+      final seconds = song['seconds'] is int
+          ? song['seconds'] as int
+          : int.tryParse(song['seconds']?.toString() ?? '') ?? 0;
+      return playCount <= 0 && seconds <= 0;
     });
   }
 }
