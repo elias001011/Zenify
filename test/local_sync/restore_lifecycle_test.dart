@@ -445,9 +445,19 @@ void main() {
         );
         expect(result!.success, isFalse);
         expect(changed, failRollback);
-        expect(Hive.box('user').get('likedSongs'), [
-          if (failRollback) 'restored' else 'original',
-        ]);
+        if (failRollback) {
+          // A mixed pair is never reopened: the journal stays and the
+          // boxes stay closed until startup recovery settles them.
+          expect(Hive.isBoxOpen('user'), isFalse);
+          await tester.runAsync(() async {
+            restoreFault = null;
+            final directory = File(Hive.box('userNoBackup').path!).parent.path;
+            await recoverInterruptedRestore(directory);
+            await Hive.openBox('user');
+            await Hive.openBox('settings');
+          });
+        }
+        expect(Hive.box('user').get('likedSongs'), ['original']);
       },
     );
   }
