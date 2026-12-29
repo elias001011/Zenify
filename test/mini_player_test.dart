@@ -291,4 +291,39 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 30));
   });
+
+  testWidgets('the compact mini player fits the narrowest desktop '
+      'widths with its volume button', (tester) async {
+    // The desktop window never goes below 420 wide: beside the rail
+    // the mini player gets 312, and as the compact dock 384. The
+    // volume button is a fixed button here, not a slider, so the
+    // metadata alone gives way.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    audioHandler = MusifyAudioHandler();
+    audioHandler.mediaItem.add(
+      const MediaItem(
+        id: 'a',
+        title: 'A song with a long title that has to give way',
+        artist: 'An artist with a long name too',
+        extras: {'ytid': 'a'},
+      ),
+    );
+    audioHandler.playbackState.add(PlaybackState(playing: true));
+    audioHandler.queue.add(const [
+      MediaItem(id: 'a', title: 'A'),
+      MediaItem(id: 'b', title: 'B'),
+    ]);
+
+    for (final width in [312.0, 384.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpWidget(app(ValueKey(width)));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.takeException(), isNull, reason: 'width $width');
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 30));
+  });
 }
