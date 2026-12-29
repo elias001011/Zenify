@@ -239,10 +239,6 @@ class _SkipSlideState extends State<_SkipSlide> {
     // panel opens remounted the cover, and it loaded again mid-animation.
     return AnimatedSwitcher(
       duration: widget.enabled ? Motion.medium : Duration.zero,
-      // Decelerating, as the rest of the app moves: the cover arrives
-      // fast and settles, instead of sliding at one speed to a stop.
-      switchInCurve: Motion.curve,
-      switchOutCurve: Motion.curve,
       // A new builder when the slide toggles, so the switcher rebuilds its
       // entries; the wrapper shape is the same, or the cover remounts.
       transitionBuilder: widget.enabled ? _transition : _stillTransition,

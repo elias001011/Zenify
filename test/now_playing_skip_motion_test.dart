@@ -116,7 +116,7 @@ void main() {
     await disposePlayer(tester);
   });
 
-  testWidgets('the cover slide decelerates into place', (tester) async {
+  testWidgets('the cover slide runs linear', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await pumpPlayer(tester);
 
@@ -135,14 +135,12 @@ void main() {
     await tester.tap(find.byIcon(FluentIcons.next_24_filled));
     await tester.pump();
     // A quarter into the 300 ms slide the entering cover, a screen width
-    // out at the start, is already more than halfway in; linear motion
-    // would still be three quarters out.
+    // out at the start, is still three quarters out; halfway, half out.
     await tester.pump(const Duration(milliseconds: 75));
-    final width = tester.view.physicalSize.width;
-    expect(shiftOf('b'), greaterThan(0));
-    expect(shiftOf('b'), lessThan(width * 0.55));
+    final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(shiftOf('b'), closeTo(width * 0.75, width * 0.02));
     await tester.pump(const Duration(milliseconds: 75));
-    expect(shiftOf('b'), lessThan(width * 0.25));
+    expect(shiftOf('b'), closeTo(width * 0.5, width * 0.02));
 
     await disposePlayer(tester);
   });
