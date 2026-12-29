@@ -5121,10 +5121,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     final children = <AudioSource>[];
     // A song listed without a length can carry the end of its first clip
     // as its duration, and a stored length can simply be wrong and short:
-    // neither must drop what comes after a middle cut. Only trust the
-    // listed length when the last cut actually reaches it, within the
-    // rounding of the stored ends (ceiled) and the length (truncated);
-    // cuts running well past it prove it is not the song's own.
+    // neither must drop what comes after a middle cut.
     final listedSeconds = songDuration?.inSeconds;
     // A cut starting where the listed length ends is either the last
     // second or two of the song or, when that length is the end of the
@@ -5138,63 +5135,48 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           segment,
     ];
     if (cuts.isEmpty) return null;
-    final lastCutEnd = cuts.fold(
-      0,
-      (latest, segment) =>
-          (segment['end'] ?? 0) > latest ? segment['end']! : latest,
-    );
-    // Dropping an ambiguous cut also drops the proof that the listed
-    // length is the song's own, unless the remaining cuts already reach
-    // it: trusting it through an earlier cut ending just before it would
-    // lose the kept gap before the ambiguous cut and everything after.
-    final droppedAmbiguous = cuts.length != segments.length;
-    // Only a cut ending at or just past the listed length proves the
-    // length is the song's own: stored ends are ceiled and the length
-    // is truncated, so an outro reaching the end never ends before
-    // it. A cut ending earlier keeps its tail, however close.
-    final durationSeconds =
-        listedSeconds != null &&
-            lastCutEnd - listedSeconds >= 0 &&
-            lastCutEnd - listedSeconds <= 2 &&
-            !(droppedAmbiguous && lastCutEnd < listedSeconds)
-        ? listedSeconds
-        : null;
     var lastEnd = 0;
     for (final segment in cuts) {
       final start = segment['start'] ?? 0;
       final end = segment['end'] ?? 0;
-      if (start > lastEnd &&
-          (durationSeconds == null || lastEnd < durationSeconds)) {
+      if (start > lastEnd) {
         children.add(
           ClippingAudioSource(
             child: source,
             start: Duration(seconds: lastEnd),
-            end: Duration(
-              seconds: durationSeconds != null && start > durationSeconds
-                  ? durationSeconds
-                  : start,
-            ),
+            end: Duration(seconds: start),
             tag: source.tag,
           ),
         );
       }
       if (end > lastEnd) lastEnd = end;
     }
-    // A trusted length means the last cut reaches the end of the song,
-    // so there is no tail to add: a clip starting there only errors.
-    // Without one, the tail runs to the real end of the song.
-    if (durationSeconds == null) {
-      children.add(
-        ClippingAudioSource(
-          child: source,
-          start: Duration(seconds: lastEnd),
-          tag: source.tag,
-        ),
-      );
-    }
-    // A cut covering the whole song leaves nothing to clip; the caller
-    // falls back to the plain source rather than an empty sequence.
-    if (children.isEmpty) return null;
+    // A last cut ending at or within two seconds past the listed
+    // length is either an outro reaching the end (stored ends are
+    // ceiled, the length truncated) or a middle cut on a song whose
+    // listed length is wrong and short. The numbers cannot tell them
+    // apart, so the tail is never dropped: it starts at the listed
+    // length instead of the cut end, or a second earlier when the cut
+    // ends exactly there, since a listed length rounded up can sit
+    // past the real end. A middle cut then plays at most its last
+    // two seconds before the rest of the song, and an outro starts
+    // at or just before the real end, plays the remainder and
+    // completes, where a clip starting at the ceiled cut end, past
+    // the song, only errors. Every other tail runs from the cut end
+    // to the real end of the song.
+    final tailStart =
+        listedSeconds != null &&
+            lastEnd >= listedSeconds &&
+            lastEnd - listedSeconds <= 2
+        ? (lastEnd == listedSeconds ? listedSeconds - 1 : listedSeconds)
+        : lastEnd;
+    children.add(
+      ClippingAudioSource(
+        child: source,
+        start: Duration(seconds: tailStart),
+        tag: source.tag,
+      ),
+    );
     if (children.length == 1) return children.first;
     // ignore: deprecated_member_use
     return ConcatenatingAudioSource(children: children);
