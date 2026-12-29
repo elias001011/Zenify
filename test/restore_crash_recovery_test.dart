@@ -345,6 +345,44 @@ void main() {
     });
   });
 
+  testWidgets('crash matrix with empty original settings', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        // A zero-byte settings file: a crash while staging, before the
+        // journal exists, must not install the staged copy beside the
+        // original user box.
+        settingsBefore: const {},
+        settingsAfter: const {'theme': 'dark'},
+      );
+    });
+  });
+
+  testWidgets('crash matrix with a NaN setting in the backup', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      // Not a device setting: this device's own values are put back
+      // over those, so a NaN there never has to be proven against
+      // the backup. A NaN elsewhere round-trips through Hive as NaN.
+      final settingsBackup = await boxBytes('settings', {
+        ...backupSettings,
+        'bandGains': [0.0, double.nan],
+      });
+      await crashMatrix(
+        context,
+        settingsBackup: settingsBackup,
+        settingsBefore: originalSettings,
+        settingsAfter: {
+          ...restoredSettings,
+          'bandGains': [0.0, double.nan],
+        },
+      );
+    });
+  });
+
   testWidgets('crash matrix keeps a marker that was already pending', (
     tester,
   ) async {
@@ -1358,6 +1396,53 @@ void main() {
         expect(comparable(await snapshotDir(dir)), before);
       },
     );
+
+    test('a staged copy beside an empty live file without its original '
+        'is a leftover, not an install', () async {
+      // Staging deletes the original copy before writing the staged
+      // one, so an empty live file with only a staged copy beside it
+      // was never swapped: the empty file is the original. Installing
+      // the copy would mix the pair, and a copy cut off mid-write
+      // must not block startup either.
+      for (final boxName in ['user', 'settings']) {
+        for (final cutOff in [false, true]) {
+          final dir = await freshDir('app');
+          final other = boxName == 'user' ? 'settings' : 'user';
+          await putFile(
+            dir,
+            '$other.hive',
+            await boxBytes(
+              other,
+              other == 'user' ? originalUser : originalSettings,
+            ),
+          );
+          await putFile(dir, '$boxName.hive', Uint8List(0));
+          final staged = await boxBytes(
+            boxName,
+            boxName == 'user' ? restoredUser : backupSettings,
+          );
+          await putFile(
+            dir,
+            '$boxName.hive.restore.tmp',
+            cutOff
+                ? Uint8List.sublistView(staged, 0, staged.length - 2)
+                : staged,
+          );
+
+          Hive.init(dir.path);
+          await recoverInterruptedRestore(dir.path);
+          await Hive.close();
+
+          final state = await readState(dir);
+          expect(
+            boxName == 'user' ? state.user : state.settings,
+            isEmpty,
+            reason: '$boxName cutOff=$cutOff',
+          );
+          await expectNoRestoreFiles(dir);
+        }
+      }
+    });
 
     test('leftover copies beside whole live files are removed', () async {
       final dir = await freshDir('app');

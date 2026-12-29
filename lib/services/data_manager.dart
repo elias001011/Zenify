@@ -850,6 +850,10 @@ bool _deepValueEquals(Object? a, Object? b) {
     }
     return true;
   }
+  // A NaN setting round-trips through Hive as NaN, which is not
+  // equal to itself; without this the restored settings could never
+  // be proven to match such a backup.
+  if (a is double && b is double && a.isNaN && b.isNaN) return true;
   return a == b;
 }
 
@@ -1277,6 +1281,19 @@ Future<void> _recoverLegacyBox(String directoryPath, String boxName) async {
 
   // The live file is missing, or the zero-byte file an earlier startup
   // created by opening the missing box.
+  if (liveExists &&
+      await temporaryFile.exists() &&
+      !await backupFile.exists()) {
+    // An empty live file with a staged copy but no original copy beside
+    // it: staging deletes the original copy before writing the staged
+    // one and the swap only renames the live file aside first, so this
+    // restore never swapped this box and the empty file is the original,
+    // not a placeholder. Installing the staged copy would mix the pair
+    // (and a staged copy cut off mid-write would block startup), so it
+    // is a leftover like the copies beside a whole live file above.
+    await _deleteQuietly(temporaryFile);
+    return;
+  }
   if (await temporaryFile.exists()) {
     if (await _isRecoverableStaged(boxName, temporaryFile)) {
       if (liveExists) await liveFile.delete();
