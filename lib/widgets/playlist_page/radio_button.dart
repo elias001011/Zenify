@@ -46,6 +46,7 @@ Future<bool> startRadio(
         perArtist: perArtist,
       )
       .catchError((_) => false);
+  if (!started) await audioHandler.cancelPlaybackRequest(request);
   if (!started &&
       audioHandler.isCurrentPlaybackRequest(request) &&
       !offlineMode.value &&

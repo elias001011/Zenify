@@ -102,6 +102,7 @@ class _IntentMixCardState extends State<IntentMixCard> {
       ),
     };
     final started = await job.catchError((_) => false);
+    if (!started) await audioHandler.cancelPlaybackRequest(request);
     if (!mounted) return;
     setState(() => _starting = false);
     if (!started &&

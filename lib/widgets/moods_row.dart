@@ -82,6 +82,9 @@ class _MoodsRowState extends State<MoodsRow> {
     final started = await moodsService
         .play(mood, playbackRequest: request)
         .catchError((_) => false);
+    // A Mood that never lands ends its reservation, or the queue it
+    // was holding stays paused for a song that will not come.
+    if (!started) await audioHandler.cancelPlaybackRequest(request);
     if (!mounted) return;
     setState(() => _starting = null);
     if (!started &&
