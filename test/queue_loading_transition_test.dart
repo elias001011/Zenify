@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:just_audio/just_audio.dart' show AudioSource;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
@@ -126,6 +127,23 @@ class _Player extends AudioPlayerPlatform {
   Future<DisposeResponse> dispose(DisposeRequest request) async {
     _playing?.complete();
     return DisposeResponse();
+  }
+}
+
+/// Holds a song in the resolving phase, before its source is built:
+/// online this is the stream fetch.
+class _DelayedHandler extends MusifyAudioHandler {
+  Completer<void>? buildHeld;
+
+  @override
+  Future<AudioSource?> buildAudioSource(
+    Map song,
+    String songUrl,
+    bool isOffline, {
+    Map<String, String>? headers,
+  }) async {
+    if (buildHeld != null) await buildHeld!.future;
+    return super.buildAudioSource(song, songUrl, isOffline, headers: headers);
   }
 }
 
@@ -1535,6 +1553,76 @@ void main() {
     await sharing;
     await settle();
     expect(playerSourceId(), 'aaa');
+    expect(handler.audioPlayer.playing, isTrue);
+  });
+
+  test('manual Next while the advance to the last song is still '
+      'resolving stops it', () async {
+    await handler.skipToSong(1);
+    await settle();
+    expect(playerSourceId(), 'bbb');
+
+    // 'bbb' ends and the advance to 'ccc' starts resolving: the last
+    // song is titled and loading, but the player still reports the
+    // ended song as completed.
+    platform.holdNextPause = true;
+    platform.current!.complete();
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(handler.audioPlayer.processingState.name, 'completed');
+
+    // Next has nowhere to go past the last song, so it stops the
+    // resolving advance instead of being ignored.
+    final next = handler.skipToNext();
+    await settle();
+    platform.heldPause!.complete();
+    await next;
+    await settle();
+    expect(handler.currentQueueIndex, 2);
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(handler.audioPlayer.playing, isFalse);
+    expect(playerSourceId(), isNot('ccc'));
+  });
+
+  test('Previous with nowhere to go keeps a pending reserve, and '
+      'restarting the first song replaces it', () async {
+    // A fresh queue of one song, still loading its first play:
+    // Previous can neither step back nor restart it, so it is not
+    // a choice.
+    final previousHandler = handler;
+    final delayed = _DelayedHandler();
+    audioHandler = handler = delayed;
+    await handler.audioPlayer.setSpeed(0.001);
+    await handler.addPlaylistToQueue([_songs.first]);
+    delayed.buildHeld = Completer<void>();
+    final loading = handler.skipToSong(0);
+    await settle();
+    final request = handler.beginPlaybackRequest();
+    await handler.skipToPrevious();
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(request), isTrue);
+
+    delayed.buildHeld!.complete();
+    delayed.buildHeld = null;
+    releaseHeldLoads();
+    await loading;
+    await settle();
+    // The reserve holds the loaded song; ending it lets it play.
+    expect(handler.audioPlayer.playing, isFalse);
+    await handler.cancelPlaybackRequest(request);
+    await settle();
+    expect(handler.audioPlayer.playing, isTrue);
+    await previousHandler.stop();
+    await previousHandler.audioPlayer.dispose();
+
+    // Loaded, Previous on the first song restarts it: that choice
+    // does replace the reserve.
+    final secondRequest = handler.beginPlaybackRequest();
+    await handler.skipToPrevious();
+    await settle();
+    expect(handler.isCurrentPlaybackRequest(secondRequest), isFalse);
+    expect(handler.currentSong?['ytid'], 'aaa');
     expect(handler.audioPlayer.playing, isTrue);
   });
 }

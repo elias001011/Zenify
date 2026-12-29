@@ -5312,7 +5312,10 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
         unawaited(_backgroundAddSongsToQueue());
         _updatePlaybackState(force: true);
       } else {
-        if (audioPlayer.processingState != ProcessingState.completed &&
+        // A load still resolving is a choice Next replaces, even while
+        // the ended song still reports completed.
+        if ((audioPlayer.processingState != ProcessingState.completed ||
+                _currentLoadingIndex >= 0) &&
             !CastManager.hasActiveSession) {
           await _stop();
         } else {
@@ -5332,6 +5335,18 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   @override
   Future<void> skipToPrevious({bool playWhenReady = true}) async {
+    // Nowhere to go and nothing to restart is not a choice: a pending
+    // shared song stands. With a song loaded and no previous, Previous
+    // restarts it below, and that choice does replace the reserve.
+    if (!_playsRadio &&
+        _currentQueueIndex <= 0 &&
+        !_wrapsToLastSong &&
+        _historyList.isEmpty &&
+        !(_currentLoadingIndex < 0 &&
+            currentSong != null &&
+            mediaItem.valueOrNull?.extras?['isLive'] != true)) {
+      return;
+    }
     beginPlaybackRequest();
     _loadingPlaybackRequest = _playbackRequest;
     if (_playsRadio) return _skipRadio(-1);
