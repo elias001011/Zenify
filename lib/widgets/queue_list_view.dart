@@ -26,13 +26,11 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:musify/constants/motion.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/widgets/confirmation_dialog.dart';
 import 'package:musify/widgets/no_artwork_cube.dart';
-import 'package:musify/widgets/song_artwork.dart';
 
 class QueueWidget extends StatefulWidget {
   const QueueWidget({super.key, this.embedded = false});
@@ -512,50 +510,42 @@ class _ArtworkThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final artworkPath =
         offlineArtworkPath(song['ytid']) ?? song['artworkPath'] as String?;
+    if (artworkPath != null && artworkPath.isNotEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.file(
+          File(artworkPath),
+          width: size,
+          height: size,
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _fallback(),
+        ),
+      );
+    }
     final imageUrl = song['lowResImage']?.toString() ?? '';
-    // Same framing and fade as the song rows: downloading does not change
-    // the cover in front of the user, it only sharpens it.
-    return AnimatedSwitcher(
-      key: ValueKey(song['ytid']),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : Motion.medium,
-      child: artworkPath != null && artworkPath.isNotEmpty
-          ? ClipRRect(
-              key: ValueKey(artworkPath),
-              borderRadius: BorderRadius.circular(radius),
-              child: Image.file(
-                File(artworkPath),
-                width: size,
-                height: size,
-                cacheHeight: (size * MediaQuery.devicePixelRatioOf(context))
-                    .round(),
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _fallback(),
-              ),
-            )
-          : imageUrl.isEmpty
-          ? KeyedSubtree(key: const ValueKey('none'), child: _fallback())
-          : CachedNetworkImage(
-              key: const ValueKey('online'),
-              width: size,
-              height: size,
-              imageUrl: imageUrl,
-              imageBuilder: (_, imageProvider) => ClipRRect(
-                borderRadius: BorderRadius.circular(radius),
-                child: FramedCover(
-                  letterboxed: isLetterboxedThumbnail(imageUrl),
-                  child: Image(
-                    image: imageProvider,
-                    width: size,
-                    height: size,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-              placeholder: (_, __) => _loading(),
-              errorWidget: (_, __, ___) => _fallback(),
-            ),
+    if (imageUrl.isEmpty) return _fallback();
+    // Low-res YouTube 'default.jpg' thumbnails ship with baked-in black
+    // letterbox bars, so BoxFit.cover keeps them visible. Detect that case and
+    // stretch over the bars with fill + centerSlice, otherwise crop with cover —
+    // matching SongBar so the queue frames covers the same way (no black bars).
+    final isImageSmall = imageUrl.contains('default.jpg');
+    return CachedNetworkImage(
+      width: size,
+      height: size,
+      imageUrl: imageUrl,
+      imageBuilder: (_, imageProvider) => ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image(
+          image: imageProvider,
+          width: size,
+          height: size,
+          fit: isImageSmall ? BoxFit.fill : BoxFit.cover,
+          centerSlice: isImageSmall ? const Rect.fromLTRB(1, 1, 1, 1) : null,
+        ),
+      ),
+      placeholder: (_, __) => _loading(),
+      errorWidget: (_, __, ___) => _fallback(),
     );
   }
 

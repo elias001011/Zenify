@@ -28,41 +28,6 @@ import 'package:musify/utilities/mediaitem.dart';
 import 'package:musify/widgets/no_artwork_cube.dart';
 import 'package:musify/widgets/spinner.dart';
 
-/// Whether [url] is a YouTube thumbnail with the 16:9 picture letterboxed
-/// inside a 4:3 frame (the small sizes; mqdefault and maxresdefault are
-/// the picture itself).
-bool isLetterboxedThumbnail(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null || !uri.host.endsWith('ytimg.com')) return false;
-  final name = uri.pathSegments.lastOrNull;
-  return name == 'default.jpg' ||
-      name == 'hqdefault.jpg' ||
-      name == 'sddefault.jpg';
-}
-
-/// Frames a cover the way the downloaded file frames: a letterboxed
-/// thumbnail is zoomed past its bars, so the picture fills the square
-/// exactly as the wide downloaded cover does and downloading a song does
-/// not change the framing in front of the user.
-class FramedCover extends StatelessWidget {
-  const FramedCover({
-    super.key,
-    required this.letterboxed,
-    required this.child,
-  });
-
-  final bool letterboxed;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!letterboxed) return child;
-    return ClipRect(
-      child: Transform.scale(scale: 4 / 3, child: child),
-    );
-  }
-}
-
 class SongArtworkWidget extends StatelessWidget {
   const SongArtworkWidget({
     super.key,
