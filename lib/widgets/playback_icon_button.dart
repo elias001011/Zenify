@@ -22,6 +22,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:musify/constants/motion.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:rxdart/rxdart.dart';
@@ -52,9 +53,43 @@ Stream<PlaybackState> settledPlaybackState() => audioHandler.playbackState
           : Stream<void>.value(null),
     );
 
-/// The static play/pause icon: the Fluent filled glyphs (the 24 set, or
-/// the heavier 16 set with [compact], as the mini player uses), swapped
-/// with no animation. The play glyph's painted bounds sit right of centre
+/// Cross-fades a play, pause or replay icon as the state it shows changes,
+/// scaling it up from 0.94 as it comes in. `stateKey` names that state; the
+/// icon swaps when it changes. A touch quicker than [Motion.short], which
+/// the 0.4.5 cross-fade used: the tap should feel answered at once.
+class PlaybackIconSwitcher extends StatelessWidget {
+  const PlaybackIconSwitcher({
+    super.key,
+    required this.stateKey,
+    required this.child,
+  });
+
+  final Object stateKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 120),
+      switchInCurve: Motion.curve,
+      switchOutCurve: Motion.curve,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1).animate(animation),
+          child: child,
+        ),
+      ),
+      child: KeyedSubtree(key: ValueKey(stateKey), child: child),
+    );
+  }
+}
+
+/// The play/pause icon: the Fluent filled glyphs (the 24 set, or
+/// the heavier 16 set with [compact], as the mini player uses). The play
+/// glyph's painted bounds sit right of centre
 /// while the pause bars' are centred, so the triangle alone is shifted
 /// left by that measured amount (0.059 of the box in the 24 set, 0.094 in
 /// the 16) and both states centre in the button, gaps and all.
@@ -178,7 +213,10 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
               side: BorderSide.none,
               shape: const CircleBorder(),
             ),
-            icon: iconWidget,
+            icon: PlaybackIconSwitcher(
+              stateKey: (processingState, isPlaying),
+              child: iconWidget,
+            ),
           ),
         );
       },

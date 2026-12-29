@@ -564,18 +564,21 @@ class _CircularPlayButton extends StatelessWidget {
                   : (isPlaying ? audioHandler.pause : audioHandler.play),
               splashColor: Colors.transparent,
               highlightColor: Colors.transparent,
-              icon: isCompleted
-                  ? Icon(
-                      FluentIcons.arrow_counterclockwise_24_filled,
-                      color: colorScheme.primary,
-                      size: 22,
-                    )
-                  : PlayPauseIcon(
-                      playing: isPlaying,
-                      size: 22,
-                      color: colorScheme.primary,
-                      compact: true,
-                    ),
+              icon: PlaybackIconSwitcher(
+                stateKey: (isCompleted, isPlaying),
+                child: isCompleted
+                    ? Icon(
+                        FluentIcons.arrow_counterclockwise_24_filled,
+                        color: colorScheme.primary,
+                        size: 22,
+                      )
+                    : PlayPauseIcon(
+                        playing: isPlaying,
+                        size: 22,
+                        color: colorScheme.primary,
+                        compact: true,
+                      ),
+              ),
               visualDensity: VisualDensity.compact,
             ),
         ],

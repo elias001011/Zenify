@@ -37,7 +37,7 @@ class _Handler extends BaseAudioHandler implements MusifyAudioHandler {
 }
 
 void main() {
-  testWidgets('pause dispatches on tap and the static icon swaps at once', (
+  testWidgets('pause dispatches on tap and the icon cross-fades', (
     tester,
   ) async {
     final handler = _Handler();
@@ -65,13 +65,14 @@ void main() {
     expect(handler.pauseAcknowledged.isCompleted, isFalse);
     await tester.pump();
     expect(find.byTooltip('Play'), findsOneWidget);
-    expect(find.byType(AnimatedSwitcher), findsNothing);
+    await tester.pump(const Duration(milliseconds: 130));
     expect(
       tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
       isFalse,
     );
     await tester.tap(find.byTooltip('Play'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
     expect(find.byTooltip('Pause'), findsOneWidget);
     expect(
       tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
