@@ -28,6 +28,7 @@ import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
+import 'package:musify/constants/motion.dart';
 import 'package:musify/extensions/l10n.dart';
 import 'package:musify/main.dart';
 import 'package:musify/services/common_services.dart';
@@ -47,6 +48,7 @@ import 'package:musify/widgets/overflow_menu_button.dart';
 import 'package:musify/widgets/playlist_page/radio_button.dart';
 import 'package:musify/widgets/popup_menu_item.dart';
 import 'package:musify/widgets/rename_song_dialog.dart';
+import 'package:musify/widgets/song_artwork.dart';
 
 List<PopupMenuEntry<String>> _buildSongMenuItems({
   required BuildContext context,
@@ -797,6 +799,7 @@ String? _firstNonEmptyString(Iterable<Object?> values) {
 
 class _OfflineArtwork extends StatelessWidget {
   const _OfflineArtwork({
+    super.key,
     required this.artworkPath,
     required this.size,
     required this.colorScheme,
@@ -870,7 +873,7 @@ class _OnlineArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isImageSmall = lowResImageUrl.contains('default.jpg');
+    final letterboxed = isLetterboxedThumbnail(lowResImageUrl);
 
     return SizedBox(
       width: size,
@@ -892,14 +895,14 @@ class _OnlineArtwork extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 child: Stack(
                   children: [
-                    Image(
-                      image: imageProvider,
-                      fit: isImageSmall ? BoxFit.fill : BoxFit.cover,
-                      width: size,
-                      height: size,
-                      centerSlice: isImageSmall
-                          ? const Rect.fromLTRB(1, 1, 1, 1)
-                          : null,
+                    FramedCover(
+                      letterboxed: letterboxed,
+                      child: Image(
+                        image: imageProvider,
+                        fit: BoxFit.cover,
+                        width: size,
+                        height: size,
+                      ),
                     ),
                     if (isOffline)
                       Positioned(
@@ -998,29 +1001,38 @@ class _ArtworkDisplay extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: offlineStatus,
-      builder: (_, isOffline, __) {
+      builder: (context, isOffline, __) {
         final path = isOffline ? offlineArtworkPath(ytid) ?? artworkPath : null;
-        if (path != null) {
-          return _OfflineArtwork(
-            artworkPath: path,
-            size: size,
-            colorScheme: colorScheme,
-          );
-        }
-
-        return ValueListenableBuilder<bool>(
-          valueListenable: likeStatus,
-          builder: (_, isLiked, __) {
-            return _OnlineArtwork(
-              lowResImageUrl: lowResImageUrl,
-              size: size,
-              isDurationAvailable: isDurationAvailable,
-              colorScheme: colorScheme,
-              duration: duration,
-              isOffline: isOffline,
-              isLiked: isLiked,
-            );
-          },
+        // The downloaded cover takes the online one's place with a fade,
+        // not a pop in front of the user; a row handed another song gets a
+        // new switcher, so covers never fade across songs while scrolling.
+        return AnimatedSwitcher(
+          key: ValueKey(ytid),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : Motion.medium,
+          child: path != null
+              ? _OfflineArtwork(
+                  key: ValueKey(path),
+                  artworkPath: path,
+                  size: size,
+                  colorScheme: colorScheme,
+                )
+              : ValueListenableBuilder<bool>(
+                  key: const ValueKey('online'),
+                  valueListenable: likeStatus,
+                  builder: (_, isLiked, __) {
+                    return _OnlineArtwork(
+                      lowResImageUrl: lowResImageUrl,
+                      size: size,
+                      isDurationAvailable: isDurationAvailable,
+                      colorScheme: colorScheme,
+                      duration: duration,
+                      isOffline: isOffline,
+                      isLiked: isLiked,
+                    );
+                  },
+                ),
         );
       },
     );
