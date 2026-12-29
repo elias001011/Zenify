@@ -792,6 +792,44 @@ void main() {
     });
   });
 
+  testWidgets('a stale restore copy that cannot be deleted aborts the '
+      'restore before it starts', (tester) async {
+    final context = await contextFor(tester);
+    await tester.runAsync(() async {
+      final userBackup = await boxBytes('user', restoredUser);
+      final settingsBackup = await boxBytes('settings', backupSettings);
+      final dir = await setUpApp();
+      // A directory at the stale copy's path stands in for a locked
+      // leftover file: deleting it fails, and on Windows renaming the
+      // live file onto it would fail too, mid-swap.
+      await Directory('${dir.path}/settings.hive.restore.bak').create();
+      pickBackup(userBackup, settingsBackup);
+      final stages = <String>[];
+      restoreFault = (stage) async => stages.add(stage);
+      final result = await restoreData(context);
+      restoreFault = null;
+      expect(result.success, isFalse);
+      expect(stages, isNot(contains('journal')));
+      expect(stages, isNot(contains('marker')));
+      expect(Hive.box('user').get('likedSongs'), ['original']);
+      expect(Hive.box('settings').get('theme'), 'light');
+      expect(
+        Hive.box('userNoBackup').containsKey(storageRestorePendingKey),
+        isFalse,
+      );
+      await Hive.close();
+      expect(
+        await File('${dir.path}/backup-restore.journal').exists(),
+        isFalse,
+      );
+      expect(await File('${dir.path}/user.hive.restore.tmp').exists(), isFalse);
+      expect(
+        await Directory('${dir.path}/settings.hive.restore.bak').exists(),
+        isTrue,
+      );
+    });
+  });
+
   String hash(Uint8List bytes) => sha256.convert(bytes).toString();
 
   Future<void> writeJournal(

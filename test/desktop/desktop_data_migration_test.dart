@@ -133,6 +133,24 @@ void main() {
     expect(File('${target.path}/user.hive').existsSync(), isTrue);
   });
 
+  test('does not copy a library with an unfinished restore journal', () async {
+    // The live files may be a half-restored pair; copying them without
+    // the journal and its copies would strand the restore in the
+    // source and import the mix as if it were settled.
+    File('${legacy.path}/user.hive').writeAsStringSync('restored user');
+    File('${legacy.path}/settings.hive').writeAsStringSync('settings');
+    File('${legacy.path}/backup-restore.journal')
+        .writeAsStringSync('{"version":1}');
+
+    final report = await copyHiveBoxes(from: legacy, to: target);
+
+    expect(report.copied, isEmpty);
+    expect(report.failed, isNotEmpty);
+    expect(File('${target.path}/user.hive').existsSync(), isFalse);
+    expect(File('${target.path}/settings.hive').existsSync(), isFalse);
+    expect(File('${legacy.path}/backup-restore.journal').existsSync(), isTrue);
+  });
+
   test(
     'an imported library forgets the other install\'s sync identity',
     () async {

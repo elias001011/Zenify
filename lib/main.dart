@@ -558,6 +558,12 @@ Future<String?> initialisation() async {
           defaultSupportPath,
           log: logger.log,
         );
+        // Settle an interrupted restore in the data folder before the
+        // migration copies anything into it, so copied boxes never land
+        // beside a restore journal and its copies. The copy itself
+        // refuses a source library whose restore is still journalled.
+        Hive.init(applicationDirPath);
+        await recoverInterruptedRestore(applicationDirPath);
         importedLibrary = await _copyLegacyDesktopDataIfNeeded(
           applicationDirPath,
           defaultSupportPath,

@@ -26,7 +26,8 @@ import 'package:flutter/services.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
-import 'package:musify/services/data_manager.dart' show validateHiveBackup;
+import 'package:musify/services/data_manager.dart'
+    show restoreJournalName, validateHiveBackup;
 
 /// Builds the message shown when the desktop audio engine cannot start.
 ///
@@ -189,6 +190,17 @@ Future<HiveCopyReport> copyHiveBoxes({
     if (!await journal.exists()) {
       if (await _hasHiveBoxes(to) || !await _hasHiveBoxes(from)) {
         return const HiveCopyReport();
+      }
+      if (await File('${from.path}/$restoreJournalName').exists()) {
+        // The source library is mid-restore: its live files may be a
+        // half-restored pair, and copying them without the journal and
+        // its copies would strand the restore there and import the mix
+        // as settled. Refuse the copy; the source app's own startup
+        // recovery settles it, and nothing here is touched.
+        log?.call(
+          'Not copying ${from.path}: a backup restore is unfinished there',
+        );
+        return const HiveCopyReport(failed: ['restore-pending']);
       }
       if (await staging.exists()) await staging.delete(recursive: true);
       await staging.create(recursive: true);

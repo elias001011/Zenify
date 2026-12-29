@@ -346,6 +346,10 @@ Map<String, String> matchBackupFiles(Iterable<String> names) => {
 /// temporary file is never mistaken for an active restore.
 const _restoreJournalName = 'backup-restore.journal';
 
+/// The restore journal's file name, for code that must not move box
+/// files while a restore is still journalled (desktop data migration).
+const restoreJournalName = _restoreJournalName;
+
 @visibleForTesting
 Future<void> Function(String stage)? restoreFault;
 
@@ -513,10 +517,15 @@ Future<({String message, bool success})> restoreData(
 
     // Stage both restored files before touching either live file, so a
     // crash can never leave one box restored and the other without its
-    // staged copy beside it.
+    // staged copy beside it. A `.restore.bak` still here is a leftover
+    // of a committed restore (an uncommitted one keeps the journal,
+    // checked above). It must be gone before the journal is written:
+    // if it cannot be deleted, aborting now leaves the live files
+    // untouched, while pressing on would fail the swap rename onto it
+    // mid-restore.
     for (final boxName in boxNames) {
       final targetPath = boxPaths[boxName]!;
-      await _deleteQuietly(File('$targetPath.restore.bak'));
+      await _deleteStaleRestoreBackup(File('$targetPath.restore.bak'));
       await File('$targetPath.restore.tmp')
           .writeAsBytes(backupBytes[boxName]!, flush: true);
       staged = true;
@@ -897,6 +906,27 @@ Future<void> _deleteQuietly(File file) async {
   }
 }
 
+/// Deletes a leftover `.restore.bak`, throwing when it cannot. Unlike
+/// [_deleteQuietly] this is not best-effort: a stale copy that survives
+/// into the swap blocks the rename that keeps the original, so the
+/// restore must not start while one is in the way. The entity type is
+/// checked rather than [File.exists], which is false for a directory
+/// or a broken link sitting at that path.
+Future<void> _deleteStaleRestoreBackup(File file) async {
+  if (await FileSystemEntity.type(file.path, followLinks: false) ==
+      FileSystemEntityType.notFound) {
+    return;
+  }
+  await file.delete();
+  if (await FileSystemEntity.type(file.path, followLinks: false) !=
+      FileSystemEntityType.notFound) {
+    throw StateError(
+      'Could not remove the leftover restore copy at ${file.path}; '
+      'the restore was not started.',
+    );
+  }
+}
+
 /// The device settings as JSON for the journal, or null when a value is not
 /// JSON-shaped and so cannot be recorded.
 Map<String, dynamic>? _jsonSnapshot(Map<String, dynamic> settings) {
@@ -1019,7 +1049,16 @@ Future<void> _swapStagedBox(String targetPath, String boxName) async {
   final targetFile = File(targetPath);
   final temporaryFile = File('$targetPath.restore.tmp');
   final backupFile = File('$targetPath.restore.bak');
-  await _deleteQuietly(backupFile);
+  // Staging already removed any leftover copy, so one here did not come
+  // from this restore. Refuse to rename onto it rather than fail
+  // halfway through the swap.
+  if (await FileSystemEntity.type(backupFile.path, followLinks: false) !=
+      FileSystemEntityType.notFound) {
+    throw StateError(
+      'A leftover restore copy is in the way at ${backupFile.path}; '
+      'the $boxName file was not replaced.',
+    );
+  }
   await targetFile.rename(backupFile.path);
   await restoreFault?.call('bakMoved:$boxName');
   await temporaryFile.rename(targetPath);
