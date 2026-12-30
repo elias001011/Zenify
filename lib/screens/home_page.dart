@@ -315,9 +315,11 @@ class _HomePageState extends State<HomePage> {
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 12),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-          // See-through on its own, so the page glow shows behind it with
-          // any floating effect; the cards inside keep their own surface.
+          // The gradient sits on a solid surface: see-through, the page
+          // glow cut across the top-left corner on wide screens.
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
+            color: colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
             gradient: LinearGradient(
               colors: [

@@ -30,6 +30,8 @@ import 'package:musify/services/router_service.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/utilities/recap_share.dart';
 import 'package:musify/utilities/wrapped_utils.dart';
+import 'package:musify/widgets/listening_recap_card.dart'
+    show recapActionPadding;
 import 'package:musify/widgets/no_artwork_cube.dart';
 import 'package:musify/widgets/shapes/four_sided_cookie_shape.dart';
 import 'package:musify/widgets/shapes/seven_sided_cookie_shape.dart';
@@ -45,7 +47,7 @@ class WrappedButton extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+      padding: recapActionPadding,
       child: SizedBox(
         width: double.infinity,
         child: FilledButton.icon(

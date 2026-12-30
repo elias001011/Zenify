@@ -29,6 +29,10 @@ import 'package:musify/widgets/music_list_surface.dart';
 import 'package:musify/widgets/recap_artist_avatar.dart';
 import 'package:musify/widgets/song_bar.dart';
 
+/// The inset every recap action shares with the cards above it, on the
+/// phone and on the desktop alike.
+const recapActionPadding = EdgeInsets.fromLTRB(4, 6, 4, 0);
+
 /// A listening period in cards: minutes and the top artist side by side,
 /// then the top songs.
 class ListeningRecapCards extends StatelessWidget {
@@ -125,7 +129,7 @@ class RecapSeeAllButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+      padding: recapActionPadding,
       child: SizedBox(
         width: double.infinity,
         child: FilledButton.tonalIcon(
