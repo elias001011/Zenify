@@ -182,6 +182,16 @@ Future<StreamManifestWithHeaders?> _fetchStreamManifest(String songId) async {
 @visibleForTesting
 var manifestOf = _fetchStreamManifest;
 
+/// Where a manifest carrying progressive muxed streams comes from, for
+/// casting to a DLNA TV. Its own lookup, not the proxy manifest path:
+/// that resolves through the playback clients, which serve no muxed
+/// stream, and a refused muxed lookup only falls back to those. The
+/// wait is bounded well inside a cast load's own timeout, so a slow
+/// lookup falls back instead of failing the connection.
+@visibleForTesting
+var muxedManifestOf = (String songId) =>
+    getMuxedManifest(ytClient, songId, timeout: const Duration(seconds: 8));
+
 typedef ResolvedSongStream = ({String url, Map<String, String>? headers});
 
 final Map<String, Future<void>> _streamCacheLocks = {};
@@ -1166,6 +1176,10 @@ Future<ResolvedSongStream?> _resolveSongStreamUrl(
 /// (DLNA TVs, where `dart_cast` advertises `video/mp4`), prefers a
 /// progressive muxed MP4 stream (H.264/AAC), then falls back to an
 /// MP4/M4A audio-only stream and finally [fetchSongStream].
+///
+/// The muxed stream is asked for first, from its own lookup: the
+/// playback manifest never carries one, so looking for it there only
+/// ever found the audio-only stream a TV cannot recognize.
 Future<ResolvedSongStream?> fetchCastStream(
   String songId, {
   bool preferMuxed = false,
@@ -1178,28 +1192,27 @@ Future<ResolvedSongStream?> fetchCastStream(
       return (url: cached.stream.url.toString(), headers: cached.headers);
     }
   }
+  if (preferMuxed) {
+    try {
+      final muxed = _pickMuxedMp4(await muxedManifestOf(songId));
+      if (muxed != null) return muxed;
+    } catch (e, stackTrace) {
+      logger.log(
+        'Muxed stream lookup for casting $songId failed; falling back',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
   try {
     final resolved = await manifestOf(songId);
     if (resolved != null) {
-      final manifest = resolved.manifest;
       if (preferMuxed) {
-        final muxedMp4 = [
-          for (final stream in manifest.muxed)
-            if (stream.container.name.toLowerCase() == 'mp4') stream,
-        ];
-        if (muxedMp4.isNotEmpty) {
-          muxedMp4.sort(
-            (a, b) =>
-                a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
-          );
-          return (
-            url: muxedMp4.first.url.toString(),
-            headers: resolved.headers,
-          );
-        }
+        final muxed = _pickMuxedMp4(resolved);
+        if (muxed != null) return muxed;
       }
       final mp4Streams = [
-        for (final stream in manifest.audioOnly)
+        for (final stream in resolved.manifest.audioOnly)
           if (_isMp4AudioStream(stream)) stream,
       ];
       final chosen = selectAudioOnlyStreamForQuality(
@@ -1218,6 +1231,19 @@ Future<ResolvedSongStream?> fetchCastStream(
     );
   }
   return fetchSongStream(songId, false);
+}
+
+/// The smallest progressive muxed MP4 in [resolved], with the headers of
+/// the client that minted it, or null when it carries none. Smallest is
+/// enough for a song and the quickest for a TV to start.
+ResolvedSongStream? _pickMuxedMp4(StreamManifestWithHeaders? resolved) {
+  if (resolved == null) return null;
+  final muxedMp4 = [
+    for (final stream in resolved.manifest.muxed)
+      if (stream.container.name.toLowerCase() == 'mp4') stream,
+  ]..sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+  if (muxedMp4.isEmpty) return null;
+  return (url: muxedMp4.first.url.toString(), headers: resolved.headers);
 }
 
 bool _isMp4AudioStream(AudioOnlyStreamInfo stream) {

@@ -334,6 +334,39 @@ class CastManager {
     return CastMediaType.mp4;
   }
 
+  /// The [CastMediaType] of the file at [path], from its first bytes
+  /// where they name the container: a download is saved as `.m4a`
+  /// whatever was picked, and the high-quality pick is usually
+  /// WebM/Opus, so its name cannot be trusted to say what the receiver
+  /// is being handed. Anything unrecognized keeps the extension guess.
+  @visibleForTesting
+  static Future<CastMediaType> mediaTypeForFile(String path) async {
+    try {
+      final head = await File(path)
+          .openRead(0, 12)
+          .fold<List<int>>([], (bytes, chunk) => bytes..addAll(chunk));
+      // EBML, the container WebM and Matroska share.
+      if (head.length >= 4 &&
+          head[0] == 0x1A &&
+          head[1] == 0x45 &&
+          head[2] == 0xDF &&
+          head[3] == 0xA3) {
+        return CastMediaType.mkv;
+      }
+      // An MP4-family box header: size, then `ftyp`.
+      if (head.length >= 8 &&
+          head[4] == 0x66 &&
+          head[5] == 0x74 &&
+          head[6] == 0x79 &&
+          head[7] == 0x70) {
+        return CastMediaType.mp4;
+      }
+    } on FileSystemException {
+      // Not readable: the extension guess is all there is.
+    }
+    return mediaTypeFor(path);
+  }
+
   /// Whether a cast state transition represents natural track completion.
   /// The receiver can report idle after a manual stop. Its last progress
   /// report can precede a true completion by a few seconds of polling.
@@ -875,12 +908,18 @@ class CastManager {
         ? item.title
         : '$artist - ${item.title}';
 
-    // A downloaded song or a local file is served by the device's own proxy.
+    final preferMuxed = activeDevice.value?.protocol == CastProtocol.dlna;
+    // A downloaded song or a local file is served by the device's own
+    // proxy — except a download headed for a DLNA TV: it is audio-only,
+    // often WebM/Opus bytes under a `.m4a` name, and a TV told
+    // `video/mp4` cannot recognize it. The song's muxed stream below is
+    // the file the TV can play. A local file has no stream to fall
+    // back to, so it is still served as it is.
     final path = await _storedPath(id);
-    if (path != null) {
+    if (path != null && !(preferMuxed && !isLocalSongId(id))) {
       return CastMedia.file(
         filePath: path,
-        type: mediaTypeFor(path),
+        type: await mediaTypeForFile(path),
         title: title,
         imageUrl: image,
         startPosition: start,
@@ -888,7 +927,6 @@ class CastManager {
       );
     }
     if (isLocalSongId(id) || offlineMode.value) return null;
-    final preferMuxed = activeDevice.value?.protocol == CastProtocol.dlna;
     final stream = await fetchCastStream(id, preferMuxed: preferMuxed);
     if (stream == null || stream.url.isEmpty) return null;
     final url = stream.url;

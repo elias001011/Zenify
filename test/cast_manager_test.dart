@@ -6,14 +6,18 @@ import 'package:audio_service/audio_service.dart';
 import 'package:dart_cast/dart_cast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
+import 'package:musify/constants/clients.dart' show StreamManifestWithHeaders;
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
-import 'package:musify/services/common_services.dart' show userOfflineSongs;
+import 'package:musify/services/common_services.dart'
+    show manifestOf, muxedManifestOf, userOfflineSongs;
 import 'package:musify/services/settings_manager.dart'
     show offlineMode, remoteControlEnabled, sponsorBlockSupport;
 import 'package:musify/services/zenify_connect_service.dart'
     show ZenifyConnectPeer;
+
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import 'support/app_harness.dart';
 
@@ -124,6 +128,45 @@ class _DlnaFake {
   Future<void> close() => server.close(force: true);
 }
 
+/// A manifest with one stream, so a DLNA load resolves without the
+/// network: a downloaded song is no longer handed to a TV as a file.
+StreamManifestWithHeaders _manifest(String songId, {required bool muxed}) => (
+  manifest: StreamManifest([
+    if (muxed)
+      MuxedStreamInfo.fromJson({
+        'videoId': {'value': 'dQw4w9WgXcQ'},
+        'tag': 18,
+        'url': 'https://rr1---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4',
+        'container': {'name': 'mp4'},
+        'size': {'totalBytes': 1000},
+        'bitrate': {'bitsPerSecond': 444000},
+        'audioCodec': 'mp4a.40.2',
+        'videoCodec': 'avc1.42001e',
+        'qualityLabel': '360p',
+        'videoQuality': 'medium360',
+        'videoResolution': {'width': 640, 'height': 360},
+        'framerate': {'framesPerSecond': 30},
+        'codec': 'video/mp4; codecs="avc1.42001e, mp4a.40.2"',
+      })
+    else
+      AudioOnlyStreamInfo.fromJson({
+        'videoId': {'value': 'dQw4w9WgXcQ'},
+        'tag': 140,
+        'url':
+            'https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fmp4',
+        'container': {'name': 'mp4'},
+        'size': {'totalBytes': 100},
+        'bitrate': {'bitsPerSecond': 128000},
+        'audioCodec': 'mp4a.40.2',
+        'qualityLabel': 'AUDIO_QUALITY_MEDIUM',
+        'fragments': <dynamic>[],
+        'codec': 'audio/mp4; codecs="mp4a.40.2"',
+        'audioTrack': null,
+      }),
+  ]),
+  headers: {'user-agent': 'test-agent'},
+);
+
 /// A downloaded track the receiver can be handed without the network.
 Future<File> _downloadedTrack(Directory directory, String trackId) async {
   final track = await File('${directory.path}/audio.m4a')
@@ -137,6 +180,8 @@ Future<File> _downloadedTrack(Directory directory, String trackId) async {
 void main() {
   _CastTestBinding();
   useAppSettings(inMemory: true);
+  manifestOf = (songId) async => _manifest(songId, muxed: false);
+  muxedManifestOf = (songId) async => _manifest(songId, muxed: true);
 
   group('CastManager.headersForStreamUrl', () {
     test('returns playback headers for googlevideo.com stream URLs', () {

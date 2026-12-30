@@ -27,15 +27,7 @@ Future<StreamManifestWithHeaders> getManifestWithFallback(
       if (manifest.audioOnly.isEmpty) {
         throw VideoUnavailableException('No audio streams for "$songId"');
       }
-      final userAgent = client.payload['context']?['client']?['userAgent'];
-      return (
-        manifest: manifest,
-        headers: {
-          if (userAgent is String) 'user-agent': userAgent,
-          for (final entry in client.headers.entries)
-            entry.key: '${entry.value}',
-        },
-      );
+      return (manifest: manifest, headers: _headersFor(client));
     } catch (e, s) {
       lastError = e;
       lastStack = s;
@@ -43,6 +35,33 @@ Future<StreamManifestWithHeaders> getManifestWithFallback(
   }
 
   Error.throwWithStackTrace(lastError!, lastStack!);
+}
+
+/// The headers a stream URL minted by [client] must be fetched with.
+Map<String, String> _headersFor(YoutubeApiClient client) {
+  final userAgent = client.payload['context']?['client']?['userAgent'];
+  return {
+    if (userAgent is String) 'user-agent': userAgent,
+    for (final entry in client.headers.entries) entry.key: '${entry.value}',
+  };
+}
+
+/// A manifest asked from the Android client, the one client that still
+/// serves progressive muxed streams (itag 18, H.264/AAC in an MP4 a TV
+/// recognizes). The playback clients above only serve adaptive streams:
+/// their audio-only MP4 is fragmented (`ftyp dash`) with no video track,
+/// which a DLNA receiver told `video/mp4` refuses as an unrecognized
+/// file. Casting to a TV is the only caller; playback never uses this.
+Future<StreamManifestWithHeaders> getMuxedManifest(
+  YoutubeExplode yt,
+  String songId, {
+  required Duration timeout,
+}) async {
+  const client = YoutubeApiClient.android;
+  final manifest = await yt.videos.streams
+      .getManifest(songId, ytClients: [client])
+      .timeout(timeout);
+  return (manifest: manifest, headers: _headersFor(client));
 }
 
 /// Whether YouTube refused this device rather than the video: a video closed
