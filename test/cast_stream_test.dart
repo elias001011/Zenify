@@ -151,6 +151,13 @@ void main() {
         0x88,
       ]);
       expect(await CastManager.mediaTypeForFile(file.path), CastMediaType.mkv);
+      expect(
+        await CastManager.mediaTypeForFile(
+          file.path,
+          protocol: CastProtocol.chromecast,
+        ),
+        CastMediaType.mp4,
+      );
     });
 
     test('MP4 bytes read as MP4 whatever the name', () async {
@@ -179,5 +186,38 @@ void main() {
         CastMediaType.mp4,
       );
     });
+  });
+
+  test('a TV stream is read by exact ranges with its headers, and a refused '
+      'one gives no source', () async {
+    HttpOverrides.global = null;
+    final body = List.generate(500, (i) => i % 251);
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final response = request.response;
+      if (request.headers.value('user-agent') != 'client') {
+        response.statusCode = HttpStatus.forbidden;
+      } else {
+        final range = RegExp(r'bytes=(\d+)-(\d+)')
+            .firstMatch(request.headers.value('range')!)!;
+        final start = int.parse(range[1]!);
+        final last = int.parse(range[2]!);
+        response
+          ..statusCode = HttpStatus.partialContent
+          ..headers.contentType = ContentType('video', 'mp4')
+          ..headers.set('content-range', 'bytes $start-$last/${body.length}')
+          ..add(body.sublist(start, last + 1));
+      }
+      await response.close();
+    });
+    final url = 'http://127.0.0.1:${server.port}/stream';
+
+    final source = await CastManager.tvSourceFor(url, {'user-agent': 'client'});
+    expect(source!.length, 500);
+    expect(source.contentType, 'video/mp4');
+    final bytes = await (await source.read(100, 160)).expand((c) => c).toList();
+    expect(bytes, body.sublist(100, 160));
+    expect(await CastManager.tvSourceFor(url, {'user-agent': 'x'}), isNull);
   });
 }

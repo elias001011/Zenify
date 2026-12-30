@@ -340,7 +340,13 @@ class CastManager {
   /// WebM/Opus, so its name cannot be trusted to say what the receiver
   /// is being handed. Anything unrecognized keeps the extension guess.
   @visibleForTesting
-  static Future<CastMediaType> mediaTypeForFile(String path) async {
+  static Future<CastMediaType> mediaTypeForFile(
+    String path, {
+    CastProtocol protocol = CastProtocol.dlna,
+  }) async {
+    // Chromecast refuses what is announced as Matroska, yet plays WebM: it
+    // keeps the type the name gives and reads the container itself.
+    if (protocol != CastProtocol.dlna) return mediaTypeFor(path);
     try {
       final head = await File(path)
           .openRead(0, 12)
@@ -365,6 +371,48 @@ class CastManager {
       // Not readable: the extension guess is all there is.
     }
     return mediaTypeFor(path);
+  }
+
+  /// The MP4 stream at [url] as bytes for dart_cast's file server, the
+  /// HTTP/1.0 one its DLNA support relies on: some TVs refuse the HTTP/1.1
+  /// relay that remote URLs go through. Null when it is not a sized MP4.
+  @visibleForTesting
+  static Future<MediaSource?> tvSourceFor(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    final client = HttpClient();
+    Future<HttpClientResponse> range(int start, int last) async {
+      final request = await client.getUrl(Uri.parse(url));
+      headers.forEach(request.headers.set);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$last');
+      return request.close();
+    }
+
+    try {
+      final probe = await range(0, 1);
+      await probe.drain<void>();
+      final total = int.tryParse(
+        probe.headers
+                .value(HttpHeaders.contentRangeHeader)
+                ?.split('/')
+                .lastOrNull ??
+            '',
+      );
+      if (probe.statusCode != HttpStatus.partialContent ||
+          total == null ||
+          probe.headers.contentType?.subType != 'mp4') {
+        return null;
+      }
+      return MediaSource(
+        length: total,
+        contentType: 'video/mp4',
+        read: (start, end) => range(start, end - 1),
+      );
+    } on IOException catch (error) {
+      logger.log('Could not open the stream for the TV', error: error);
+      return null;
+    }
   }
 
   /// Whether a cast state transition represents natural track completion.
@@ -919,7 +967,10 @@ class CastManager {
     if (path != null && !(preferMuxed && !isLocalSongId(id))) {
       return CastMedia.file(
         filePath: path,
-        type: await mediaTypeForFile(path),
+        type: await mediaTypeForFile(
+          path,
+          protocol: preferMuxed ? CastProtocol.dlna : CastProtocol.chromecast,
+        ),
         title: title,
         imageUrl: image,
         startPosition: start,
@@ -931,6 +982,20 @@ class CastManager {
     if (stream == null || stream.url.isEmpty) return null;
     final url = stream.url;
     final headers = headersForStreamUrl(url, stream.headers);
+    if (preferMuxed) {
+      final source = await tvSourceFor(url, headers ?? const {});
+      if (source != null) {
+        return CastMedia.source(
+          source,
+          type: CastMediaType.mp4,
+          fileExtension: '.mp4',
+          title: title,
+          imageUrl: image,
+          startPosition: start,
+          duration: item.duration,
+        );
+      }
+    }
     return CastMedia(
       url: url,
       type: mediaTypeFor(url),

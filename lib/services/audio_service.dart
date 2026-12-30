@@ -5410,10 +5410,17 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   /// What Next does in the players: with repeat one the song plays again, as
   /// when it ends; otherwise the next one starts. A radio has no repeat.
-  Future<void> skipOrRepeat() =>
-      !_playsRadio && _playbackRepeatMode == AudioServiceRepeatMode.one
-      ? playAgain()
-      : skipToNext();
+  Future<void> skipOrRepeat() {
+    if (_playsRadio || _playbackRepeatMode != AudioServiceRepeatMode.one) {
+      return skipToNext();
+    }
+    // The song just picked is still loading: repeating it is letting it
+    // land, not going back to the one still in the player.
+    if (_currentLoadingIndex >= 0 && !CastManager.hasActiveSession) {
+      return play();
+    }
+    return playAgain();
+  }
 
   Future<void> playAgain({bool playWhenReady = true}) {
     beginPlaybackRequest();

@@ -1625,4 +1625,30 @@ void main() {
     expect(handler.currentSong?['ytid'], 'aaa');
     expect(handler.audioPlayer.playing, isTrue);
   });
+
+  test('Next with repeat one keeps the song just picked while it still '
+      'loads', () async {
+    final previousHandler = handler;
+    final delayed = _DelayedHandler();
+    audioHandler = handler = delayed;
+    await handler.audioPlayer.setSpeed(0.001);
+    await handler.addPlaylistToQueue(_songs, startIndex: 0);
+    await settle();
+    repeatNotifier.value = AudioServiceRepeatMode.one;
+
+    delayed.buildHeld = Completer<void>();
+    final picking = handler.skipToSong(2);
+    await settle();
+    final next = handler.skipOrRepeat();
+    delayed.buildHeld!.complete();
+    delayed.buildHeld = null;
+    await Future.wait([picking, next]);
+    await settle();
+    expect(handler.currentSong?['ytid'], 'ccc');
+    expect(playerSourceId(), 'ccc');
+    expect(handler.audioPlayer.playing, isTrue);
+
+    await previousHandler.stop();
+    await previousHandler.audioPlayer.dispose();
+  });
 }
