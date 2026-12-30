@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:musify/services/audio_service.dart';
+import 'package:musify/services/sponsor_block.dart';
 
 void main() {
   final source = AudioSource.file('/tmp/glory-box.m4a');
@@ -15,7 +15,7 @@ void main() {
     // listed length instead of the cut end: at or just before the real
     // end it plays the sub-second remainder and the queue advances,
     // where a clip starting at 309 only errored.
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 300, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
 
@@ -35,7 +35,7 @@ void main() {
     // never be dropped. It starts at the listed length, playing at
     // most the last two seconds of the cut before the rest.
     for (final end in [100, 101, 102]) {
-      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      final built = buildSkippedAudioSource(source, [
         {'start': 90, 'end': end},
       ], songDuration: const Duration(seconds: 100));
 
@@ -56,7 +56,7 @@ void main() {
   test('a later segment well past the listed length is kept', () {
     // A segment starting past the listed length proves that length is
     // not the song's own, so the music around it is not dropped either.
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 290, 'end': 309},
       {'start': 311, 'end': 312},
     ], songDuration: const Duration(seconds: 308));
@@ -75,7 +75,7 @@ void main() {
     // Either the whole song is cut or the listed length is wrong and
     // short: starting the tail at the listed length is right for
     // both, and never starts past the song.
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 0, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
 
@@ -85,7 +85,7 @@ void main() {
   });
 
   test('middle and intro cuts keep the tail clip', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 0, 'end': 10},
       {'start': 100, 'end': 120},
     ], songDuration: const Duration(seconds: 308));
@@ -103,7 +103,7 @@ void main() {
     // arrived without one and picked up a bad value): a cut running well
     // past it is a middle cut, not the outro, so the song must not end
     // at that cut when playback comes back to it.
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 80, 'end': 130},
     ], songDuration: const Duration(seconds: 100));
 
@@ -117,7 +117,7 @@ void main() {
   });
 
   test('later real segments past a wrong short duration are kept', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 100, 'end': 121},
       {'start': 200, 'end': 220},
     ], songDuration: const Duration(seconds: 120));
@@ -137,7 +137,7 @@ void main() {
     // reaching the end never ends before the listed length: ending
     // earlier means there is song after it, however close.
     for (final (end, listed) in [(307, 308), (198, 200), (98, 100)]) {
-      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      final built = buildSkippedAudioSource(source, [
         {'start': end - 7, 'end': end},
       ], songDuration: Duration(seconds: listed));
 
@@ -152,7 +152,7 @@ void main() {
     // 308 can be the real length rounded up from 307.2: a tail
     // starting at 308 would start past the song and only error.
 
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 300, 'end': 308},
     ], songDuration: const Duration(seconds: 308));
 
@@ -164,7 +164,7 @@ void main() {
   });
 
   test('unknown duration keeps the previous behaviour', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 300, 'end': 309},
     ]);
 
@@ -177,7 +177,7 @@ void main() {
       // Songs from an artist page come without a length: while the first
       // clip plays its end (100) is all there is, and it is saved with the
       // queue. Loading the song again must still play what follows the cut.
-      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      final built = buildSkippedAudioSource(source, [
         {'start': 100, 'end': 120},
         {'start': 200, 'end': 210},
       ], songDuration: const Duration(seconds: 100));
@@ -196,7 +196,7 @@ void main() {
     // 100 can be the end of the first clip kept as the length, or the real
     // one of a song whose last second is cut: the song plays whole.
     for (final end in [101, 102]) {
-      final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+      final built = buildSkippedAudioSource(source, [
         {'start': 100, 'end': end},
       ], songDuration: const Duration(seconds: 100));
 
@@ -205,7 +205,7 @@ void main() {
   });
 
   test('a cut before one at the listed length is still skipped', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 0, 'end': 10},
       {'start': 308, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
@@ -218,7 +218,7 @@ void main() {
   test('a cut ending just before an ambiguous one keeps the gap', () {
     // Dropping the ambiguous cut must not make the listed length trusted
     // again through the earlier cut: the kept gap and the rest play.
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 90, 'end': 98},
       {'start': 100, 'end': 101},
     ], songDuration: const Duration(seconds: 100));
@@ -232,7 +232,7 @@ void main() {
   });
 
   test('an intro cut before an ambiguous one is still skipped', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 0, 'end': 98},
       {'start': 100, 'end': 102},
     ], songDuration: const Duration(seconds: 100));
@@ -243,7 +243,7 @@ void main() {
   });
 
   test('an ambiguous cut overlapping the outro adds no tail past the end', () {
-    final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+    final built = buildSkippedAudioSource(source, [
       {'start': 300, 'end': 309},
       {'start': 308, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
@@ -289,7 +289,7 @@ void main() {
                 if (variant == 2) {'start': end + 20, 'end': end + 25},
               ];
               final lastCutEnd = variant == 2 ? end + 25 : end;
-              final built = MusifyAudioHandler.buildSkippedAudioSource(source, [
+              final built = buildSkippedAudioSource(source, [
                 for (final segment in segments) {...segment},
               ], songDuration: Duration(seconds: listed));
               cases++;

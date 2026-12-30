@@ -46,6 +46,7 @@ import 'package:musify/services/queue_persistence_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/services/sleep_timer.dart';
 import 'package:musify/services/song_fade.dart';
+import 'package:musify/services/sponsor_block.dart';
 import 'package:musify/services/zenify_connect_cast_session.dart';
 import 'package:musify/utilities/app_utils.dart'
     show playedIntoSong, previousButtonEnabled, skipBackRestartsSong;
@@ -2120,16 +2121,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           return;
         }
         if (CastManager.hasActiveSession) return;
+        // A load already in flight is a choice that replaced this end.
+        if (_currentLoadingIndex >= 0 ||
+            _preparingDirectTransitionId == _currentLoadingTransitionId) {
+          return;
+        }
         if (sleepTimerEndOfSong) {
           sleepTimerExpired = true;
           sleepTimerEndOfSong = false;
           stop();
           sleepTimerNotifier.value = null;
-          return;
-        }
-        // A load already in flight is a choice that replaced this end.
-        if (_currentLoadingIndex >= 0 ||
-            _preparingDirectTransitionId == _currentLoadingTransitionId) {
           return;
         }
 
@@ -4363,17 +4364,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       }
 
       _lastError = null;
-      final local = isLocalSongId(songData['ytid']);
-      final localPlayback = local
-          ? await _resolvePlaybackSource(songData)
-          : null;
-      if (_isStaleTransition(transitionId)) return false;
-      if (local && localPlayback == null) {
-        _lastError = 'Local audio file is unavailable';
-        onLocalFileUnavailable?.call();
-        return false;
-      }
-      final playback = localPlayback ?? await _resolvePlaybackSource(songData);
+      final playback = await _resolvePlaybackSource(songData);
 
       // Abort if a newer song was requested while we were fetching the stream URL.
       // This is the primary guard against the race condition where a slow streaming
@@ -4446,16 +4437,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
 
   Future<_PlaybackSource?> _resolvePlaybackSource(Map songData) async {
     final isOffline = await _resolveOfflineAndSetPaths(songData);
-    if (!isOffline && offlineMode.value) {
-      logger.log(
-        'Offline mode enabled and no local file found for ${songData['ytid']}',
-      );
-      return null;
-    }
     // A local file that is missing has no online copy to play from, and its
     // id is never sent to a stream lookup.
     if (!isOffline && isLocalSongId(songData['ytid'])) {
       onLocalFileUnavailable?.call();
+      return null;
+    }
+    if (!isOffline && offlineMode.value) {
+      logger.log(
+        'Offline mode enabled and no local file found for ${songData['ytid']}',
+      );
       return null;
     }
 
@@ -5132,84 +5123,6 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       );
       return null;
     }
-  }
-
-  @visibleForTesting
-  static AudioSource? buildSkippedAudioSource(
-    UriAudioSource source,
-    List<Map<String, int>> segments, {
-    Duration? songDuration,
-  }) {
-    final sortedSegments = [
-      for (final segment in segments)
-        if ((segment['end'] ?? 0) > (segment['start'] ?? 0))
-          <String, int>{
-            'start': segment['start'] ?? 0,
-            'end': segment['end'] ?? 0,
-          },
-    ]..sort((a, b) => a['start']!.compareTo(b['start']!));
-    final children = <AudioSource>[];
-    // A song listed without a length can carry the end of its first clip
-    // as its duration, and a stored length can simply be wrong and short:
-    // neither must drop what comes after a middle cut.
-    final listedSeconds = songDuration?.inSeconds;
-    // A cut starting where the listed length ends is either the last
-    // second or two of the song or, when that length is the end of the
-    // first clip, one in the middle. Nothing tells them apart, so it
-    // plays instead of being skipped: the rest of the song is never lost.
-    final cuts = [
-      for (final segment in sortedSegments)
-        if (listedSeconds == null ||
-            (segment['start'] ?? 0) < listedSeconds ||
-            (segment['end'] ?? 0) > listedSeconds + 2)
-          segment,
-    ];
-    if (cuts.isEmpty) return null;
-    var lastEnd = 0;
-    for (final segment in cuts) {
-      final start = segment['start'] ?? 0;
-      final end = segment['end'] ?? 0;
-      if (start > lastEnd) {
-        children.add(
-          ClippingAudioSource(
-            child: source,
-            start: Duration(seconds: lastEnd),
-            end: Duration(seconds: start),
-            tag: source.tag,
-          ),
-        );
-      }
-      if (end > lastEnd) lastEnd = end;
-    }
-    // A last cut ending at or within two seconds past the listed
-    // length is either an outro reaching the end (stored ends are
-    // ceiled, the length truncated) or a middle cut on a song whose
-    // listed length is wrong and short. The numbers cannot tell them
-    // apart, so the tail is never dropped: it starts at the listed
-    // length instead of the cut end, or a second earlier when the cut
-    // ends exactly there, since a listed length rounded up can sit
-    // past the real end. A middle cut then plays at most its last
-    // two seconds before the rest of the song, and an outro starts
-    // at or just before the real end, plays the remainder and
-    // completes, where a clip starting at the ceiled cut end, past
-    // the song, only errors. Every other tail runs from the cut end
-    // to the real end of the song.
-    final tailStart =
-        listedSeconds != null &&
-            lastEnd >= listedSeconds &&
-            lastEnd - listedSeconds <= 2
-        ? (lastEnd == listedSeconds ? listedSeconds - 1 : listedSeconds)
-        : lastEnd;
-    children.add(
-      ClippingAudioSource(
-        child: source,
-        start: Duration(seconds: tailStart),
-        tag: source.tag,
-      ),
-    );
-    if (children.length == 1) return children.first;
-    // ignore: deprecated_member_use
-    return ConcatenatingAudioSource(children: children);
   }
 
   Future<void> skipToSong(int newIndex) async {

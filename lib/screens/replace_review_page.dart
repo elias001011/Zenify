@@ -74,6 +74,8 @@ class _ReplaceReviewPageState extends State<ReplaceReviewPage> {
     final picked = await showModalBottomSheet<Map>(
       context: context,
       isScrollControlled: true,
+      // Over the dock, which floats above the pages.
+      useRootNavigator: true,
       builder: (context) =>
           _ManualSearch(song: song, search: widget.search, exclude: exclude),
     );

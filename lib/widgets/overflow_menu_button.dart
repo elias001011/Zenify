@@ -91,6 +91,7 @@ class OverflowMenuButton<T> extends StatelessWidget {
         maxHeight: math.max(
           0,
           overlay.size.height -
+              MediaQuery.viewPaddingOf(context).top -
               ToastInset.bottom -
               FloatingSurface.edgeMargin -
               16,

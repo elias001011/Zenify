@@ -5,7 +5,6 @@ import 'package:just_audio/just_audio.dart';
 // ignore: implementation_imports
 import 'package:just_audio_media_kit/src/audio_sources.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
-import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/sponsor_block.dart';
 
 void main() {
@@ -15,7 +14,7 @@ void main() {
   // indistinguishable from a middle cut on a song whose listed length
   // is wrong and short, so the remainder still plays.
   test('SponsorBlock full-song cut keeps the tail', () {
-    final source = MusifyAudioHandler.buildSkippedAudioSource(uriSource, [
+    final source = buildSkippedAudioSource(uriSource, [
       {'start': 0, 'end': 200},
     ], songDuration: const Duration(seconds: 200));
     expect(source, isA<ClippingAudioSource>());
@@ -26,7 +25,7 @@ void main() {
   });
 
   test('SponsorBlock outro cut keeps the tail', () {
-    final source = MusifyAudioHandler.buildSkippedAudioSource(uriSource, [
+    final source = buildSkippedAudioSource(uriSource, [
       {'start': 180, 'end': 200},
     ], songDuration: const Duration(seconds: 200));
     expect(source, isA<ConcatenatingAudioSource>());

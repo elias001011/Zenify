@@ -131,8 +131,9 @@ class _PlaylistFolderPageState extends State<PlaylistFolderPage> {
             slivers: [
               const SliverIslandTopSpace(),
               SliverToBoxAdapter(
-                child: SizedBox(
-                  height: _headerHeight,
+                child: ConstrainedBox(
+                  // A name on two lines, or larger text, needs more.
+                  constraints: const BoxConstraints(minHeight: _headerHeight),
                   child: _buildHeader(context, playlists.length),
                 ),
               ),
