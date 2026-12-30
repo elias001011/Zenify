@@ -2121,16 +2121,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
           return;
         }
         if (CastManager.hasActiveSession) return;
-        // A load already in flight is a choice that replaced this end.
-        if (_currentLoadingIndex >= 0 ||
-            _preparingDirectTransitionId == _currentLoadingTransitionId) {
-          return;
-        }
         if (sleepTimerEndOfSong) {
           sleepTimerExpired = true;
           sleepTimerEndOfSong = false;
           stop();
           sleepTimerNotifier.value = null;
+          return;
+        }
+        // A load already in flight is a choice that replaced this end.
+        if (_currentLoadingIndex >= 0 ||
+            _preparingDirectTransitionId == _currentLoadingTransitionId) {
           return;
         }
 

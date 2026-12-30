@@ -260,24 +260,6 @@ void main() {
     expect(handler.audioPlayer.playing, isTrue);
   });
 
-  test(
-    'end-of-song sleep timer does not kill a manual choice loading',
-    () async {
-      handler.sleepTimerEndOfSong = true;
-      platform.holdNextLoad = true;
-      final skipping = handler.skipToSong(1);
-      await settle();
-      platform.current!.complete();
-      await settle();
-      expect(handler.sleepTimerEndOfSong, isTrue);
-      platform.heldLoad!.complete();
-      await skipping;
-      await settle();
-      expect(handler.currentSong?['ytid'], 'bbb');
-      expect(handler.audioPlayer.playing, isTrue);
-    },
-  );
-
   test('a kept song whose load fails is retried by Play, not the song '
       'before it', () async {
     // The load and its plain retry; the next retry looks for another

@@ -1101,8 +1101,12 @@ String createPlaylistFolder(String folderName, [BuildContext? context]) {
     return context?.l10n?.folderAlreadyExists ?? 'Folder already exists';
   }
 
+  var folderId = DateTime.now().microsecondsSinceEpoch;
+  while (userPlaylistFolders.value.any((f) => f['id'] == '$folderId')) {
+    folderId++;
+  }
   final newFolder = {
-    'id': DateTime.now().millisecondsSinceEpoch.toString(),
+    'id': '$folderId',
     'name': folderName.trim(),
     'playlists': <Map>[],
     'createdAt': DateTime.now().millisecondsSinceEpoch,
