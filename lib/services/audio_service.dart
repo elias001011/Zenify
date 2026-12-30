@@ -2092,6 +2092,16 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     _completionEndedEntryId = null;
   }
 
+  @visibleForTesting
+  void handleProcessingStateChangeForTesting(ProcessingState state) =>
+      _handleProcessingStateChange(state);
+
+  @visibleForTesting
+  bool get completionAdvancePendingForTesting => _completionEventPending;
+
+  @visibleForTesting
+  int get completionAdvanceGenerationForTesting => _completionEventGeneration;
+
   void _armReplayCompletionSuppression() {
     _replayReplacedCompletion = true;
     final generation = ++_replaySuppressionGeneration;
@@ -5117,7 +5127,14 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     List<Map<String, int>> segments, {
     Duration? songDuration,
   }) {
-    segments.sort((a, b) => (a['start'] ?? 0).compareTo(b['start'] ?? 0));
+    final sortedSegments = [
+      for (final segment in segments)
+        if ((segment['end'] ?? 0) > (segment['start'] ?? 0))
+          <String, int>{
+            'start': segment['start'] ?? 0,
+            'end': segment['end'] ?? 0,
+          },
+    ]..sort((a, b) => a['start']!.compareTo(b['start']!));
     final children = <AudioSource>[];
     // A song listed without a length can carry the end of its first clip
     // as its duration, and a stored length can simply be wrong and short:
@@ -5128,7 +5145,7 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
     // first clip, one in the middle. Nothing tells them apart, so it
     // plays instead of being skipped: the rest of the song is never lost.
     final cuts = [
-      for (final segment in segments)
+      for (final segment in sortedSegments)
         if (listedSeconds == null ||
             (segment['start'] ?? 0) < listedSeconds ||
             (segment['end'] ?? 0) > listedSeconds + 2)
