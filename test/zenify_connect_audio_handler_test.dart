@@ -7,7 +7,7 @@ import 'package:hive_ce/hive_ce.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musify/services/audio_service.dart';
-import 'package:musify/services/common_services.dart' show userOfflineSongs;
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/queue_persistence_service.dart';
 import 'package:musify/services/settings_manager.dart'
     show offlineMode, remoteControlEnabled;

@@ -53,10 +53,12 @@
   "backedupSuccess": "Data successfully backed up",
   "backupError": "Error occurred while backing up data",
   "backupUserData": "Backup user data",
+  "becomeSponsor": "Become a sponsor",
   "cacheMsg": "Cache cleared",
   "save": "Save",
   "cancel": "Cancel",
   "cancellingDownload": "Cancelling download...",
+  "checkForUpdates": "Check for Updates?",
   "cancelDownload": "Cancel download",
   "chooseBackupDir": "Choose backup folder",
   "chooseBackupFiles": "Select files for backup",
@@ -97,6 +99,7 @@
   "download": "Download",
   "downloadAppUpdate": "Download app update",
   "downloadCancelled": "Download cancelled",
+  "downloadFailed": "Download failed",
   "downloadFailedNetwork": "Connection lost",
   "downloadFailedOther": "Something went wrong",
   "downloadFailedUnavailable": "No audio available for this song",
@@ -175,6 +178,7 @@
   "editFolder": "Edit folder",
   "editPlaylist": "Edit playlist",
   "emptyFolderMsg": "This folder is empty. Add playlists to organize your music.",
+  "enableUpdateChecksDescription": "Would you like Zenify to check for updates automatically from GitHub releases? You can always check for updates manually from the settings",
   "endOfSong": "End of song",
   "enterFolderName": "Please enter a folder name",
   "enterPlaylistName": "Please enter a playlist name",
@@ -1047,6 +1051,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Yes",
   "youtubePlaylistLinkOrId": "YouTube playlist link or ID"
 }

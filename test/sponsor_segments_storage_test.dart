@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:musify/services/common_services.dart';
 import 'package:musify/services/io_service.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart';
 
 import 'support/app_harness.dart';

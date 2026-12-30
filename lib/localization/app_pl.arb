@@ -37,9 +37,11 @@
   "backedupSuccess": "Pomyślnie wykonano kopię zapasową",
   "backupError": "Wystąpił błąd podczas tworzenia kopii zapasowej",
   "backupUserData": "Kopia zapasowa danych użytkownika",
+  "becomeSponsor": "Zostań sponsorem",
   "cacheMsg": "Pamięć wyczyszczona",
   "cancel": "Anuluj",
   "cancellingDownload": "Anulowanie pobierania...",
+  "checkForUpdates": "Sprawdzić aktualizacje?",
   "chooseBackupDir": "Wybierz ścieżkę do kopii zapasowej",
   "chooseBackupFiles": "Wybierz pliki do kopii zapasowej",
   "chooseCsvFile": "Wybierz plik CSV",
@@ -76,6 +78,7 @@
   "download": "Pobierz",
   "downloadAppUpdate": "Pobierz aktualizację aplikacji",
   "downloadCancelled": "Pobieranie anulowane",
+  "downloadFailed": "Pobieranie nie powiodło się",
   "downloadPlaylist": "Pobierz playlistę",
   "downloadsDeleted": "Pliki do pobrania usunięte pomyślnie",
   "dynamicColor": "Dynamiczny kolor akcentu (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "Edytuj folder",
   "editPlaylist": "Edytuj playlistę",
   "emptyFolderMsg": "Ten folder jest pusty. Dodaj playlisty do organizacji muzyki.",
+  "enableUpdateChecksDescription": "Czy chciałbyś, aby Zenify automatycznie sprawdzał aktualizacje dostępne na GitHub? Zawsze możesz sprawdzić dostępność aktualizacji ręcznie w ustawieniach",
   "endOfSong": "Koniec utworu",
   "enterFolderName": "Wprowadź nazwę folderu",
   "enterPlaylistName": "Proszę wpisać nazwę listy odtwarzania",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Tak",
   "youtubePlaylistLinkOrId": "Link lub ID playlisty YouTube"
 }

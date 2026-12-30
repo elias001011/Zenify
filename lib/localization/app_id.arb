@@ -37,9 +37,11 @@
   "backedupSuccess": "Data berhasil dicadangkan",
   "backupError": "Terjadi kesalahan saat mencadangkan data",
   "backupUserData": "Cadangkan data pengguna",
+  "becomeSponsor": "Menjadi sponsor",
   "cacheMsg": "Cache dihapus",
   "cancel": "Batal",
   "cancellingDownload": "Membatalkan pengunduhan...",
+  "checkForUpdates": "Periksa pembaruan?",
   "chooseBackupDir": "Pilih folder pencadangan",
   "chooseBackupFiles": "Pilih berkas cadangan",
   "chooseCsvFile": "Choose CSV file",
@@ -76,6 +78,7 @@
   "download": "Unduh",
   "downloadAppUpdate": "Unduh pembaruan aplikasi",
   "downloadCancelled": "Unduhan dibatalkan",
+  "downloadFailed": "Unduhan gagal",
   "downloadPlaylist": "Unduh daftar putar",
   "downloadsDeleted": "Unduhan berhasil dihapus",
   "dynamicColor": "Warna aksen dinamis (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "Sunting folder",
   "editPlaylist": "Sunting daftar putar",
   "emptyFolderMsg": "Folder ini kosong. Tambahkan daftar putar untuk mengatur musik Anda.",
+  "enableUpdateChecksDescription": "Apakah Anda ingin Zenify memeriksa pembaruan secara otomatis dari rilis GitHub? Anda selalu dapat memeriksa pembaruan secara manual dari pengaturan",
   "endOfSong": "Akhir lagu",
   "enterFolderName": "Silakan masukkan nama folder",
   "enterPlaylistName": "Please enter a playlist name",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Ya",
   "youtubePlaylistLinkOrId": "Tautan atau ID daftar putar YouTube"
 }

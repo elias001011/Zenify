@@ -37,9 +37,11 @@
   "backedupSuccess": "הנתונים גובו בהצלחה",
   "backupError": "אירעה שגיאה בעת גיבוי הנתונים",
   "backupUserData": "גבה נתוני משתמש",
+  "becomeSponsor": "הפוך לתומך",
   "cacheMsg": "המטמון נוקה",
   "cancel": "ביטול",
   "cancellingDownload": "מבטל הורדה...",
+  "checkForUpdates": "לבדוק עדכונים?",
   "chooseBackupDir": "בחר תיקיית גיבוי",
   "chooseBackupFiles": "בחר קבצים לגיבוי",
   "chooseCsvFile": "Choose CSV file",
@@ -76,6 +78,7 @@
   "download": "הורד",
   "downloadAppUpdate": "הורד עדכון אפליקציה",
   "downloadCancelled": "ההורדה בוטלה",
+  "downloadFailed": "ההורדה נכשלה",
   "downloadPlaylist": "הורד פלייליסט",
   "downloadsDeleted": "ההורדות נמחקו בהצלחה",
   "dynamicColor": "צבע הדגשה דינמי (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "ערוך תיקייה",
   "editPlaylist": "ערוך פלייליסט",
   "emptyFolderMsg": "תיקייה זו ריקה. הוסף פלייליסטים כדי לארגן את המוזיקה שלך.",
+  "enableUpdateChecksDescription": "האם תרצה ש-Zenify תבדוק עדכונים אוטומטית מגרסאות GitHub? תמיד ניתן לבדוק עדכונים באופן ידני דרך ההגדרות.",
   "endOfSong": "סוף השיר",
   "enterFolderName": "הזן שם תיקייה",
   "enterPlaylistName": "Please enter a playlist name",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "כן",
   "youtubePlaylistLinkOrId": "קישור או מזהה של פלייליסט YouTube"
 }

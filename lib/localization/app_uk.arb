@@ -37,9 +37,11 @@
   "backedupSuccess": "Резервування даних успішно створено",
   "backupError": "Під час резервування даних сталася помилка",
   "backupUserData": "Резервне копіювання власних даних",
+  "becomeSponsor": "Стати спонсором",
   "cacheMsg": "Кеш очищено",
   "cancel": "Скасувати",
   "cancellingDownload": "Скасування завантаження...",
+  "checkForUpdates": "Перевірити наявність оновлень?",
   "chooseBackupDir": "Виберіть теку резервного копіювання",
   "chooseBackupFiles": "Виберіть файли резервної копії",
   "chooseCsvFile": "Вибрати CSV файл",
@@ -76,6 +78,7 @@
   "download": "Завантажити",
   "downloadAppUpdate": "Завантажити оновлення програми",
   "downloadCancelled": "Завантаження скасовано",
+  "downloadFailed": "Завантаження не вдалося",
   "downloadPlaylist": "Завантажити плейлист",
   "downloadsDeleted": "Завантаження успішно видалені",
   "dynamicColor": "Динамічний колір акценту (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "Редагувати теку",
   "editPlaylist": "Редагувати плейлист",
   "emptyFolderMsg": "Ця тека порожня. Додайте плейлисти, щоб упорядкувати свою музику.",
+  "enableUpdateChecksDescription": "Бажаєте, щоб Zenify автоматично перевіряв наявність оновлень для релізів з GitHub? Ви завжди можете перевірити наявність оновлень вручну в налаштуваннях",
   "endOfSong": "Кінець пісні",
   "enterFolderName": "Будь ласка, введіть ім'я теки",
   "enterPlaylistName": "Будь ласка, введіть ім'я плейлиста",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Видалити з цього списку",
+  "removeLocalFileQuestion": "Видалити цей файл із застосунку? Оригінальний файл на вашому пристрої не видаляється.",
   "yes": "Так",
   "youtubePlaylistLinkOrId": "YouTube URL або ID плейлиста"
 }

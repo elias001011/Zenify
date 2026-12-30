@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:musify/services/media_artwork.dart';
+import 'package:musify/services/desktop_media_artwork.dart';
 import 'package:musify/services/notification_audio_handler.dart';
 
 void main() {

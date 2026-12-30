@@ -37,9 +37,11 @@
   "backedupSuccess": "Επιτυχής δημιουργία αντιγράφου ασφαλείας",
   "backupError": "Σφάλμα κατά τη δημιουργία αντιγράφου ασφαλείας δεδομένων",
   "backupUserData": "Δημιουργία αντιγράφων ασφαλείας δεδομένων χρήστη",
+  "becomeSponsor": "Γίνετε χορηγός",
   "cacheMsg": "Έγινε εκκαθάριση της βραχύχρονης μνήμης",
   "cancel": "Ακύρωση",
   "cancellingDownload": "Cancelling download...",
+  "checkForUpdates": "Έλεγχος για ενημερώσεις;",
   "chooseBackupDir": "Επιλογή καταλόγου αντιγράφων ασφαλείας",
   "chooseBackupFiles": "Επιλογή αρχείων για αντίγραφα ασφαλείας",
   "chooseCsvFile": "Choose CSV file",
@@ -76,6 +78,7 @@
   "download": "Λήψη",
   "downloadAppUpdate": "Λήψη ενημέρωσης εφαρμογής",
   "downloadCancelled": "Η λήψη ακυρώθηκε",
+  "downloadFailed": "Αποτυχία λήψης",
   "downloadPlaylist": "Λήψη λίστας αναπαραγωγής",
   "downloadsDeleted": "Downloads deleted successfully",
   "dynamicColor": "Δυναμικό χρώμα έμφασης (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "Edit folder",
   "editPlaylist": "Επεξεργασία λίστας αναπαραγωγής",
   "emptyFolderMsg": "Αυτός ο φάκελος είναι κενός. Προσθέστε λίστες αναπαραγωγής για να οργανώσετε τη μουσική σας.",
+  "enableUpdateChecksDescription": "Θα θέλατε το Zenify να ελέγχει για ενημερώσεις αυτόματα από τις εκδόσεις του GitHub? Μπορείτε πάντα να ελέγξετε για ενημερώσεις χειροκίνητα από τις ρυθμίσεις",
   "endOfSong": "Τέλος τραγουδιού",
   "enterFolderName": "Παρακαλώ εισάγετε ένα όνομα φακέλου",
   "enterPlaylistName": "Please enter a playlist name",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Ναι",
   "youtubePlaylistLinkOrId": "YouTube playlist link or ID "
 }

@@ -30,6 +30,7 @@ import 'package:musify/main.dart' show audioHandler, logger;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/lan_multicast_lock.dart';
 import 'package:musify/services/local_files_service.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart'
     show offlineMode, remoteControlEnabled, repeatNotifier;
 import 'package:musify/services/zenify_connect_cast_session.dart';

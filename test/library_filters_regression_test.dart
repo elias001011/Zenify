@@ -6,6 +6,7 @@ import 'package:musify/screens/library_page.dart';
 import 'package:musify/screens/user_songs_page.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/music_list_surface.dart';

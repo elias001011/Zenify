@@ -19,7 +19,74 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:just_audio/just_audio.dart';
+import 'package:musify/services/local_files_service.dart';
+import 'package:musify/services/proxy_manager.dart';
+
+List<Map<String, int>> _mergeSkipSegments(List<Map<String, int>> segments) {
+  final sorted = [...segments]
+    ..sort((a, b) => a['start']!.compareTo(b['start']!));
+  final merged = <Map<String, int>>[];
+  for (final segment in sorted) {
+    if (segment['end']! <= segment['start']!) continue;
+    if (merged.isNotEmpty && segment['start']! <= merged.last['end']!) {
+      merged.last['end'] = merged.last['end']! > segment['end']!
+          ? merged.last['end']!
+          : segment['end']!;
+    } else {
+      merged.add({...segment});
+    }
+  }
+  return merged;
+}
+
+/// Fetches segments, throwing if the request fails.
+Future<List<Map<String, int>>> fetchSponsorBlockSegments(
+  String id, {
+  int timeoutSeconds = 10,
+}) async {
+  // A local file's id is never sent out, so it has no segments to fetch.
+  if (isLocalSongId(id)) return [];
+  final res = await ProxyManager().getProxiedResponse(
+    Uri(
+      scheme: 'https',
+      host: 'sponsor.ajay.app',
+      path: '/api/skipSegments',
+      queryParameters: {
+        'videoID': id,
+        'category': [
+          'sponsor',
+          'selfpromo',
+          'interaction',
+          'intro',
+          'outro',
+          'music_offtopic',
+        ],
+        'actionType': 'skip',
+      },
+    ),
+    timeoutSeconds: timeoutSeconds,
+  );
+  // 404 is how the API answers "this video has no segments", so it is a real
+  // empty result and safe to remember. Any other non-200 is a failure, and
+  // throwing keeps it from being stored as a confirmed "no segments".
+  if (res.statusCode == 404 || res.body == 'Not Found') return [];
+  if (res.statusCode != 200) {
+    throw HttpException('SponsorBlock responded ${res.statusCode} for $id');
+  }
+
+  final data = jsonDecode(res.body) as List;
+  return _mergeSkipSegments([
+    for (final obj in data)
+      {
+        'start': (obj['segment'].first as num).floor(),
+        'end': (obj['segment'].last as num).ceil(),
+      },
+  ]);
+}
 
 List<Map<String, int>> normalizeSponsorBlockSegments(
   List<Map<String, int>> segments,

@@ -5,7 +5,8 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/services/audio_service_android_auto.dart';
 import 'package:musify/services/common_services.dart'
-    show userLikedSongsList, userOfflineSongs, userRecentlyPlayed;
+    show userLikedSongsList, userRecentlyPlayed;
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart'
     show languageSetting, offlineMode;
 

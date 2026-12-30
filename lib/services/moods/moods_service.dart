@@ -35,6 +35,7 @@ import 'package:musify/services/listening_stats_service.dart';
 import 'package:musify/services/moods/mix_engine.dart';
 import 'package:musify/services/moods/moods_worker.dart';
 import 'package:musify/services/moods/taste.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/formatter.dart';

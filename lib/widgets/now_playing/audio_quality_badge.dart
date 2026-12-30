@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart';
 
 typedef _AudioQualityInfo = ({int bitrateKbps, String codec});

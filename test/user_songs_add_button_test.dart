@@ -7,6 +7,7 @@ import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/screens/user_songs_page.dart';
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/widgets/playlist_page/add_to_playlist_button.dart';
 

@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
-import 'package:musify/services/common_services.dart';
 import 'package:musify/services/download_manager.dart';
 import 'package:musify/services/downloads_location_service.dart';
 import 'package:musify/services/io_service.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 
 void main() {

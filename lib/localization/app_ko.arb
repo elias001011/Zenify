@@ -37,9 +37,11 @@
   "backedupSuccess": "데이터가 성공적으로 백업되었음",
   "backupError": "데이터 백업 중 오류가 발생하였음",
   "backupUserData": "사용자 데이터 백업",
+  "becomeSponsor": "후원하기",
   "cacheMsg": "캐시가 성공적으로 지워졌음",
   "cancel": "취소",
   "cancellingDownload": "Cancelling download...",
+  "checkForUpdates": "업데이트를 확인할까요?",
   "chooseBackupDir": "백업 디렉토리 선택",
   "chooseBackupFiles": "백업 파일 선택",
   "chooseCsvFile": "Choose CSV file",
@@ -76,6 +78,7 @@
   "download": "다운로드",
   "downloadAppUpdate": "앱 업데이트 다운로드",
   "downloadCancelled": "다운로드 취소됨",
+  "downloadFailed": "다운로드 실패함",
   "downloadPlaylist": "재생목록 다운로드",
   "downloadsDeleted": "다운로드된 항목이 성공적으로 삭제됨",
   "dynamicColor": "동적 강조색 (안드로이드 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "폴더 편집",
   "editPlaylist": "재생목록 수정",
   "emptyFolderMsg": "이 폴더는 비어 있어요. 재생목록을 추가하여 음악을 정리하세요.",
+  "enableUpdateChecksDescription": "Zenify가 알아서 Github Release에서 업데이트를 확인하게 할까요? 또는 언제든지 설정에서 직접 업데이트를 확인하실 수 있습니다",
   "endOfSong": "곡 끝",
   "enterFolderName": "폴더 이름을 입력하세요",
   "enterPlaylistName": "Please enter a playlist name",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Yes",
   "youtubePlaylistLinkOrId": "유튜브 재생목록 링크 또는 ID "
 }

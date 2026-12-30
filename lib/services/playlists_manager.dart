@@ -270,46 +270,6 @@ Future<String> createCustomPlaylist(
   return newPlaylistId;
 }
 
-/// Updates a custom playlist without replacing its current song order.
-Map? updateCustomPlaylist(Map updatedPlaylist) {
-  final playlistId = updatedPlaylist['ytid']?.toString();
-  if (playlistId == null || playlistId.isEmpty || playlistId == 'null') {
-    return null;
-  }
-
-  final found = _findCustomPlaylist(playlistId);
-  if (found == null) {
-    logger.log('Custom playlist not found for ytid: $playlistId');
-    return null;
-  }
-
-  final updated = {...updatedPlaylist, 'list': found.playlist['list']};
-  if (found.folderIndex != null) {
-    final folders = List<Map>.from(userPlaylistFolders.value);
-    for (var i = 0; i < folders.length; i++) {
-      final playlists = List<dynamic>.from(
-        folders[i]['playlists'] as List? ?? [],
-      );
-      final index = playlists.indexWhere((p) => identical(p, found.playlist));
-      if (index == -1) continue;
-      playlists[index] = updated;
-      folders[i] = {...folders[i], 'playlists': playlists};
-      break;
-    }
-    userPlaylistFolders.value = folders;
-    unawaited(addOrUpdateData<List>('user', 'playlistFolders', folders));
-  } else {
-    final playlists = List<Map>.from(userCustomPlaylists.value);
-    final index = playlists.indexWhere((p) => identical(p, found.playlist));
-    playlists[index] = updated;
-    userCustomPlaylists.value = playlists;
-    unawaited(addOrUpdateData<List>('user', 'customPlaylists', playlists));
-  }
-
-  unawaited(syncOfflinePlaylistMetadata(updated));
-  return updated;
-}
-
 String addSongInCustomPlaylist(
   BuildContext context,
   String playlistId,

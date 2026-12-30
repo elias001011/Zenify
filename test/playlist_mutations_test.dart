@@ -12,6 +12,7 @@ import 'package:musify/screens/playlist_page.dart';
 import 'package:musify/screens/user_songs_page.dart';
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';
@@ -176,15 +177,12 @@ void main() {
     ];
     addTearDown(() => offlinePlaylistService.offlinePlaylists.value = []);
 
-    final updated = updateCustomPlaylist({
-      'ytid': 'mix',
+    final saved = await updateCustomPlaylistMetadata('mix', {
       'title': 'New',
       'image': 'artwork',
-      'source': 'user-created',
-      'list': songs.reversed.toList(),
     });
 
-    expect(updated!['list'], songs);
+    expect(saved, isTrue);
     expect(userCustomPlaylists.value.single['list'], songs);
     expect(
       offlinePlaylistService.offlinePlaylists.value.single['title'],
@@ -216,15 +214,7 @@ void main() {
     };
     userPlaylistFolders.value = [original];
 
-    expect(
-      updateCustomPlaylist({
-        'ytid': 'mix',
-        'title': 'New',
-        'source': 'user-created',
-        'list': [],
-      }),
-      isNotNull,
-    );
+    expect(await updateCustomPlaylistMetadata('mix', {'title': 'New'}), isTrue);
 
     final playlists = userPlaylistFolders.value.single['playlists'] as List;
     expect(playlists.first, 'invalid');
@@ -238,13 +228,16 @@ void main() {
     expect(stored.single['playlists'][1]['title'], 'New');
   });
 
-  test('editing a missing playlist leaves the library unchanged', () {
+  test('editing a missing playlist leaves the library unchanged', () async {
     final folders = [
       {'id': 'folder', 'playlists': <Map>[]},
     ];
     userPlaylistFolders.value = folders;
 
-    expect(updateCustomPlaylist({'ytid': 'missing'}), isNull);
+    expect(
+      await updateCustomPlaylistMetadata('missing', {'title': 'New'}),
+      isFalse,
+    );
     expect(userCustomPlaylists.value, isEmpty);
     expect(userPlaylistFolders.value, same(folders));
   });

@@ -35,6 +35,7 @@ import 'package:musify/services/data_manager.dart';
 import 'package:musify/services/library_search.dart';
 import 'package:musify/services/moods/moods_service.dart' show MoodsService;
 import 'package:musify/services/moods/search_intent.dart';
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/router_service.dart';
 import 'package:musify/services/settings_manager.dart';

@@ -23,6 +23,7 @@ import 'package:musify/services/common_services.dart';
 import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/moods/moods_service.dart' show moodsService;
 import 'package:musify/services/moods/taste.dart' show foldAccents;
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/playlists_manager.dart';
 import 'package:musify/services/settings_manager.dart';

@@ -113,7 +113,7 @@ class _InitialData extends InitialData {
   // One malformed item must not take the whole search down with it.
   SearchResult? _parseContentGuarded(dynamic content) {
     try {
-      return _parseContent(jsonMapOrNull(content));
+      return _parseContent(content as JsonMap?);
     } catch (e) {
       _logger.warning('Skipping unparsable search item: $e');
       return null;

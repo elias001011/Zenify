@@ -37,9 +37,11 @@
   "backedupSuccess": "Data har säkerhetskopierats",
   "backupError": "Fel uppstod när data säkerhetskopierades",
   "backupUserData": "Säkerhetskopiera användardata",
+  "becomeSponsor": "Bli sponsor",
   "cacheMsg": "Cacheminnet har rensats",
   "cancel": "Avbryt",
   "cancellingDownload": "Avbryter nedladdningen...",
+  "checkForUpdates": "Kolla efter uppdateringar?",
   "chooseBackupDir": "Välj mapp för säkerhetskopia",
   "chooseBackupFiles": "Välj filer för säkerhetskopiering",
   "chooseCsvFile": "Välj CSV-fil",
@@ -76,6 +78,7 @@
   "download": "Ladda ner",
   "downloadAppUpdate": "Ladda ner app uppdatering",
   "downloadCancelled": "Nerladdningen avbruten",
+  "downloadFailed": "Nerladdningen misslyckades",
   "downloadPlaylist": "Ladda ner spellista",
   "downloadsDeleted": "Nedladdningar har raderats",
   "dynamicColor": "Dynamisk accentfärg (Android 12+)",
@@ -83,6 +86,7 @@
   "editFolder": "Redigera mapp",
   "editPlaylist": "Redigera spellista",
   "emptyFolderMsg": "Denna mapp är tom. Lägg till spellistor för att organisera din musik.",
+  "enableUpdateChecksDescription": "Vill du att Zenify ska söka efter uppdateringar automatiskt från GitHub-utgåvor? Du kan alltid söka efter uppdateringar manuellt från inställningarna",
   "endOfSong": "Låtens slut",
   "enterFolderName": "Ange ett mappnamn",
   "enterPlaylistName": "Vänligen ange ett spellista namn",
@@ -531,6 +535,7 @@
     }
   },
   "removeLocalFile": "Remove from this list",
+  "removeLocalFileQuestion": "Remove this file from the app? The original file on your device is not deleted.",
   "yes": "Yes",
   "youtubePlaylistLinkOrId": "Länk eller ID för YouTube-spellista"
 }

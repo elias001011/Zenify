@@ -11,7 +11,8 @@ import 'package:musify/main.dart' show audioHandler;
 import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/cast_manager.dart';
 import 'package:musify/services/common_services.dart'
-    show manifestOf, muxedManifestOf, userOfflineSongs;
+    show manifestOf, muxedManifestOf;
+import 'package:musify/services/offline_downloads_service.dart';
 import 'package:musify/services/settings_manager.dart'
     show offlineMode, remoteControlEnabled, sponsorBlockSupport;
 import 'package:musify/services/zenify_connect_service.dart'
