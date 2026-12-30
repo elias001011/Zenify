@@ -5437,6 +5437,21 @@ class MusifyAudioHandler extends BaseAudioHandler implements AndroidAutoHost {
       return;
     }
     if (!completionAdvance && !_playsRadio) {
+      if (_currentLoadingIndex >= 0 && !_advancingByItself) {
+        // Replay while another song loads is for the song still in
+        // the player: it replaces the pending load instead of
+        // adopting it and landing on the loading song.
+        final sourceTag = audioPlayer.sequenceState.currentSource?.tag;
+        final sourceIndex = sourceTag is MediaItem
+            ? _queueIndexOfEntry(sourceTag.extras?['queueEntryId']?.toString())
+            : -1;
+        if (sourceIndex != -1 && sourceIndex != _currentLoadingIndex) {
+          _resumeEntryId = null;
+          _resumePosition = null;
+          await _playFromQueue(sourceIndex, playWhenReady: playWhenReady);
+          return;
+        }
+      }
       if (_completionEventPending && _currentLoadingIndex >= 0) {
         final endedIndex = _queueIndexOfEntry(_completionEndedEntryId);
         if (endedIndex != -1 && endedIndex != _currentLoadingIndex) {
