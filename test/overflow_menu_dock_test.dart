@@ -1,13 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:musify/utilities/flutter_toast.dart' show ToastInset;
 import 'package:musify/widgets/overflow_menu_button.dart';
 
-/// The song menu over the floating dock: it opens on the root navigator, so
-/// nothing in the route knows the dock is there unless the button stops the
-/// menu above it. 390 wide, like the phone in the report; the dock (mini
+/// The song menu over the floating dock: it opens in the tab's own
+/// navigator, whose MediaQuery bottom padding carries the dock (the shell
+/// adds margin * 2 + dock height), so the stock menu fits itself above
+/// the dock. 390 wide, like the phone in the report; the dock (mini
 /// player + navigation) stands 128 tall with a 12 margin, so its top is at
-/// 844 - 140 = 704.
+/// 844 - 140 = 704 and the tab padding is 152.
 void main() {
   const dockTop = 704.0;
 
@@ -20,11 +20,16 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    ToastInset.bottom = 140;
-    addTearDown(() => ToastInset.bottom = 0);
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(padding: media.padding.copyWith(bottom: 152)),
+            child: child!,
+          );
+        },
         home: Scaffold(
           body: Stack(
             children: [
@@ -103,6 +108,59 @@ void main() {
       tester.getRect(find.byType(Scrollable).last).bottom + 8,
       lessThanOrEqualTo(dockTop - 12),
     );
+  });
+
+  testWidgets('the menu grows out of its button, then slides up', (
+    tester,
+  ) async {
+    // Mid-animation the first item still sits at the button, as in Musify;
+    // only as the menu grows does the route fit it above the dock. The
+    // manual position that pre-shifted the top grew it detached instead.
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(padding: media.padding.copyWith(bottom: 152)),
+            child: child!,
+          );
+        },
+        home: Scaffold(
+          body: Stack(
+            children: [
+              Positioned(
+                top: 430,
+                right: 12,
+                child: OverflowMenuButton<String>(
+                  onSelected: (_) {},
+                  itemBuilder: (_) => [
+                    for (var i = 0; i < 10; i++)
+                      PopupMenuItem(value: 'item$i', child: Text('Item $i')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(OverflowMenuButton<String>));
+    await tester.pump(const Duration(milliseconds: 100));
+    final midTop = tester
+        .getRect(
+          find.ancestor(
+            of: find.text('Item 0'),
+            matching: find.byType(PopupMenuItem<String>),
+          ),
+        )
+        .top;
+    expect(midTop, closeTo(430 + 8, 2));
+    await tester.pumpAndSettle();
+    expect(menuBottom(tester, 10), lessThanOrEqualTo(dockTop - 12));
   });
 
   testWidgets('choosing an item still reports it', (tester) async {

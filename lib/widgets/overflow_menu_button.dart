@@ -19,13 +19,8 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
-import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:musify/utilities/flutter_toast.dart' show ToastInset;
-import 'package:musify/widgets/floating_surface.dart';
 
 class OverflowMenuButton<T> extends StatelessWidget {
   const OverflowMenuButton({
@@ -50,75 +45,20 @@ class OverflowMenuButton<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return IconButton(
+    // No root navigator: the tab's own route carries the dock in its
+    // MediaQuery bottom padding, so the stock menu fits itself above the
+    // dock and grows out of the button, as in Musify. On the root
+    // navigator it only saw the safe area and ran over the dock.
+    return PopupMenuButton<T>(
+      borderRadius: borderRadius ?? BorderRadius.circular(12),
       padding: EdgeInsets.zero,
-      tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-      onPressed: () => unawaited(_show(context)),
+      onSelected: onSelected,
+      itemBuilder: itemBuilder,
       icon: Icon(
         icon ?? FluentIcons.more_vertical_24_regular,
         size: iconSize,
         color: color ?? colorScheme.onSurfaceVariant,
       ),
     );
-  }
-
-  Future<void> _show(BuildContext context) async {
-    final items = itemBuilder(context);
-    if (items.isEmpty) return;
-    final button = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(
-              context,
-              rootNavigator: true,
-            ).overlay!.context.findRenderObject()!
-            as RenderBox;
-    // Over the island, which floats above the pages, but stopping above
-    // the dock: on the root navigator the route only sees the safe area,
-    // so a long menu ran over the dock. The shell keeps the dock's top in
-    // ToastInset.bottom, the same inset the toasts clear.
-    final menuHeight =
-        items.fold<double>(0, (sum, item) => sum + item.height) + 16;
-    final value = await showMenu<T>(
-      context: context,
-      useRootNavigator: true,
-      items: items,
-      // The width bounds are the menu's own defaults, which passing any
-      // constraints replaces; the height caps a menu taller than the space
-      // above the dock to scrolling there.
-      constraints: BoxConstraints(
-        minWidth: 112,
-        maxWidth: 280,
-        maxHeight: math.max(
-          0,
-          overlay.size.height -
-              MediaQuery.viewPaddingOf(context).top -
-              ToastInset.bottom -
-              FloatingSurface.edgeMargin -
-              16,
-        ),
-      ),
-      positionBuilder: (routeContext, constraints) {
-        final rect = Rect.fromPoints(
-          button.localToGlobal(Offset.zero, ancestor: overlay),
-          button.localToGlobal(
-            button.size.bottomRight(Offset.zero),
-            ancestor: overlay,
-          ),
-        );
-        final bottomLimit =
-            constraints.maxHeight -
-            ToastInset.bottom -
-            FloatingSurface.edgeMargin;
-        final top = math.min(
-          rect.top,
-          math.max<double>(8, bottomLimit - menuHeight),
-        );
-        return RelativeRect.fromRect(
-          Rect.fromLTWH(rect.left, top, rect.width, rect.height),
-          Offset.zero & constraints.biggest,
-        );
-      },
-    );
-    if (value != null && context.mounted) onSelected(value);
   }
 }
