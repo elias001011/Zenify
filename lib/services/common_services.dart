@@ -63,20 +63,31 @@ ValueNotifier<List<String>> userLikedRadioStations =
 ValueNotifier<List> userRecentlyPlayed = ValueNotifier<List>(
   Hive.box('user').get('recentlyPlayedSongs', defaultValue: []),
 );
+
 ValueNotifier<List> userOfflineSongs = ValueNotifier<List>(
   Hive.box('userNoBackup').get('offlineSongs', defaultValue: []),
 );
 
 /// The ids of the songs in [source], rebuilt on read once the list has been
 /// replaced. Not a listener: one added earlier would still read the old ids.
-Set<String> Function() _createSongIdCache(ValueNotifier<List> source) {
+Set<String> Function() createSongIdCache(
+  ValueNotifier<List> source, {
+  bool requireStringId = false,
+}) {
   List? cachedList;
   var ids = <String>{};
 
   return () {
     if (!identical(cachedList, source.value)) {
       cachedList = source.value;
-      ids = _songIds(source.value);
+      ids = requireStringId
+          ? source.value
+                .whereType<Map>()
+                .map((song) => song['ytid'])
+                .whereType<String>()
+                .where((id) => id.isNotEmpty)
+                .toSet()
+          : _songIds(source.value);
     }
     return ids;
   };
@@ -85,8 +96,13 @@ Set<String> Function() _createSongIdCache(ValueNotifier<List> source) {
 Set<String> _songIds(Iterable songs) =>
     songs.whereType<Map>().map(songYtid).whereType<String>().toSet();
 
-final _cachedLikedSongIds = _createSongIdCache(userLikedSongsList);
-final _cachedOfflineSongIds = _createSongIdCache(userOfflineSongs);
+final _cachedLikedSongIds = createSongIdCache(userLikedSongsList);
+// Offline ids are only the stored strings: a numeric id never matches the
+// string form of a download, nor the other way round.
+final _cachedOfflineSongIds = createSongIdCache(
+  userOfflineSongs,
+  requireStringId: true,
+);
 
 final _offlineArtworkPaths = <String, String>{};
 List? _offlineArtworkIndexedFrom;
@@ -100,14 +116,14 @@ String? offlineArtworkPath(Object? ytid) {
     _offlineArtworkIndexedFrom = songs;
     _offlineArtworkPaths.clear();
     for (final song in songs.whereType<Map>()) {
-      final id = songYtid(song);
+      final id = song['ytid'];
       final path = song['artworkPath'];
-      if (id != null && path is String && path.isNotEmpty) {
+      if (id is String && id.isNotEmpty && path is String && path.isNotEmpty) {
         _offlineArtworkPaths[id] = path;
       }
     }
   }
-  return _offlineArtworkPaths[ytid];
+  return ytid is String ? _offlineArtworkPaths[ytid] : null;
 }
 
 var _songLikeUpdateToken = 0;
@@ -517,7 +533,7 @@ Future<void> updateSongLikeStatus(
       return;
     }
 
-    final updatedLikedSongs = _deduplicateLikedSongs(userLikedSongsList.value);
+    final updatedLikedSongs = deduplicateByYtid(userLikedSongsList.value);
 
     if (add) {
       if (songToAdd != null &&
@@ -532,7 +548,7 @@ Future<void> updateSongLikeStatus(
       );
     }
 
-    if (_likedSongIdsAreEqual(userLikedSongsList.value, updatedLikedSongs)) {
+    if (sameYtidSequence(userLikedSongsList.value, updatedLikedSongs)) {
       return;
     }
 
@@ -564,49 +580,6 @@ Future<Map?> _resolveSongForLikedStatus(String songId, Map? songData) async {
   if (cachedSong != null) return Map<String, dynamic>.from(cachedSong);
 
   return getSongDetails(userLikedSongsList.value.length, songId);
-}
-
-List _deduplicateLikedSongs(Iterable<dynamic> likedSongs) {
-  final seenSongIds = <String>{};
-  final deduplicatedSongs = [];
-
-  for (final song in likedSongs) {
-    if (song is! Map) {
-      deduplicatedSongs.add(song);
-      continue;
-    }
-
-    final songId = song['ytid']?.toString();
-    if (songId == null || songId.isEmpty) {
-      deduplicatedSongs.add(song);
-      continue;
-    }
-
-    if (seenSongIds.add(songId)) {
-      deduplicatedSongs.add(song);
-    }
-  }
-
-  return deduplicatedSongs;
-}
-
-bool _likedSongIdsAreEqual(List previous, List updated) {
-  if (previous.length != updated.length) return false;
-
-  for (var i = 0; i < previous.length; i++) {
-    final previousSong = previous[i];
-    final updatedSong = updated[i];
-    if (previousSong is! Map || updatedSong is! Map) {
-      if (previousSong != updatedSong) return false;
-      continue;
-    }
-
-    if (previousSong['ytid']?.toString() != updatedSong['ytid']?.toString()) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 Future<void> renameSongInLikedSongs(
@@ -682,19 +655,24 @@ Future<void> removeRadioStationFromLiked(String radioStationId) async {
 }
 
 bool isSongAlreadyOffline(songIdToCheck) {
-  final songId = songIdToCheck?.toString();
-  return songId != null && _cachedOfflineSongIds().contains(songId);
+  return songIdToCheck is String &&
+      _cachedOfflineSongIds().contains(songIdToCheck);
 }
 
 bool isPlaylistFullyOffline(List songs) {
   if (songs.isEmpty) return false;
   final offlineIds = _cachedOfflineSongIds();
-  return songs.every((s) => offlineIds.contains(songYtid(s)));
+  return songs.every((song) {
+    if (song is! Map) return false;
+    final id = song['ytid'];
+    return id is String && offlineIds.contains(id);
+  });
 }
 
 Map<String, dynamic> getOfflineSongByYtid(String ytid) {
+  if (ytid.isEmpty) return <String, dynamic>{};
   try {
-    final song = userOfflineSongs.value.firstWhere(
+    final song = userOfflineSongs.value.whereType<Map>().firstWhere(
       (s) => s['ytid'] == ytid,
       orElse: () => <String, dynamic>{},
     );
@@ -1297,9 +1275,9 @@ Future<bool> makeSongOffline(
   bool fromPlaylist = false,
   bool Function()? cancelled,
 }) async {
-  final ytid = song is Map ? songYtid(song) : null;
-  if (ytid == null) {
-    logger.log('makeSongOffline: song["ytid"] is null or empty');
+  final ytid = song is Map ? song['ytid'] : null;
+  if (ytid is! String || ytid.isEmpty) {
+    logger.log('makeSongOffline: song["ytid"] is not a non-empty string');
     return false;
   }
   // Local files are never downloaded.
@@ -1357,7 +1335,7 @@ Future<bool> _keepStoredOfflineDownload(
     final songs = userOfflineSongs.value;
     final updated = [
       for (final entry in songs)
-        if (entry['ytid'] == ytid)
+        if (entry is Map && entry['ytid'] == ytid)
           {...entry, 'playlistOnlyDownload': false}
         else
           entry,
@@ -1387,7 +1365,10 @@ Future<void> saveSongFiles(
   // so a stop from here on is one this transfer must honour, even one that
   // arrives while the folder is being created.
   final stopEpoch = DownloadManager.instance.stopEpoch;
-  final ytid = song['ytid'].toString();
+  final ytid = song['ytid'];
+  if (ytid is! String || ytid.isEmpty) {
+    throw ArgumentError('saveSongFiles: song["ytid"] is not a string id');
+  }
   bool stopped() =>
       DownloadManager.instance.stopEpoch != stopEpoch ||
       DownloadManager.instance.isCancelled(ytid);
@@ -1475,7 +1456,7 @@ Future<void> saveSongFiles(
   }
 
   final updated = List.of(userOfflineSongs.value);
-  final index = updated.indexWhere((s) => s['ytid'] == ytid);
+  final index = updated.indexWhere((s) => s is Map && s['ytid'] == ytid);
   offlineSong['playlistOnlyDownload'] =
       fromPlaylist && (index == -1 || isPlaylistOnlyDownload(updated[index]));
   index == -1 ? updated.add(offlineSong) : updated[index] = offlineSong;
@@ -1583,7 +1564,7 @@ Future<void> removeUnneededPlaylistDownloads(
   // Update the offline registry once before removing files from disk.
   try {
     final updatedList = List<dynamic>.from(userOfflineSongs.value)
-      ..removeWhere((song) => toRemove.contains(song['ytid']?.toString()));
+      ..removeWhere((song) => song is Map && toRemove.contains(song['ytid']));
     userOfflineSongs.value = updatedList;
     await addOrUpdateData<List>('userNoBackup', 'offlineSongs', updatedList);
   } catch (e, st) {
@@ -1615,8 +1596,7 @@ Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
   try {
     final stored = {
       for (final song in userOfflineSongs.value.whereType<Map>())
-        if (song['ytid']?.toString() case final id? when wanted.contains(id))
-          id,
+        if (song['ytid'] case final String id when wanted.contains(id)) id,
     };
 
     // The paths come from the entries, so they are read before they go. An
@@ -1648,7 +1628,7 @@ Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
     // between leaves unlisted files, not listed songs without their audio.
     try {
       userOfflineSongs.value = List.from(userOfflineSongs.value)
-        ..removeWhere((song) => wanted.contains(song['ytid']?.toString()));
+        ..removeWhere((song) => song is Map && wanted.contains(song['ytid']));
       await addOrUpdateData<List>(
         'userNoBackup',
         'offlineSongs',
@@ -1683,7 +1663,9 @@ Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
 }
 
 Future<bool> _removeSongFromOffline(dynamic songId) async =>
-    await _removeSongsFromOffline([songId.toString()]) > 0;
+    songId is String &&
+    songId.isNotEmpty &&
+    await _removeSongsFromOffline([songId]) > 0;
 
 const _sponsorCallSpacing = Duration(seconds: 1);
 Future<void> _sponsorSerialChain = Future.value();
@@ -2081,7 +2063,7 @@ const recentlyPlayedSongsLimit = 100;
 /// When [songFallback] is provided, its metadata is used to seed the history
 /// entry if the song has never been played before. This avoids a network
 /// request when registering offline songs whose metadata is already available
-/// locally (e.g. from [userOfflineSongs]).
+/// locally (e.g. from offline songs).
 Future<void> updateRecentlyPlayed(dynamic songId, {Map? songFallback}) async {
   if (isLocalSongId(songId)) return;
   try {

@@ -715,20 +715,11 @@ class SyncDocument {
   }
 
   static Map<String, dynamic> _portableMap(Map raw) {
-    const localKeys = {
-      'audioPath',
-      'artworkPath',
-      'artWorkPath',
-      'filePath',
-      'downloadPath',
-      'localPath',
-      'path',
-    };
     Object? portable(Object? value) {
       if (value is Map) {
         return <String, dynamic>{
           for (final entry in value.entries)
-            if (!localKeys.contains(entry.key))
+            if (!deviceLocalPathKeys.contains(entry.key))
               entry.key.toString(): portable(entry.value),
         };
       }

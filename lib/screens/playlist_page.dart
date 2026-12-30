@@ -19,8 +19,6 @@
  *     please visit: https://github.com/gokadzev/Musify
  */
 
-import 'dart:async';
-
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/constants/app_constants.dart';
@@ -36,7 +34,6 @@ import 'package:musify/services/song_replacement.dart';
 import 'package:musify/utilities/app_utils.dart';
 import 'package:musify/utilities/async_loader.dart';
 import 'package:musify/utilities/flutter_toast.dart';
-import 'package:musify/utilities/playlist_utils.dart';
 import 'package:musify/utilities/song_filtering.dart';
 import 'package:musify/utilities/sort_utils.dart';
 import 'package:musify/widgets/artwork_glow.dart';
@@ -63,8 +60,6 @@ import 'package:musify/widgets/sort_chips.dart';
 import 'package:musify/widgets/spinner.dart';
 import 'package:musify/widgets/zenify_playlist_save_button.dart';
 
-enum PlaylistSortType { default_, title, artist, dateAdded }
-
 class PlaylistPage extends StatefulWidget {
   const PlaylistPage({
     super.key,
@@ -89,6 +84,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// Canonical (storage) order; `_playlist['list']` is always derived from it.
   List<dynamic> _originalPlaylistList = [];
+  List<int> _sortedPlaylistIndices = [];
 
   bool _isInitializingPlaylist = true;
 
@@ -119,9 +115,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
   // Search
   final ValueNotifier<String> _searchQueryNotifier = ValueNotifier('');
 
+  /// Songs on screen for [searchQuery], in display order: the sorted list
+  /// filtered, each map the very copy shown in its row.
   List _getSourceList(String searchQuery) {
     final list = _playlist?['list'] as List? ?? [];
-    return filterSongsByQuery(list, searchQuery);
+    return [
+      for (final entry in filterSongsByQueryWithIndices(list, searchQuery))
+        entry.song,
+    ];
   }
 
   bool get _isArtistCatalogFailed =>
@@ -275,7 +276,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ValueListenableBuilder<String>(
                       valueListenable: _searchQueryNotifier,
                       builder: (context, searchQuery, _) {
-                        final sourceList = _getSourceList(searchQuery);
+                        final sourceList = _playlist['list'] as List;
+                        final filtered = filterSongsByQueryWithIndices(
+                          sourceList,
+                          searchQuery,
+                        );
                         final custom = _playlist['source'] == 'user-created';
                         final reorderable =
                             custom &&
@@ -284,10 +289,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             _sortType == PlaylistSortType.default_;
                         Widget item(BuildContext context, int index) =>
                             _buildSongListItem(
-                              sourceList[index],
+                              filtered[index].song,
                               index,
+                              filtered[index].index,
                               custom,
-                              sourceList,
+                              filtered.length,
                               reorderIndex: reorderable ? index : null,
                             );
                         return SliverPadding(
@@ -295,14 +301,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           sliver: reorderable
                               ? MusicSliverSurface(
                                   sliver: SliverReorderableList(
-                                    itemCount: sourceList.length,
+                                    itemCount: filtered.length,
                                     itemBuilder: item,
                                     onReorderItem: _reorderSongs,
                                   ),
                                 )
                               : MusicSliverSurface(
                                   sliver: SliverList.builder(
-                                    itemCount: sourceList.length,
+                                    itemCount: filtered.length,
                                     itemBuilder: item,
                                   ),
                                 ),
@@ -674,36 +680,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
-  /// Removes the copy of [song] shown at [displayIndex], not the first copy.
-  void _removeSong(Map song, int displayIndex, List sourceList) {
-    final canonical = _originalPlaylistList;
-    bool sameSong(dynamic s) => s is Map && s['ytid'] == song['ytid'];
-    final identicalIndices = [
-      for (var i = 0; i < canonical.length; i++)
-        if (identical(canonical[i], song)) i,
-    ];
-    final int canonicalIndex;
-    if (identicalIndices.length == 1) {
-      canonicalIndex = identicalIndices.single;
-    } else {
-      // The nth copy on screen is the nth copy in canonical order.
-      final byIdentity = identicalIndices.isNotEmpty;
-      final matches = byIdentity
-          ? identicalIndices
-          : [
-              for (var i = 0; i < canonical.length; i++)
-                if (sameSong(canonical[i])) i,
-            ];
-      final shown = sourceList
-          .take(displayIndex + 1)
-          .where(byIdentity ? (s) => identical(s, song) : sameSong)
-          .length;
-      canonicalIndex = shown >= 1 && shown <= matches.length
-          ? matches[shown - 1]
-          : -1;
-    }
-    if (canonicalIndex == -1) return;
-
+  /// Removes the exact copy at [canonicalIndex] in canonical order, not
+  /// the first copy: a sorted or filtered row names its own occurrence.
+  void _removeSong(Map song, int canonicalIndex) {
     // Persist in canonical order, never the sorted view order, and capture
     // the place from the stored songs the removal works on. The undo puts
     // that occurrence back even when another copy stayed; adding the song
@@ -764,6 +743,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (source is! Map) {
       _playlist = source;
       _originalPlaylistList = <dynamic>[];
+      _sortedPlaylistIndices = [];
       _selection.retainOccurrencesIn(const []);
       return;
     }
@@ -780,42 +760,35 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// Rebuilds the displayed list from the canonical list for [_sortType].
   void _applySort() {
-    if (_playlist is! Map || _playlist['list'] == null) return;
+    if (_playlist is! Map) return;
 
-    _playlist['list'] = switch (_sortType) {
-      PlaylistSortType.default_ => List<dynamic>.of(_originalPlaylistList),
-      PlaylistSortType.title => sortSongsByKey(_originalPlaylistList, 'title'),
-      PlaylistSortType.artist => sortSongsByKey(
-        _originalPlaylistList,
-        'artist',
-      ),
-      PlaylistSortType.dateAdded => sortSongsNewestFirst(_originalPlaylistList),
-    };
+    _sortedPlaylistIndices = sortPlaylistSongIndices(
+      _originalPlaylistList,
+      _sortType,
+    );
+    _playlist['list'] = [
+      for (final index in _sortedPlaylistIndices) _originalPlaylistList[index],
+    ];
   }
 
   Widget _buildSongListItem(
     Map song,
     int index,
+    int fullIndex,
     bool isRemovable,
-    List sourceList, {
+    int totalItems, {
     int? reorderIndex,
   }) {
-    final totalItems = sourceList.length;
     final borderRadius = getItemBorderRadius(index, totalItems);
     final isUserCreatedPlaylist = _playlist?['source'] == 'user-created';
     final playlistId = isUserCreatedPlaylist ? _playlist!['ytid'] : null;
     final isSearching = _searchQueryNotifier.value.isNotEmpty;
-    final fullIndex = isSearching
-        ? PlaylistUtils.findSongIndexByYtid(_playlist, song['ytid'])
-        : index;
-
-    if (isSearching && fullIndex == -1) {
-      logger.log('Warning: Song ${song['ytid']} not found in full playlist');
-    }
-
+    final canonicalIndex = _sortedPlaylistIndices[fullIndex];
     return ListenableBuilder(
+      // A playlist can hold the same song twice: the reorder key names the
+      // copy, or the two rows would share one key.
       key: reorderIndex != null
-          ? ValueKey(song['ytid'])
+          ? ValueKey('playlist_song_copy_$canonicalIndex')
           : listItemKey('playlist_song', index, song),
       listenable: _selection,
       builder: (context, _) => SongBar(
@@ -823,12 +796,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
         true,
         key: ValueKey(song['ytid']),
         onRemove: (isRemovable && !isSearching)
-            ? () => _removeSong(song, index, sourceList)
+            ? () => _removeSong(song, canonicalIndex)
             : null,
         onPlay: () {
           audioHandler.playPlaylistSong(
             playlist: _playlist,
-            songIndex: fullIndex != -1 ? fullIndex : index,
+            songIndex: fullIndex,
           );
         },
         borderRadius: borderRadius,

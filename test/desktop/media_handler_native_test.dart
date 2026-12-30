@@ -14,6 +14,7 @@ import 'package:musify/services/audio_service.dart';
 import 'package:musify/services/common_services.dart';
 import 'package:musify/services/linux_media_controls.dart';
 import 'package:musify/services/listening_stats_service.dart';
+import 'package:musify/services/playlist_download_service.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/listening_stats_utils.dart';
 import 'package:musify/utilities/platform_utils.dart';
@@ -25,6 +26,9 @@ import '../support/native_guard.dart';
 class _DelayedAudioHandler extends MusifyAudioHandler {
   String? delayedSongId;
   String? invalidSourceSongId;
+  bool interceptSponsorBlock = false;
+  int sponsorBlockLookups = 0;
+  Future<AudioSource?>? sponsorBlockResponse;
   final sourceRequested = Completer<void>();
   final releaseSource = Completer<void>();
 
@@ -41,6 +45,22 @@ class _DelayedAudioHandler extends MusifyAudioHandler {
       await releaseSource.future;
     }
     return super.buildAudioSource(song, songUrl, isOffline, headers: headers);
+  }
+
+  @override
+  Future<AudioSource?> checkIfSponsorBlockIsAvailable(
+    UriAudioSource audioSource,
+    String songId, {
+    Duration? songDuration,
+  }) {
+    sponsorBlockLookups++;
+    if (sponsorBlockResponse != null) return sponsorBlockResponse!;
+    if (interceptSponsorBlock) return Future.value();
+    return super.checkIfSponsorBlockIsAvailable(
+      audioSource,
+      songId,
+      songDuration: songDuration,
+    );
   }
 }
 
@@ -251,6 +271,49 @@ void main() {
         expect(errors, isEmpty);
       });
 
+      test(
+        'an auto-marked playlist plays past malformed offline entries',
+        () async {
+          final previousSongs = userOfflineSongs.value;
+          final previousPlaylists =
+              offlinePlaylistService.offlinePlaylists.value;
+          userOfflineSongs.value = [
+            42,
+            {'ytid': 'offline-song', 'audioPath': wav.path},
+          ];
+          addTearDown(() {
+            userOfflineSongs.value = previousSongs;
+            offlinePlaylistService.offlinePlaylists.value = previousPlaylists;
+          });
+
+          offlinePlaylistService.checkAndAutoMarkOffline({
+            'ytid': 'offline-playlist',
+            'title': 'Offline playlist',
+            'list': [
+              {
+                'ytid': 'offline-song',
+                'title': 'Offline song',
+                'artist': 'Native test',
+                'highResImage': '',
+                'lowResImage': '',
+                'isLive': false,
+              },
+            ],
+          });
+          final playlist = offlinePlaylistService.getOfflinePlaylist(
+            'offline-playlist',
+          );
+          expect(playlist, isNotNull);
+
+          await handler.playPlaylistSong(playlist: playlist, songIndex: 0);
+          await waitFor(
+            () =>
+                handler.mediaItem.value?.title == 'Offline song' &&
+                handler.audioPlayer.playing,
+          );
+        },
+      );
+
       test('paused Next and Previous never start playback', () async {
         final playing = <bool>[];
         final states = handler.audioPlayer.playingStream.listen(playing.add);
@@ -333,6 +396,156 @@ void main() {
         );
         expect(handler.currentQueueIndex, 1);
         expect(handler.mediaItem.value!.title, 'second');
+      });
+
+      test(
+        'current song keeps playing while the next source is prepared',
+        () async {
+          await handler.play();
+          await waitFor(() => handler.audioPlayer.playing);
+          delaySource('second');
+          final next = handler.skipToNext();
+          await handler.sourceRequested.future.timeout(
+            const Duration(seconds: 5),
+          );
+
+          final position = handler.audioPlayer.position;
+          await waitFor(() => handler.audioPlayer.position > position);
+          expect(handler.audioPlayer.playing, isTrue);
+          expect(
+            (handler.audioPlayer.sequenceState.currentSource!.tag as MediaItem)
+                .title,
+            'first',
+          );
+
+          handler.releaseSource.complete();
+          await next;
+          await waitFor(
+            () =>
+                handler.audioPlayer.playing &&
+                (handler.audioPlayer.sequenceState.currentSource!.tag
+                            as MediaItem)
+                        .title ==
+                    'second',
+          );
+        },
+      );
+
+      test('radio skips SponsorBlock lookups', () async {
+        final oldSponsorBlock = sponsorBlockSupport.value;
+        sponsorBlockSupport.value = true;
+        handler.interceptSponsorBlock = true;
+        addTearDown(() => sponsorBlockSupport.value = oldSponsorBlock);
+
+        await handler.buildAudioSource(
+          {'ytid': 'station', 'isRadio': true, 'isLive': true},
+          'https://example.com/radio',
+          false,
+        );
+        expect(handler.sponsorBlockLookups, 0);
+
+        await handler.buildAudioSource(
+          {'ytid': 'song', 'isLive': false},
+          'https://example.com/song',
+          false,
+        );
+        expect(handler.sponsorBlockLookups, 1);
+      });
+
+      test(
+        'slow SponsorBlock lookup falls back to the original source',
+        () async {
+          final oldSponsorBlock = sponsorBlockSupport.value;
+          sponsorBlockSupport.value = true;
+          final response = Completer<AudioSource?>();
+          handler.sponsorBlockResponse = response.future;
+          addTearDown(() {
+            sponsorBlockSupport.value = oldSponsorBlock;
+            if (!response.isCompleted) response.complete();
+          });
+
+          final source = await handler
+              .buildAudioSource(
+                {'ytid': 'song', 'isLive': false},
+                'https://example.com/song',
+                false,
+              )
+              .timeout(const Duration(seconds: 3));
+          expect(source, isA<UriAudioSource>());
+          expect(handler.sponsorBlockLookups, 1);
+        },
+      );
+
+      test(
+        'direct lookup keeps the current song playing until stopped',
+        () async {
+          await handler.play();
+          await waitFor(() => handler.audioPlayer.playing);
+          const id = 'pending0003';
+          final delayed = delayManifest(id);
+          final song = handler.playSong({
+            'ytid': id,
+            'title': 'Pending song',
+            'artist': 'Native test',
+            'isLive': false,
+          });
+          await delayed.started.timeout(const Duration(seconds: 5));
+
+          final position = handler.audioPlayer.position;
+          await waitFor(() => handler.audioPlayer.position > position);
+          expect(handler.audioPlayer.playing, isTrue);
+          await handler.audioPlayer.seek(const Duration(milliseconds: 19500));
+          await waitFor(
+            () =>
+                handler.audioPlayer.processingState ==
+                ProcessingState.completed,
+          );
+          expect(handler.completionAdvancePendingForTesting, isFalse);
+          expect(handler.currentQueueIndex, 0);
+          await handler.stop();
+          delayed.release();
+          expect(await song, isFalse);
+          expect(handler.audioPlayer.playing, isFalse);
+        },
+      );
+
+      test('current song keeps playing while radio is prepared', () async {
+        await handler.play();
+        await waitFor(() => handler.audioPlayer.playing);
+        delaySource('station');
+        final radio = playTestRadio();
+        await handler.sourceRequested.future.timeout(
+          const Duration(seconds: 5),
+        );
+
+        final position = handler.audioPlayer.position;
+        await waitFor(() => handler.audioPlayer.position > position);
+        expect(handler.audioPlayer.playing, isTrue);
+        await handler.pause();
+        handler.releaseSource.complete();
+        expect(await radio, isTrue);
+        expect(handler.audioPlayer.playing, isFalse);
+      });
+
+      test('end-of-song timer stops a pending direct transition', () async {
+        await handler.play();
+        await waitFor(() => handler.audioPlayer.playing);
+        await handler.setSleepTimerEndOfSong();
+        const id = 'pending0004';
+        final delayed = delayManifest(id);
+        final song = handler.playSong({
+          'ytid': id,
+          'title': 'Pending song',
+          'artist': 'Native test',
+          'isLive': false,
+        });
+        await delayed.started.timeout(const Duration(seconds: 5));
+        await handler.audioPlayer.seek(const Duration(milliseconds: 19500));
+        await waitFor(() => handler.sleepTimerExpired);
+        delayed.release();
+
+        expect(await song, isFalse);
+        expect(handler.audioPlayer.playing, isFalse);
       });
 
       test('play during an automatic advance starts the loaded song', () async {

@@ -63,11 +63,9 @@ class OfflinePlaylistService {
 
   var _unavailablePlaylists = <String>{};
 
-  Iterable<Map> get availableOfflinePlaylists =>
-      offlinePlaylists.value.whereType<Map>().where(
-        (playlist) =>
-            !_unavailablePlaylists.contains(playlist['ytid']?.toString()),
-      );
+  Iterable<Map> get availableOfflinePlaylists => offlinePlaylists.value
+      .whereType<Map>()
+      .where((playlist) => !_unavailablePlaylists.contains(playlist['ytid']));
 
   bool isPlaylistDownloaded(String playlistId) =>
       getOfflinePlaylist(playlistId) != null;
@@ -78,7 +76,7 @@ class OfflinePlaylistService {
   bool get hasUnavailablePlaylists => _unavailablePlaylists.isNotEmpty;
 
   Map? getOfflinePlaylist(String playlistId) => availableOfflinePlaylists
-      .where((playlist) => playlist['ytid']?.toString() == playlistId)
+      .where((playlist) => playlist['ytid'] == playlistId)
       .firstOrNull;
 
   /// Rechecks old flags against the registry and the files. A registered song
@@ -97,15 +95,26 @@ class OfflinePlaylistService {
     final kept = <Map>[];
     final unavailable = <String>{};
     for (final playlist in current.whereType<Map>()) {
-      final id = playlist['ytid']?.toString();
+      final id = playlist['ytid'];
       final songs = playlist['list'];
-      if (id == null || songs is! List || songs.isEmpty) continue;
-      final ids = songs.whereType<Map>().map((s) => s['ytid']?.toString());
-      if (ids.length != songs.length || !ids.every(registered.containsKey)) {
+      if (id is! String || id.isEmpty || songs is! List || songs.isEmpty) {
         continue;
       }
+      final ids = <String>[];
+      var valid = true;
+      for (final song in songs) {
+        final songId = song is Map ? song['ytid'] : null;
+        if (songId is! String ||
+            songId.isEmpty ||
+            !registered.containsKey(songId)) {
+          valid = false;
+          break;
+        }
+        ids.add(songId);
+      }
+      if (!valid) continue;
       kept.add(playlist);
-      for (final songId in ids.whereType<String>().toSet()) {
+      for (final songId in ids.toSet()) {
         final exists = files[songId] ??= await hasStoredOfflineAudio(
           songId,
           registered[songId]!,
@@ -144,17 +153,18 @@ class OfflinePlaylistService {
   Iterable<Map> get _userPlaylistSources sync* {
     yield* userCustomPlaylists.value.whereType<Map>();
     yield* userLikedPlaylists.value.whereType<Map>();
-    for (final folder in userPlaylistFolders.value.whereType<Map>()) {
-      if (folder['playlists'] case final List items) {
-        yield* items.whereType<Map>();
-      }
-    }
+    yield* _folderPlaylistSources();
     yield* playlists.whereType<Map>();
   }
 
   /// Marks [playlist] offline when all of its songs are available locally.
   void checkAndAutoMarkOffline(Map playlist) {
     if (playlist['playlistSongsIncomplete'] == true) return;
+    final list = playlist['list'];
+    if (list != null && list is! List) {
+      logger.log('Invalid song list for playlist ${playlist['ytid']}');
+      return;
+    }
     _autoMarkPlaylists([playlist]);
   }
 
@@ -189,21 +199,21 @@ class OfflinePlaylistService {
     Iterable current, {
     Set<String>? changedIds,
   }) {
-    final offlineSongIds = userOfflineSongs.value
-        .whereType<Map>()
-        .map((s) => s['ytid'])
-        .toSet();
+    final offlineSongIds = <String>{
+      for (final song in userOfflineSongs.value.whereType<Map>())
+        if (song['ytid'] case final String id when id.isNotEmpty) id,
+    };
     final alreadyOfflineIds = {
       ...activeDownloads,
       for (final p in current.whereType<Map>())
-        if (p['ytid']?.toString() case final id? when id.isNotEmpty) id,
+        if (p['ytid'] case final String id when id.isNotEmpty) id,
     };
     final added = <Map>[];
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final playlist in sources) {
       if (playlist['playlistSongsIncomplete'] == true) continue;
-      final id = playlist['ytid']?.toString();
-      if (id == null || id.isEmpty || alreadyOfflineIds.contains(id)) {
+      final id = playlist['ytid'];
+      if (id is! String || id.isEmpty || alreadyOfflineIds.contains(id)) {
         continue;
       }
       final list = playlist['list'];
@@ -212,7 +222,11 @@ class OfflinePlaylistService {
           !list.any((s) => s is Map && changedIds.contains(s['ytid']))) {
         continue;
       }
-      if (!list.every((s) => s is Map && offlineSongIds.contains(s['ytid']))) {
+      if (!list.every((s) {
+        if (s is! Map) return false;
+        final songId = s['ytid'];
+        return songId is String && offlineSongIds.contains(songId);
+      })) {
         continue;
       }
       alreadyOfflineIds.add(id);
@@ -227,7 +241,13 @@ class OfflinePlaylistService {
       showToast(context, context.l10n!.downloadsFolderBusy);
       return;
     }
-    final playlistId = playlist['ytid'] as String? ?? playlist['title'];
+    final rawId = playlist['ytid'];
+    final rawTitle = playlist['title'];
+    final playlistId = rawId is String
+        ? rawId
+        : rawId == null && rawTitle is String
+        ? rawTitle
+        : null;
 
     if (playlistId == null || playlistId.isEmpty) {
       showToast(context, context.l10n!.error);
@@ -241,7 +261,13 @@ class OfflinePlaylistService {
     }
 
     // Initialize download state
-    final songsList = playlist['list'] as List<dynamic>? ?? [];
+    final rawList = playlist['list'];
+    if (rawList != null && rawList is! List) {
+      logger.log('Invalid song list for playlist $playlistId');
+      showToast(context, context.l10n!.error);
+      return;
+    }
+    final songsList = rawList is List ? rawList : const <dynamic>[];
     if (songsList.isEmpty) {
       showToast(context, context.l10n!.playlistEmpty);
       return;
@@ -336,6 +362,24 @@ class OfflinePlaylistService {
     }
   }
 
+  Iterable<Map> _folderPlaylistSources() sync* {
+    for (final folder in userPlaylistFolders.value) {
+      final entries = folder['playlists'];
+      if (entries == null) continue;
+      if (entries is! List) {
+        logger.log('Invalid playlist list in folder ${folder['id']}');
+        continue;
+      }
+      for (final playlist in entries) {
+        if (playlist is Map) {
+          yield playlist;
+        } else {
+          logger.log('Invalid playlist entry in folder ${folder['id']}');
+        }
+      }
+    }
+  }
+
   Future<void> cancelDownload(BuildContext context, String playlistId) async {
     final run = _playlistRuns[playlistId];
     if (run == null) return;
@@ -360,8 +404,7 @@ class OfflinePlaylistService {
 
       final currentPlaylists = offlinePlaylists.value;
       bool matches(Object? playlist) =>
-          playlist is Map &&
-          playlist['ytid']?.toString() == normalizedPlaylistId;
+          playlist is Map && playlist['ytid'] == normalizedPlaylistId;
       final playlist = currentPlaylists
           .whereType<Map>()
           .where(matches)
@@ -502,8 +545,8 @@ class OfflinePlaylistService {
   ) async {
     final progress = progressNotifier.value;
     try {
-      final id = song is Map ? song['ytid']?.toString() : null;
-      if (id == null || id.isEmpty) {
+      final id = song is Map ? song['ytid'] : null;
+      if (id is! String || id.isEmpty) {
         logger.log('Invalid song data in playlist download');
         progress.failed++;
       } else {

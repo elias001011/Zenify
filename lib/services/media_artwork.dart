@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:musify/main.dart' show logger;
 import 'package:path_provider/path_provider.dart';
 
 typedef MediaArtworkResolver = Future<Uri?> Function(Uri source);
@@ -76,6 +76,11 @@ class MediaArtworkCache {
   final Future<Directory> Function() _directory;
   final Future<List<int>> Function(Uri) _read;
   final void Function(Object error, StackTrace stackTrace)? onError;
+  static const maxSourceBytes = 8 * 1024 * 1024;
+  static const _maxSourceDimension = 16384;
+  static const _maxSourcePixels = 64 * 1024 * 1024;
+  static const _maxDecodedDimension = 1024;
+  static const _readTimeout = Duration(seconds: 8);
   static const maxCacheEntries = 64;
   static const maxCacheBytes = 32 * 1024 * 1024;
   final _pending = <String, Future<Uri?>>{};
@@ -126,7 +131,10 @@ class MediaArtworkCache {
             allowNetwork?.call() == false) {
           return null;
         }
-        final bytes = await _read(source).timeout(const Duration(seconds: 8));
+        final bytes = await _read(source).timeout(_readTimeout);
+        if (bytes.length > maxSourceBytes) {
+          throw const FormatException('Artwork exceeds the size limit');
+        }
         final png = await _thumbnail(bytes);
         final staging = await directory.createTemp('.pending-');
         final temporary = File('${staging.path}/$key.png');
@@ -152,7 +160,15 @@ class MediaArtworkCache {
       }
       return file.uri;
     } catch (error, stackTrace) {
-      onError?.call(error, stackTrace);
+      if (onError != null) {
+        onError!(error, stackTrace);
+      } else {
+        logger.log(
+          'Could not prepare media artwork',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
       return null;
     }
   }
@@ -200,21 +216,39 @@ class MediaArtworkCache {
   }
 
   static Future<List<int>> _readSource(Uri source) async {
-    if (source.scheme == 'file') return File.fromUri(source).readAsBytes();
+    if (source.scheme == 'file') {
+      return _readBytes(File.fromUri(source).openRead());
+    }
     if (source.scheme != 'https' && source.scheme != 'http') {
       throw ArgumentError('Unsupported artwork URI');
     }
     final client = http.Client();
     try {
-      final response = await client
-          .get(source)
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200)
-        throw HttpException('Artwork HTTP ${response.statusCode}');
-      return response.bodyBytes;
+      return await () async {
+        final response = await client.send(http.Request('GET', source));
+        if (response.statusCode != 200) {
+          throw HttpException('Artwork HTTP ${response.statusCode}');
+        }
+        if (response.contentLength != null &&
+            response.contentLength! > maxSourceBytes) {
+          throw const FormatException('Artwork exceeds the size limit');
+        }
+        return _readBytes(response.stream);
+      }().timeout(_readTimeout);
     } finally {
       client.close();
     }
+  }
+
+  static Future<List<int>> _readBytes(Stream<List<int>> stream) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      if (chunk.length > maxSourceBytes - bytes.length) {
+        throw const FormatException('Artwork exceeds the size limit');
+      }
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
   }
 
   Future<Uint8List> _thumbnail(List<int> bytes) async {
@@ -228,13 +262,23 @@ class MediaArtworkCache {
     ui.Picture? picture;
     try {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
-      final landscape = descriptor.width >= descriptor.height;
-      const decodeSide = _maxSide * 2;
+      final width = descriptor.width;
+      final height = descriptor.height;
+      if (width > _maxSourceDimension ||
+          height > _maxSourceDimension ||
+          width * height > _maxSourcePixels) {
+        throw const FormatException('Artwork dimensions exceed the limit');
+      }
+      final longest = width > height ? width : height;
+      final targetWidth = longest > _maxDecodedDimension
+          ? (width * _maxDecodedDimension ~/ longest).clamp(1, width)
+          : width;
+      final targetHeight = longest > _maxDecodedDimension
+          ? (height * _maxDecodedDimension ~/ longest).clamp(1, height)
+          : height;
       codec = await descriptor.instantiateCodec(
-        targetWidth: landscape ? math.min(descriptor.width, decodeSide) : null,
-        targetHeight: landscape
-            ? null
-            : math.min(descriptor.height, decodeSide),
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
       );
       image = (await codec.getNextFrame()).image;
       final side = (image.width < image.height ? image.width : image.height)

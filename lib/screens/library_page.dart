@@ -154,9 +154,7 @@ class _LibraryPageState extends State<LibraryPage> {
     self = () async {
       final playlists = await getUserPlaylistsNotInFolders();
       if (identical(_addedPlaylists, self) &&
-          playlists.any(
-            (p) => p is Map && p['title'] == failedPlaylistTitle,
-          )) {
+          playlists.any((p) => p is Map && p['title'] == failedPlaylistTitle)) {
         _addedPlaylistsFailedAt = DateTime.now();
       }
       return playlists;
@@ -411,10 +409,10 @@ class _LibraryPageState extends State<LibraryPage> {
           folders,
         );
 
-    final offlineIdsNotInFolders = PlaylistUtils.offlinePlaylistIdsNotInFolders(
-      visibleOfflinePlaylists,
-      folders,
-    );
+    final offlineIdsNotInFolders = offlinePlaylistsNotInFolders
+        .map((playlist) => playlist['ytid']?.toString())
+        .whereType<String>()
+        .toSet();
 
     final allPlaylistsNotInFolders = getPlaylistsNotInFolders();
     final playlistsNotInFolders = PlaylistUtils.excludePlaylistsWithIds(
