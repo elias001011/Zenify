@@ -22,6 +22,49 @@
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// The overflow menu now open in a tab, if any. Its barrier covers the tab
+/// only: the dock, the rail, the mini player and the island float above the
+/// tabs, so a tap on one of them would otherwise act with the menu still
+/// open in its tab. Those taps ask here first and only close the menu.
+abstract final class OpenOverflowMenu {
+  static NavigatorState? _navigator;
+  static Route<dynamic>? _route;
+
+  static void _opened(BuildContext context) {
+    // onOpened runs before the route is pushed; take it once it is up.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      final navigator = Navigator.of(context);
+      Route<dynamic>? top;
+      navigator.popUntil((route) {
+        top = route;
+        return true;
+      });
+      _navigator = navigator;
+      _route = top;
+    });
+  }
+
+  static void _closed() {
+    _navigator = null;
+    _route = null;
+  }
+
+  /// Closes the open menu, if there is one; true when the tap was spent on
+  /// that and must do nothing else.
+  static bool close() {
+    final navigator = _navigator;
+    final route = _route;
+    _closed();
+    if (navigator == null || route == null || !navigator.mounted) {
+      return false;
+    }
+    if (!route.isActive || !route.isCurrent) return false;
+    navigator.pop();
+    return true;
+  }
+}
+
 class OverflowMenuButton<T> extends StatelessWidget {
   const OverflowMenuButton({
     super.key,
@@ -52,7 +95,12 @@ class OverflowMenuButton<T> extends StatelessWidget {
     return PopupMenuButton<T>(
       borderRadius: borderRadius ?? BorderRadius.circular(12),
       padding: EdgeInsets.zero,
-      onSelected: onSelected,
+      onOpened: () => OpenOverflowMenu._opened(context),
+      onCanceled: OpenOverflowMenu._closed,
+      onSelected: (value) {
+        OpenOverflowMenu._closed();
+        onSelected(value);
+      },
       itemBuilder: itemBuilder,
       icon: Icon(
         icon ?? FluentIcons.more_vertical_24_regular,

@@ -35,6 +35,7 @@ import 'package:musify/widgets/click_detector.dart';
 import 'package:musify/widgets/floating_island.dart' show IslandHost;
 import 'package:musify/widgets/floating_surface.dart';
 import 'package:musify/widgets/mini_player.dart';
+import 'package:musify/widgets/overflow_menu_button.dart' show OpenOverflowMenu;
 
 class BottomNavigationPage extends StatefulWidget {
   const BottomNavigationPage({required this.child, super.key});
@@ -327,6 +328,9 @@ class _BottomNavigationPageState extends State<BottomNavigationPage> {
   ];
 
   void _onTabTapped(int index, List<_NavigationItem> items) {
+    // The dock and the rail float above the tabs, outside an open menu's
+    // barrier: the tap only closes the menu.
+    if (OpenOverflowMenu.close()) return;
     final shellIndex = items[index].shellIndex;
     // Tapping the open tab again takes it back to its start.
     widget.child.goBranch(

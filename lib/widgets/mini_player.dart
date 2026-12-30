@@ -36,6 +36,7 @@ import 'package:musify/widgets/marquee.dart';
 import 'package:musify/widgets/now_playing/now_playing_controls.dart';
 import 'package:musify/widgets/now_playing/player_actions.dart';
 import 'package:musify/widgets/now_playing/player_chrome.dart';
+import 'package:musify/widgets/overflow_menu_button.dart' show OpenOverflowMenu;
 import 'package:musify/widgets/playback_icon_button.dart';
 import 'package:musify/widgets/position_slider.dart';
 import 'package:musify/widgets/skip_icon_button.dart';
@@ -185,6 +186,7 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
   }
 
   void _navigateToNowPlaying() {
+    if (OpenOverflowMenu.close()) return;
     Navigator.of(context).push(buildNowPlayingRoute());
   }
 

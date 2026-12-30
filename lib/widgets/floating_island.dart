@@ -30,6 +30,7 @@ import 'package:musify/screens/search_page.dart';
 import 'package:musify/services/settings_manager.dart';
 import 'package:musify/utilities/platform_utils.dart';
 import 'package:musify/widgets/floating_surface.dart';
+import 'package:musify/widgets/overflow_menu_button.dart' show OpenOverflowMenu;
 import 'package:musify/widgets/spinner.dart';
 
 const double _islandHeight = 44;
@@ -439,6 +440,7 @@ class _IslandState extends State<_Island> {
   }
 
   void _openSearch() {
+    if (OpenOverflowMenu.close()) return;
     // The global search is its own page, history included; the island
     // field is only for filtering this page.
     if (_usesOnlineSearch) {
