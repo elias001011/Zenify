@@ -202,7 +202,7 @@ class StreamClient {
   /// If you already know which [YoutubeApiClient] produced [streamInfo]
   /// (e.g. because you called [getManifest] with a single explicit
   /// `ytClients: [...]`), pass it as [ytClient] (or supply [headers]
-  /// yourself) to send the headers that client uses.
+  /// yourself) to send the headers that client uses. 
   ///
   /// If you omit both (the common case when [getManifest] was called with
   /// its default, multi-client behaviour and you can't tell which client a

@@ -60,7 +60,7 @@ final pinnedPlaylistIds = ValueNotifier<List<String>>(
 );
 final onlinePlaylists = ValueNotifier<List<Map>>([]);
 
-/// Playlists whose last load came back partial; the next open retries.
+// Playlists whose in-memory list is partial: next open fetches again.
 final _partialPlaylistSongIds = <String>{};
 
 bool isArtistPlaylist(dynamic playlist) =>
@@ -678,10 +678,7 @@ bool reorderCustomPlaylist(String playlistId, List<dynamic> orderedSongs) {
   return true;
 }
 
-/// Removes [songToRemove] from [playlist] as stored, keeping tracks added
-/// since the caller's copy was taken. With [removeOneAtIndex], only that
-/// occurrence goes, and only if it still holds the song; without it, every
-/// copy goes.
+/// Removes from the stored playlist, keeping tracks added since the copy.
 bool removeSongFromPlaylist(
   Map playlist,
   Map songToRemove, {
@@ -716,8 +713,7 @@ bool removeSongFromPlaylist(
   }
 }
 
-/// [playlist] as stored now, wherever it lives; null when a playlist the
-/// user made is gone. Other playlists are their own stored copy.
+/// The playlist as stored now; null when a user-created one is gone.
 Map? _currentPlaylist(Map playlist) {
   if (playlist['source'] != 'user-created') return playlist;
   return _findCustomPlaylist(playlist['ytid']?.toString() ?? '')?.playlist;
@@ -744,9 +740,7 @@ int removeSongsFromPlaylist(Map playlist, Iterable<Map> songs) {
   return removed;
 }
 
-/// A song taken out of a playlist, the place it had in it, and how many
-/// copies of it the playlist held before the removal, so putting it back
-/// never makes more copies than there were.
+/// A removed song, its place, and how many copies there were before.
 typedef RemovedPlaylistSong = ({int index, Map song, int copies});
 
 /// Where each of [songs] stands in [playlist]'s stored songs, to put them
@@ -795,9 +789,7 @@ List<RemovedPlaylistSong> playlistSongPlaces(
   return found;
 }
 
-/// The place of the song at [index] in [playlist]'s stored songs, to put
-/// that occurrence back with [restoreSongsInPlaylist] after removing it.
-/// Null when the stored songs have no such place.
+/// The place of the song at [index] in the stored songs, for undo.
 RemovedPlaylistSong? playlistSongPlaceAt(Map playlist, int index) {
   final current = _currentPlaylist(playlist);
   final songs = current?['list'] as List? ?? const [];
@@ -810,10 +802,7 @@ RemovedPlaylistSong? playlistSongPlaceAt(Map playlist, int index) {
   );
 }
 
-/// Puts [removed] back in [playlist], each where it was, in one write.
-/// A copy that is in it again, or never left, counts towards how many
-/// copies there were, so an undo restores the multiplicity it took and
-/// no more. Returns how many came back.
+/// Puts [removed] back where it was, never making extra copies.
 int restoreSongsInPlaylist(
   Map playlist,
   Iterable<RemovedPlaylistSong> removed,
@@ -1653,9 +1642,7 @@ Future<void> _loadSongsForPlaylist(Map playlist) async {
 @visibleForTesting
 Future<void> Function(String key)? playlistSongsCacheFault;
 
-/// Caches [songs] for the next opening. Best effort: the songs are
-/// already read, and a cache that cannot be written must not throw
-/// them away with it.
+// Best effort: a cache that cannot be written must not throw away the songs.
 Future<void> _cachePlaylistSongs(String playlistId, List songs) async {
   try {
     final key = 'playlistSongs$playlistId';
@@ -1716,11 +1703,7 @@ Future<({List songs, bool isPartial})> _getSongsFromPlaylist(
     return (songs: cached, isPartial: false);
   }
 
-  // Fetch into a fresh list: a stream that fails halfway (a continuation
-  // page answering an HTTP error, say) must not cache its partial songs,
-  // nor an empty list for a playlist that could not be read at all. A
-  // playlist that really is empty completes the stream and is cached
-  // as empty.
+  // Fresh list: a stream failing halfway must not cache partial songs.
   final songList = [];
   try {
     await _readPlaylistSongs(
@@ -1767,9 +1750,7 @@ Future updatePlaylistList(BuildContext context, String playlistId) async {
     final songList = [];
     await _readPlaylistSongs(normalizedId, songList);
 
-    // Only a stream that completed replaces the previous list: a page
-    // failing halfway leaves it as it was. The cache follows the new
-    // list best effort, never the other way round.
+    // Only a completed stream replaces the previous list.
     playlist['list'] = songList;
     playlist.remove('playlistSongsIncomplete');
     _partialPlaylistSongIds.remove(normalizedId);

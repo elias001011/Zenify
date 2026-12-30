@@ -313,7 +313,7 @@ Future<String?> getCachedArtistImage({
   likedArtists: likedArtists,
 );
 
-/// Entry point for artist profile: page info, top songs, releases and suggestions.
+/// Entry point for artist profile: page info, top songs, releases, and suggestions.
 Future<Map<String, dynamic>?> getArtistProfile(
   String artistId, {
   bool forceRefresh = false,
@@ -429,8 +429,7 @@ Future<Map<String, dynamic>?> _getArtistProfile(
       } on YoutubeExplodeException catch (e, stackTrace) {
         // A refused browse used to parse as an empty page and fall
         // through to the name search below; now that it throws, the
-        // fall-through has to be said out loud. Other errors keep
-        // their old path to the catch below.
+        // fall-through has to be said out loud.
         logger.log(
           'Artist channel browse failed for $lookup; trying by name',
           error: e,

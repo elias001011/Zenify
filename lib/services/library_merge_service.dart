@@ -473,10 +473,7 @@ class LibraryMergeService {
                 canonicalSync(current) != canonicalSync(_snapshot())) {
               await store.delete(_journalKey);
               if (attempt < 3) {
-                // Flush between attempts, never inside one: seconds played
-                // during an attempt would change the snapshot it is checked
-                // against, and every retry would fail the same way while
-                // the music keeps playing.
+                // Between attempts: flushing inside one invalidates it.
                 await listeningStatsService.prepareForSync();
                 await fault?.call('recapFlushed');
               }

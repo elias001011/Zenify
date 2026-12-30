@@ -110,8 +110,7 @@ class _InitialData extends InitialData {
     return null;
   }
 
-  // Local patch (M-R2, reapply if the vendored package is refreshed):
-  // one malformed item must not take the whole search down with it.
+  // One malformed item must not take the whole search down with it.
   SearchResult? _parseContentGuarded(dynamic content) {
     try {
       return _parseContent(jsonMapOrNull(content));
@@ -140,8 +139,7 @@ class _InitialData extends InitialData {
 
   late final String? continuationToken = _getContinuationToken();
 
-  // Sent as a string, sometimes as a number, and only an estimate:
-  // anything unreadable reads as zero instead of breaking the search.
+  // An estimate sent as a string or a number; unreadable reads as zero.
   late final int estimatedResults = switch (root['estimatedResults']) {
     final int value => value,
     final String value => int.tryParse(value) ?? 0,
@@ -155,8 +153,7 @@ class _InitialData extends InitialData {
         navEndpoint?.getJson<String>(
             'showDialogCommand/panelLoadingStrategy/inlineContent/dialogViewModel/customContent/listViewModel/listItems/0/listItemViewModel/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId');
     if (channelId != null && channelId.isNotEmpty) return channelId;
-    // The channel is optional metadata next to the video itself; the
-    // placeholder keeps the result playable instead of dropping it.
+    // The placeholder keeps the result playable instead of dropping it.
     _logger.warning('Could not parse channelId from search result');
     return 'UC0000000000000000000000';
   }
@@ -215,9 +212,7 @@ class _InitialData extends InitialData {
     return Uri.parse('https://$thumbnail');
   }
 
-  /// The text of a runs list, or empty when it is missing or of
-  /// another shape: a title or author in an unexpected shape must not
-  /// drop the whole result.
+  /// The text of a runs list, or empty when missing or of another shape.
   String _runsText(JsonMap renderer, String path) =>
       renderer
           .getJson<List<dynamic>>(path)
@@ -226,8 +221,7 @@ class _InitialData extends InitialData {
           .parseRuns() ??
       '';
 
-  /// The readable thumbnails of a list: one entry without a usable url
-  /// is dropped, not the result it belongs to.
+  /// The readable thumbnails of a list; unusable entries are dropped.
   List<Thumbnail> _thumbnails(List<dynamic>? entries,
       {bool normalizeUrl = false}) {
     final thumbnails = <Thumbnail>[];
@@ -262,8 +256,6 @@ class _InitialData extends InitialData {
                     .getJson<String>('viewCountText/simpleText')
                     ?.stripNonDigits()
                     .nullIfWhitespace ??
-                // Local patch (M-R2): getT on a dynamic receiver throws,
-                // navigate with typed getJson instead.
                 renderer
                     .getJson<String>('viewCountText/runs/0/text')
                     ?.stripNonDigits()

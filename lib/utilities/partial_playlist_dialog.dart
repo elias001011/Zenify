@@ -7,15 +7,13 @@ Future<bool> confirmPartialPlaylist(BuildContext context, Map playlist) async {
 
   return await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          content: Text(dialogContext.l10n!.partialPlaylistWarning),
+        builder: (context) => AlertDialog(
+          content: Text(context.l10n!.partialPlaylistWarning),
           actions: [
-            DialogCancel(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-            ),
+            DialogCancel(onPressed: () => Navigator.pop(context, false)),
             DialogConfirm(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              label: dialogContext.l10n!.confirm,
+              onPressed: () => Navigator.pop(context, true),
+              label: context.l10n!.confirm,
             ),
           ],
         ),

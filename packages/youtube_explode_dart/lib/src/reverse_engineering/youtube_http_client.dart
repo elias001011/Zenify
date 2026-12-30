@@ -347,9 +347,7 @@ class YoutubeHttpClient extends http.BaseClient {
       //    '${now.minute}.${now.second}.${now.millisecond}-$action-POST');
       final decoded = json.decode(raw.body);
       if (validate && decoded is Map<String, dynamic>) {
-        // The API sometimes answers an error payload with a 200 status.
-        // Parsing it as an empty result would let callers cache that
-        // emptiness as if the request had succeeded.
+        // An error payload can arrive with a 200 status; it is not a result.
         final error = decoded['error'];
         final code = error is Map ? error['code'] : null;
         if (code is int && code >= 400) {

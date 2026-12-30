@@ -674,8 +674,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
-  /// Removes the copy of [song] in the row at [displayIndex] of
-  /// [sourceList]: with duplicates, that occurrence, not the first copy.
+  /// Removes the copy of [song] shown at [displayIndex], not the first copy.
   void _removeSong(Map song, int displayIndex, List sourceList) {
     final canonical = _originalPlaylistList;
     bool sameSong(dynamic s) => s is Map && s['ytid'] == song['ytid'];
@@ -687,8 +686,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (identicalIndices.length == 1) {
       canonicalIndex = identicalIndices.single;
     } else {
-      // The same map listed more than once, or a copy of it: the nth copy
-      // on screen is the nth copy in canonical order.
+      // The nth copy on screen is the nth copy in canonical order.
       final byIdentity = identicalIndices.isNotEmpty;
       final matches = byIdentity
           ? identicalIndices

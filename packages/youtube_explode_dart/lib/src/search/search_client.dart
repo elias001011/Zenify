@@ -25,8 +25,7 @@ class SearchClient {
       page.searchContent
           .whereType<SearchVideo>()
           .map((e) {
-            // One result with an unreadable channel must not take the
-            // whole search down with it.
+            // One unreadable result must not take the whole search down.
             try {
               return Video(
                 e.id,

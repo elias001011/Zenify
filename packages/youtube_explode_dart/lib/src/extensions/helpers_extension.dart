@@ -4,8 +4,7 @@ import 'package:collection/collection.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
-/// A value read as a JSON object, or null when it is of another shape:
-/// a cast would throw on the mismatch instead of reading as missing.
+/// A value read as a JSON object, or null when it is of another shape.
 JsonMap? jsonMapOrNull(Object? value) => value is JsonMap ? value : null;
 
 /// Utility for Strings.
@@ -247,11 +246,7 @@ extension UriUtility on Uri {
 }
 
 ///
-/// Reading a value of an unexpected type returns null, the same as a
-/// missing one: YouTube changes field shapes without notice, and one
-/// optional field arriving as a number instead of a string must not
-/// take the whole answer down with it. Callers that require a field
-/// still guard the item that lacks it.
+/// A value of an unexpected type reads as null, the same as a missing one.
 extension GetOrNullMap on Map {
   /// Get a map inside a map
   Map<String, dynamic>? get(String key, [String? orKey]) {
@@ -259,15 +254,13 @@ extension GetOrNullMap on Map {
     return v is Map<String, dynamic> ? v : null;
   }
 
-  /// Get a value inside a map, or null when it is missing or of
-  /// another type.
+  /// Get a value inside a map, or null when missing or of another type.
   T? getT<T extends Object>(String key) {
     final v = this[key];
     return v is T ? v : null;
   }
 
-  /// Get a [List<Map<String, dynamic>>>] from a map, dropping entries
-  /// that are not maps.
+  /// Get a [List<Map<String, dynamic>>>], dropping entries that are not maps.
   List<Map<String, dynamic>>? getList(String key, [String? orKey]) {
     var v = this[key];
     if (v == null && orKey != null) {
@@ -280,9 +273,7 @@ extension GetOrNullMap on Map {
     return v.whereType<Map<String, dynamic>>().toList();
   }
 
-  /// Access a value by using the json selection, for example contents/column/1/id.
-  /// A step through a value of an unexpected shape, or a final value of
-  /// another type than [T], reads as null.
+  /// Access a value by json path (contents/column/1/id); a mismatch reads as null.
   T? getJson<T>(String jsonPath) {
     final parts = jsonPath.split('/');
     dynamic value = this;

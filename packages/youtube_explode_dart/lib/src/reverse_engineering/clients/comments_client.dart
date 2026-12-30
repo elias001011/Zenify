@@ -77,8 +77,7 @@ onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems[
         endpoint.getJson<JsonMap>('appendContinuationItemsAction');
     final items = cmd?.getJson<List<dynamic>>('continuationItems') ??
         cmd?.getJson<List<dynamic>>('appendContinuationItemsAction');
-    // A thread whose renderer is missing or of another shape is
-    // skipped; the other comments still read.
+    // A thread of an unexpected shape is skipped, the rest still read.
     return items
             ?.whereType<JsonMap>()
             .map((e) => e.getJson<JsonMap>('commentThreadRenderer'))
@@ -162,8 +161,7 @@ class _Comment {
 
   late final int? repliesCount = _commentRenderer.getT<int>('replyCount');
 
-  // Author, thumbnail and publish time are optional next to the
-  // comment itself: unreadable ones read as empty.
+  // Unreadable optional metadata next to a comment reads as empty.
   late final String author =
       _commentRenderer.getJson<String>('authorText/simpleText') ?? '';
 

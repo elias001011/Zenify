@@ -443,10 +443,7 @@ class SyncDocument {
       final songs = entries('playlistSong', e.key);
       final order = (live[_key('playlistSongOrder', e.key, '')] as List? ?? [])
           .cast<String>();
-      // The order names every copy in the playlist: the same song may
-      // sit in it twice, and each occurrence is a place in the list.
-      // Songs the order does not name (added on another device while
-      // this order was written) follow once, sorted.
+      // The order names every copy: the same song may sit in it twice.
       final unlisted = songs.keys.toSet()..removeAll(order);
       final ids = [
         ...order.where(songs.containsKey),

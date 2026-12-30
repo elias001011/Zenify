@@ -679,81 +679,10 @@ Future<String?> initialisation() async {
       };
     }
 
-    // Desktop media controls need a working audio handler. If desktop audio
-    // initialization failed, startupError is shown instead and the handler
-    // must not be touched.
-    if (startupError == null &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.windows) {
-      final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
-      final controls = WindowsMediaControls(
-        canGoNext: () => audioHandler.canSkipToNext,
-        canGoPrevious: () => audioHandler.canSkipToPrevious,
-        navigationChanges: Listenable.merge([
-          repeatNotifier,
-          playNextSongAutomatically,
-          offlineMode,
-        ]),
-        resolveArtwork: artwork.resolve,
-        onError: (error, stackTrace) => logger.log(
-          'Windows media controls error',
-          error: error,
-          stackTrace: stackTrace,
-        ),
-      );
-      try {
-        await controls.start(audioHandler);
-        windowsMediaControls = controls;
-      } catch (error, stackTrace) {
-        logger.log(
-          'Could not initialize Windows media controls',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
-    }
-
-    if (startupError == null &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.linux) {
-      final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
-      final controls = LinuxMediaControls(
-        handler: audioHandler,
-        skipToNext: () => audioHandler.skipToNext(
-          playWhenReady: audioHandler.shouldContinuePlayback,
-        ),
-        skipToPrevious: () => audioHandler.skipToPrevious(
-          playWhenReady: audioHandler.shouldContinuePlayback,
-        ),
-        resolveArtwork: artwork.resolve,
-        volume: () => audioHandler.volume,
-        volumeStream: audioHandler.volumeStream,
-        setVolume: audioHandler.setVolume,
-        canGoNext: () => audioHandler.canSkipToNext,
-        navigationChanges: Listenable.merge([
-          repeatNotifier,
-          playNextSongAutomatically,
-          offlineMode,
-        ]),
-        canGoPrevious: () => audioHandler.canSkipToPrevious,
-        raise: DesktopWindow.raise,
-        position: () => audioHandler.systemPosition,
-        onError: (error, stackTrace) => logger.log(
-          'Linux media controls error',
-          error: error,
-          stackTrace: stackTrace,
-        ),
-      );
-      try {
-        await controls.start();
-        linuxMediaControls = controls;
-      } catch (error, stackTrace) {
-        logger.log(
-          'Could not initialize Linux media controls',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
+    // Without desktop audio there is no handler to control.
+    if (startupError == null && !kIsWeb) {
+      unawaited(initializeWindowsMediaControls());
+      unawaited(initializeLinuxMediaControls());
     }
 
     try {
@@ -798,6 +727,79 @@ Future<String?> initialisation() async {
   }
 
   return startupError;
+}
+
+Future<void> initializeWindowsMediaControls() async {
+  if (defaultTargetPlatform != TargetPlatform.windows) return;
+  final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
+  final controls = WindowsMediaControls(
+    canGoNext: () => audioHandler.canSkipToNext,
+    canGoPrevious: () => audioHandler.canSkipToPrevious,
+    navigationChanges: Listenable.merge([
+      repeatNotifier,
+      playNextSongAutomatically,
+      offlineMode,
+    ]),
+    resolveArtwork: artwork.resolve,
+    onError: (error, stackTrace) => logger.log(
+      'Windows media controls error',
+      error: error,
+      stackTrace: stackTrace,
+    ),
+  );
+  try {
+    await controls.start(audioHandler);
+    windowsMediaControls = controls;
+  } catch (error, stackTrace) {
+    logger.log(
+      'Could not initialize Windows media controls',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
+Future<void> initializeLinuxMediaControls() async {
+  if (defaultTargetPlatform != TargetPlatform.linux) return;
+
+  final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
+  final controls = LinuxMediaControls(
+    handler: audioHandler,
+    skipToNext: () => audioHandler.skipToNext(
+      playWhenReady: audioHandler.shouldContinuePlayback,
+    ),
+    skipToPrevious: () => audioHandler.skipToPrevious(
+      playWhenReady: audioHandler.shouldContinuePlayback,
+    ),
+    resolveArtwork: artwork.resolve,
+    volume: () => audioHandler.volume,
+    volumeStream: audioHandler.volumeStream,
+    setVolume: audioHandler.setVolume,
+    canGoNext: () => audioHandler.canSkipToNext,
+    navigationChanges: Listenable.merge([
+      repeatNotifier,
+      playNextSongAutomatically,
+      offlineMode,
+    ]),
+    canGoPrevious: () => audioHandler.canSkipToPrevious,
+    raise: DesktopWindow.raise,
+    position: () => audioHandler.systemPosition,
+    onError: (error, stackTrace) => logger.log(
+      'Linux media controls error',
+      error: error,
+      stackTrace: stackTrace,
+    ),
+  );
+  try {
+    await controls.start();
+    linuxMediaControls = controls;
+  } catch (error, stackTrace) {
+    logger.log(
+      'Could not initialize Linux media controls',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
 }
 
 Future<({String path, bool isFallback})> _resolveApplicationDirPath() async {

@@ -445,8 +445,6 @@ class LocalSyncService {
       _userBoxSubscription != null;
 
   /// Periodic and startup work: brings a dead server back up, then syncs.
-  /// Manual mode keeps the server only while the page is open, so a tick must
-  /// not start one the page did not ask for, and must not sync on its own.
   Future<void> _tick() async {
     if (!localSyncEnabled.value ||
         _storageRestoreInProgress ||
@@ -2051,8 +2049,7 @@ class LocalSyncService {
       _observedRecapReset = reset;
       if (isMerge || !resetChanged) return;
     }
-    // Every song that starts is written here: it rides along with the next
-    // sync instead of starting one of its own.
+    // Each song start writes this key; it rides along with the next sync.
     if (isMerge ||
         key == 'recentlyPlayedSongs' ||
         pairedDevices.value.isEmpty ||

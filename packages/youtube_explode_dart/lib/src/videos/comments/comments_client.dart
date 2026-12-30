@@ -33,8 +33,7 @@ class CommentsClient {
     );
   }
 
-  /// The readable comments of a page: one without a usable channel id
-  /// is skipped instead of taking the whole batch down with it.
+  /// The readable comments of a page; unusable ones are skipped.
   List<Comment> _commentsOf(re.CommentsClient page) {
     final comments = <Comment>[];
     for (final e in page.comments ?? const []) {

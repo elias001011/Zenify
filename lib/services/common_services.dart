@@ -67,29 +67,27 @@ ValueNotifier<List> userOfflineSongs = ValueNotifier<List>(
   Hive.box('userNoBackup').get('offlineSongs', defaultValue: []),
 );
 
+/// The ids of the songs in [source], rebuilt on read once the list has been
+/// replaced. Not a listener: one added earlier would still read the old ids.
+Set<String> Function() _createSongIdCache(ValueNotifier<List> source) {
+  List? cachedList;
+  var ids = <String>{};
+
+  return () {
+    if (!identical(cachedList, source.value)) {
+      cachedList = source.value;
+      ids = _songIds(source.value);
+    }
+    return ids;
+  };
+}
+
 Set<String> _songIds(Iterable songs) =>
     songs.whereType<Map>().map(songYtid).whereType<String>().toSet();
 
-/// The ids of a song list, indexed on the first ask after the list
-/// changes, like [offlineArtworkPath]. A listener keeping the set fresh
-/// runs in registration order, so whoever registered first would read
-/// the set from before the change: the notification heart stayed one
-/// tap behind. Checking the list on read cannot be late.
-class _SongIdIndex {
-  List? _indexedFrom;
-  Set<String> _ids = const {};
+final _cachedLikedSongIds = _createSongIdCache(userLikedSongsList);
+final _cachedOfflineSongIds = _createSongIdCache(userOfflineSongs);
 
-  Set<String> of(List songs) {
-    if (!identical(songs, _indexedFrom)) {
-      _indexedFrom = songs;
-      _ids = _songIds(songs);
-    }
-    return _ids;
-  }
-}
-
-final _likedSongIdIndex = _SongIdIndex();
-final _offlineSongIdIndex = _SongIdIndex();
 final _offlineArtworkPaths = <String, String>{};
 List? _offlineArtworkIndexedFrom;
 
@@ -644,8 +642,7 @@ Future<void> renameSongInLikedSongs(
 
 bool isSongAlreadyLiked(songIdToCheck) {
   final songId = songIdToCheck?.toString();
-  return songId != null &&
-      _likedSongIdIndex.of(userLikedSongsList.value).contains(songId);
+  return songId != null && _cachedLikedSongIds().contains(songId);
 }
 
 bool isPlaylistAlreadyLiked(playlistIdToCheck) {
@@ -686,13 +683,12 @@ Future<void> removeRadioStationFromLiked(String radioStationId) async {
 
 bool isSongAlreadyOffline(songIdToCheck) {
   final songId = songIdToCheck?.toString();
-  return songId != null &&
-      _offlineSongIdIndex.of(userOfflineSongs.value).contains(songId);
+  return songId != null && _cachedOfflineSongIds().contains(songId);
 }
 
 bool isPlaylistFullyOffline(List songs) {
   if (songs.isEmpty) return false;
-  final offlineIds = _offlineSongIdIndex.of(userOfflineSongs.value);
+  final offlineIds = _cachedOfflineSongIds();
   return songs.every((s) => offlineIds.contains(songYtid(s)));
 }
 
@@ -975,10 +971,7 @@ final Map<String, int> _streamGenerations = {};
 int _streamGeneration(String songId) => _streamGenerations[songId] ?? 0;
 
 /// Drops both cached forms of a song's stream, so the next request resolves
-/// it again. Used when a cached URL turns out to be dead. A resolution
-/// already under way is detached too: the retry must start a new one
-/// instead of joining the one that may be carrying the dead URL, and the
-/// detached one landing late must not cache its URL over the fresh one.
+/// it again. Used when a cached URL turns out to be dead.
 Future<void> invalidateSongStreamCache(String songId) async {
   // Detach any resolution under way: the retry must start a new one.
   _streamGenerations[songId] = _streamGeneration(songId) + 1;
@@ -1037,8 +1030,7 @@ Future<_SelectedAudioStream> _resolveBestAudioStream(
   return selected;
 }
 
-/// Fetches the best available audio stream for a song, or null when it
-/// cannot be had.
+/// Fetches the best available audio stream for a song at [quality].
 Future<AudioOnlyStreamInfo?> fetchBestAudioStream(
   String? songId, {
   String? quality,
@@ -1082,9 +1074,7 @@ Future<ResolvedSongStream?> fetchSongStream(String songId, bool isLive) {
 
   final resolution = _resolveSongStreamUrl(songId, isLive, quality);
   _streamUrlsInFlight[key] = resolution;
-  // Forgotten as soon as it settles, success or failure, unless an
-  // invalidation already detached it and a newer resolution took its
-  // place: that one is not this one's to remove.
+  // Forgotten on settle unless invalidation already replaced it.
   void forget() {
     if (identical(_streamUrlsInFlight[key], resolution)) {
       _streamUrlsInFlight.remove(key);
@@ -1984,8 +1974,6 @@ Future<void> _storeSponsorBlockSegments(
 
 /// The stored segments of a downloaded song, or null when it has none stored
 /// yet. An empty list means the song was looked up and has no segments.
-/// No download entry, no segments: a key left behind by a removal must
-/// not come back as a checked song.
 List<Map<String, int>>? getCachedSponsorBlockSegments(String ytid) {
   final entry = getOfflineSongByYtid(ytid);
   if (entry.isEmpty) return null;

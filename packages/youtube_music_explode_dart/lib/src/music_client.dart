@@ -232,10 +232,6 @@ class MusicMood {
 }
 
 /// Queries the YouTube Music (`WEB_REMIX`) browse endpoints.
-///
-/// Every call validates the HTTP status: a failed request throws
-/// instead of parsing as an empty result, so callers never cache the
-/// emptiness of an error as if it were a real answer.
 class MusicClient {
   /// Initializes an instance of [MusicClient].
   const MusicClient(this._httpClient);

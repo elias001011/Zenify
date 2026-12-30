@@ -20,7 +20,6 @@
  */
 
 /// The channel id a search result carries when the real one is unknown.
-/// It names no channel, so it must never be stored or browsed as one.
 const String placeholderChannelId = 'UC0000000000000000000000';
 
 bool isPlaceholderChannelId(String value) =>

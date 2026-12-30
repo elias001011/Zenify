@@ -70,8 +70,7 @@ class _InitialData extends InitialData {
   _InitialData(super.root);
 
   JsonMap _getContentContext() {
-    // Every step is optional metadata: a shape change anywhere in the
-    // chain reads as an empty about page instead of throwing.
+    // A shape change anywhere in the chain reads as an empty about page.
     final tabs = root
         .getJson<List<dynamic>>('contents/twoColumnBrowseResultsRenderer/tabs');
     final tabWithContent = tabs
@@ -139,7 +138,6 @@ class _InitialData extends InitialData {
   late final int? viewCount =
       content.getJson<String>('viewCountText/simpleText').parseInt();
 
-  // Local patch (M-R2): getT on a dynamic receiver throws.
   late final String? joinDate =
       content.getJson<String>('joinedDateText/runs/1/text');
 

@@ -6,7 +6,6 @@ import '../../extensions/helpers_extension.dart';
 import '../../retry.dart';
 import '../models/initial_data.dart';
 import '../models/youtube_page.dart';
-import '../youtube_http_client.dart';
 
 // The WEB client stops issuing continuation tokens after ~200 videos; WEB_REMIX does not.
 const _musicContext = {
@@ -23,26 +22,18 @@ class PlaylistPage extends YoutubePage<_InitialData> {
   final String? _visitorData;
   final bool _useMusicClient;
 
-  /// Whether the video list could not be read: the playlist is gone,
-  /// the browse fallback that would have listed its videos failed, or
-  /// neither the page nor that fallback carried a recognized item
-  /// container. An empty [videos] with this set is a failed request,
-  /// not an empty playlist, and must not be cached as one. The
-  /// metadata (title and friends) may still be readable.
+  /// Empty [videos] with this set is a failed request, not an empty playlist.
   final bool videosUnavailable;
 
   late final List<_Video> videos = initialData.playlistVideos;
 
-  /// Whether another page can be asked for, even if this one added no
-  /// readable videos (a page of malformed rows is not the end).
+  /// Whether another page can be asked for, even with no readable videos.
   bool get hasContinuation {
     final token = initialData.continuationToken;
     return token != null && token.isNotEmpty;
   }
 
-  /// Whether this page carries a recognized item container holding
-  /// zero items: a playlist known to be empty, as opposed to one
-  /// whose list could not be read at all (no container).
+  /// Whether a recognized item container holds zero items: known empty.
   bool get hasEmptyItemList => initialData.hasEmptyVideoItems;
 
   /// Whether an item container contained values that could not be read.
@@ -73,9 +64,7 @@ class PlaylistPage extends YoutubePage<_InitialData> {
     final token = initialData.continuationToken;
     if (token == null || token.isEmpty) return null;
 
-    // A failed continuation throws: returning an empty page here would
-    // end the stream as if the playlist were complete, and the partial
-    // list would be cached over the previous one.
+    // A failed continuation throws, so partial lists are never cached whole.
     final data = _useMusicClient
         ? await httpClient.sendPost(
             'browse',
@@ -92,16 +81,12 @@ class PlaylistPage extends YoutubePage<_InitialData> {
             validate: true);
 
     final newInitialData = _InitialData(data);
-    // A 200 with no recognized item container is not an empty final
-    // page: the list could not be read, and ending here would cache
-    // the partial list as the whole playlist. A recognized container
-    // with zero items is a real end and passes.
+    // No recognized item container is a failed page, not a real end.
     if (!newInitialData.hasVideoItems) {
       throw TransientFailureException(
           'Playlist continuation page had no readable item list.');
     }
-    // Guard against infinite loops with a stuck token. Throwing keeps
-    // the partial list from being cached as the whole playlist.
+    // A stuck token throws instead of ending the stream as if complete.
     if (newInitialData.continuationToken == token) {
       throw TransientFailureException(
           'Playlist continuation token did not advance.');
@@ -149,39 +134,29 @@ class PlaylistPage extends YoutubePage<_InitialData> {
         final browsePage = PlaylistPage.id(
             id, _InitialData(data), page.initialData.visitorData);
         if (browsePage.videos.isNotEmpty) return browsePage;
-        // No readable rows yet, but another page can be asked for:
-        // the readable rows may sit on a later page, and a later page
-        // without a container throws instead of ending the list.
+        // A continuation may still lead to the readable rows.
         if (page.hasContinuation) return page;
         if (browsePage.hasContinuation) return browsePage;
         if (!page.initialData.exists || (page.videoCount ?? 0) > 0) {
-          // Gone, or it says it has videos but none could be read:
-          // not an empty playlist.
+          // Gone, or it claims videos none of which could be read.
           return PlaylistPage.id(
               id, page.initialData, page.initialData.visitorData, false, true);
         }
         if (page.hasEmptyItemList || browsePage.hasEmptyItemList) {
-          // A recognized container holding zero items, on the page or
-          // on the browse answer: the playlist really is empty.
+          // A recognized empty container means the playlist is empty.
           return page;
         }
-        // Neither the page nor the browse answer carried a recognized
-        // item container (a title with no count and a 200 with no list,
-        // say): the list could not be read, and returning it as empty
-        // would cache that emptiness over the songs already known.
+        // No recognized container anywhere: the list could not be read.
         return PlaylistPage.id(
             id, page.initialData, page.initialData.visitorData, false, true);
       } catch (_) {
         if (page.initialData.exists &&
             (page.hasContinuation ||
                 ((page.videoCount ?? 0) == 0 && page.hasEmptyItemList))) {
-          // The page itself already showed where the list continues,
-          // or a recognized empty list: the browse failure does not
-          // turn either into an error.
+          // A continuation or a recognized empty list already stands.
           return page;
         }
-        // The metadata above may still be readable, but the video list
-        // is not known to be empty.
+        // Metadata may be readable, but the list is not known empty.
         return PlaylistPage.id(
             id, page.initialData, page.initialData.visitorData, false, true);
       }
@@ -303,16 +278,12 @@ class _InitialData extends InitialData {
     return null;
   }
 
-  /// Whether the response carries a recognized item container, even
-  /// one holding zero items. Without one, an empty [playlistVideos]
-  /// means the list could not be read, not that it ended. A container
-  /// holding only non-map values is unreadable, not empty.
+  /// Whether a recognized item container is present, even holding zero items.
   bool get hasVideoItems =>
       _itemContainer != null &&
       (_itemContainer!.items.isNotEmpty || !_itemContainer!.hasInvalidValues);
 
-  /// Whether the response carries a recognized item container holding
-  /// zero items: known empty, not merely unreadable.
+  /// Whether a recognized item container holds zero items: known empty.
   bool get hasEmptyVideoItems =>
       _itemContainer != null &&
       _itemContainer!.items.isEmpty &&
@@ -402,8 +373,7 @@ class _InitialData extends InitialData {
 
     final result = <_Video>[];
     for (final item in items) {
-      // One malformed row must not take the whole playlist down with
-      // it: rows without a readable video id are skipped.
+      // One malformed row must not take the whole playlist down with it.
       try {
         final renderer = item.getJson<JsonMap>('playlistVideoRenderer') ??
             item.getJson<JsonMap>(

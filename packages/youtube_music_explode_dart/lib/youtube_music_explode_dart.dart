@@ -1,4 +1,4 @@
-/// Minimal YouTube Music APIs used by Zenify (see elias001011/youtube_music_explode_dart).
+/// Minimal YouTube Music APIs used by Musify.
 library;
 
 export 'src/music_client.dart';

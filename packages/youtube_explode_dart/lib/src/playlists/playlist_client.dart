@@ -20,10 +20,8 @@ class PlaylistClient {
   Future<Playlist> get(dynamic id) async {
     id = PlaylistId.fromString(id);
 
-    final response = await PlaylistPage.get(
-      _httpClient,
-      (id as PlaylistId).value,
-    );
+    final response =
+        await PlaylistPage.get(_httpClient, (id as PlaylistId).value);
     return Playlist(
       id,
       response.title ?? '',
@@ -37,38 +35,26 @@ class PlaylistClient {
 
   /// Enumerates videos included in the specified playlist.
   ///
-  /// Malformed rows are skipped, not fatal. A continuation failure
-  /// throws instead of ending the stream as if the playlist were
-  /// complete, so callers never cache a partial list over a good one;
-  /// a caller that wants the partial list can keep what arrived before
-  /// the error. A first page whose list could not be read at all (no
-  /// recognized item container on either client) throws the same way;
-  /// only a recognized container holding zero items ends the stream
-  /// empty. Invalid container values throw after the readable rows,
-  /// so a partial list is never cached whole.
+  /// Malformed rows are skipped; invalid container values and unreadable pages
+  /// throw so partial lists are never cached whole.
   Stream<Video> getVideos(dynamic id) async* {
     id = PlaylistId.fromString(id);
-    // Every id a page showed, readable or not: this is what tells the
-    // pagination whether a page added anything. Only ids actually
-    // emitted are kept apart, so a malformed row cannot hide a readable
-    // row for the same video later in the playlist.
+    // Observed ids drive pagination progress; emitted ids dedupe the
+    // stream. An unreadable row is observed but not emitted, so a
+    // later readable row with the same id still comes through.
     final encounteredVideoIds = <String>{};
     final emittedVideoIds = <String>{};
     PlaylistPage? page;
     try {
       page = await PlaylistPage.getViaMusicClient(_httpClient, id.value);
     } catch (_) {}
-    // Uploads, mixes and similar playlists are not served by the music
-    // client. A music page with no readable rows but a continuation is
-    // still paginated: the readable rows may sit on a later page.
+    // Uploads and mixes are not served by the music client.
     if (page == null || (page.videos.isEmpty && !page.hasContinuation)) {
       final musicPage = page;
       try {
         page = await PlaylistPage.get(_httpClient, id.value);
       } catch (_) {
-        // The web first page could not be read at all. A recognized
-        // empty music list still stands; anything else is a failure,
-        // not an empty playlist.
+        // A recognized empty music list stands over a failed web page.
         if (musicPage == null || !musicPage.hasEmptyItemList) rethrow;
         page = musicPage;
       }
@@ -77,11 +63,7 @@ class PlaylistClient {
           musicPage.hasEmptyItemList &&
           page.exists &&
           (page.videoCount ?? 0) == 0) {
-        // The web fallback could not read the list, but the music
-        // page already showed a recognized empty one and the web page
-        // does not contradict it (not gone, no positive count): the
-        // playlist really is empty, and the fallback failing must not
-        // turn that into an error.
+        // The music page already showed a recognized empty list.
         page = musicPage;
       }
       if (musicPage != null &&
@@ -92,13 +74,9 @@ class PlaylistClient {
       }
     }
     if (page.videosUnavailable) {
-      // Not an empty playlist: the request failed, or it is gone.
-      // Throwing keeps callers from caching the emptiness over the
-      // songs they already have.
+      // Throwing keeps callers from caching this emptiness as real.
       throw FatalFailureException(
-        'Could not read the videos of playlist ${id.value}.',
-        0,
-      );
+          'Could not read the videos of playlist ${id.value}.', 0);
     }
 
     var pagesWithoutNewVideos = 0;
@@ -106,29 +84,31 @@ class PlaylistClient {
     while (page != null) {
       hasInvalidItemValues |= page.hasInvalidItemValues;
       final before = encounteredVideoIds.length;
+      var emitted = 0;
       for (final video in page.videos) {
-        // Track every ID we've seen, even filtered ones, so the loop
-        // terminates.
-        if (video.id.isEmpty) continue;
-        encounteredVideoIds.add(video.id);
-        if (emittedVideoIds.contains(video.id)) continue;
-        if (video.channelId.isEmpty) continue;
-
-        // One row with an unusable id or channel is skipped; the rest
-        // of the playlist still reads.
+        // Reading id/channelId can throw on a mistyped field; skip the row.
         Video? readable;
+        String? readableId;
         try {
+          final videoId = video.id;
+          if (videoId.isEmpty || emittedVideoIds.contains(videoId)) {
+            continue;
+          }
+          encounteredVideoIds.add(videoId);
+          final channelId = video.channelId;
+          if (channelId.isEmpty) continue;
+          readableId = videoId;
           readable = Video(
-            VideoId(video.id),
+            VideoId(videoId),
             video.title,
             video.author,
-            ChannelId(video.channelId),
+            ChannelId(channelId),
             video.uploadDateRaw.toDateTime(),
             video.uploadDateRaw,
             null,
             video.description,
             video.duration,
-            ThumbnailSet(video.id),
+            ThumbnailSet(readableId),
             null,
             Engagement(video.viewCount, null, null),
             false,
@@ -136,23 +116,20 @@ class PlaylistClient {
         } catch (_) {
           readable = null;
         }
-        if (readable != null) {
-          emittedVideoIds.add(video.id);
+        if (readable != null && readableId != null) {
+          emittedVideoIds.add(readableId);
+          emitted++;
           yield readable;
         }
       }
 
       if (!page.hasContinuation) break;
-      // A page that added nothing readable (malformed rows, duplicates)
-      // is not the end while a continuation exists, but pages that keep
-      // adding nothing must not paginate forever either. Throwing keeps
-      // the partial list from being cached as the whole playlist.
-      if (encounteredVideoIds.length == before) {
+      // Pages that keep adding nothing must not paginate forever.
+      if (encounteredVideoIds.length == before && emitted == 0) {
         pagesWithoutNewVideos++;
         if (pagesWithoutNewVideos > 3) {
           throw TransientFailureException(
-            'Playlist pages stopped adding videos.',
-          );
+              'Playlist pages stopped adding videos.');
         }
       } else {
         pagesWithoutNewVideos = 0;
@@ -160,16 +137,13 @@ class PlaylistClient {
       page = await page.nextPage(_httpClient);
     }
     if (encounteredVideoIds.isNotEmpty && emittedVideoIds.isEmpty) {
-      // Rows arrived but none could be read: not a confirmed empty
-      // playlist, so callers retry instead of caching the emptiness.
+      // Unreadable rows are not a confirmed empty playlist.
       throw TransientFailureException(
-        'No readable videos in playlist ${id.value}.',
-      );
+          'No readable videos in playlist ${id.value}.');
     }
     if (hasInvalidItemValues) {
       throw TransientFailureException(
-        'Playlist item list contained unreadable values.',
-      );
+          'Playlist item list contained unreadable values.');
     }
   }
 
