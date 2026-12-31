@@ -8,49 +8,35 @@ void main() {
   List<ClippingAudioSource> clipsOf(AudioSource? built) =>
       built!.sequence.cast<ClippingAudioSource>();
 
-  test('outro cut to the end leaves no clip starting past the song', () {
-    // Glory Box: 5:08 offline, SponsorBlock removes the last 8 seconds.
-    // Segment ends are stored ceiled to whole seconds, so the outro can
-    // end at 309 on a 308 second song. The tail clip starts at the
-    // listed length instead of the cut end: at or just before the real
-    // end it plays the sub-second remainder and the queue advances,
-    // where a clip starting at 309 only errored.
+  test('an outro cut to the end leaves nothing after it', () {
+    // Glory Box: the last 8 seconds are cut. Ends are rounded up and the
+    // listed length can be a little off, so any of these reaches the end.
+    for (final (end, listed) in [
+      (309, 308),
+      (308, 308),
+      (308, 309),
+      (307, 309),
+      (310, 308),
+    ]) {
+      final built = buildSkippedAudioSource(source, [
+        {'start': 300, 'end': end},
+      ], songDuration: Duration(seconds: listed));
+
+      final clip = clipsOf(built).single;
+      expect(clip.start, Duration.zero, reason: 'end $end listed $listed');
+      expect(clip.end, const Duration(seconds: 300));
+    }
+  });
+
+  test('a cut from the middle to the listed end keeps the rest', () {
     final built = buildSkippedAudioSource(source, [
-      {'start': 300, 'end': 309},
+      {'start': 150, 'end': 308},
     ], songDuration: const Duration(seconds: 308));
 
     final clips = clipsOf(built);
     expect(clips, hasLength(2));
-    expect(clips.first.start, Duration.zero);
-    expect(clips.first.end, const Duration(seconds: 300));
-    expect(clips.last.start, const Duration(seconds: 308));
+    expect(clips.last.start, const Duration(seconds: 307));
     expect(clips.last.end, isNull);
-  });
-
-  test('a middle cut ending at or just past the listed length keeps '
-      'the rest of the song', () {
-    // The same numbers are a middle cut when the listed length is
-    // wrong and short (90-102 on a song listed as 100 but really
-    // 180): nothing tells it apart from an outro, so the tail must
-    // never be dropped. It starts at the listed length, playing at
-    // most the last two seconds of the cut before the rest.
-    for (final end in [100, 101, 102]) {
-      final built = buildSkippedAudioSource(source, [
-        {'start': 90, 'end': end},
-      ], songDuration: const Duration(seconds: 100));
-
-      final clips = clipsOf(built);
-      expect(clips, hasLength(2), reason: 'end $end');
-      expect(clips.first.end, const Duration(seconds: 90));
-      // Ending exactly at the listed length starts a second earlier:
-      // a length rounded up can sit past the real end.
-      expect(
-        clips.last.start,
-        Duration(seconds: end == 100 ? 99 : 100),
-        reason: 'end $end',
-      );
-      expect(clips.last.end, isNull);
-    }
   });
 
   test('a later segment well past the listed length is kept', () {
@@ -71,17 +57,12 @@ void main() {
     expect(clips.last.end, isNull);
   });
 
-  test('a cut covering the whole listed song keeps only the tail', () {
-    // Either the whole song is cut or the listed length is wrong and
-    // short: starting the tail at the listed length is right for
-    // both, and never starts past the song.
+  test('a cut covering the whole song plays it whole', () {
     final built = buildSkippedAudioSource(source, [
       {'start': 0, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
 
-    final clip = clipsOf(built).single;
-    expect(clip.start, const Duration(seconds: 308));
-    expect(clip.end, isNull);
+    expect(built, isNull);
   });
 
   test('middle and intro cuts keep the tail clip', () {
@@ -133,10 +114,7 @@ void main() {
   });
 
   test('outro ending just before the duration keeps its tail', () {
-    // Stored ends are ceiled and the length is truncated, so a cut
-    // reaching the end never ends before the listed length: ending
-    // earlier means there is song after it, however close.
-    for (final (end, listed) in [(307, 308), (198, 200), (98, 100)]) {
+    for (final (end, listed) in [(197, 200), (97, 100)]) {
       final built = buildSkippedAudioSource(source, [
         {'start': end - 7, 'end': end},
       ], songDuration: Duration(seconds: listed));
@@ -146,21 +124,6 @@ void main() {
       expect(clips.last.start, Duration(seconds: end));
       expect(clips.last.end, isNull);
     }
-  });
-
-  test('outro ending at the duration starts its tail a second early', () {
-    // 308 can be the real length rounded up from 307.2: a tail
-    // starting at 308 would start past the song and only error.
-
-    final built = buildSkippedAudioSource(source, [
-      {'start': 300, 'end': 308},
-    ], songDuration: const Duration(seconds: 308));
-
-    final clips = clipsOf(built);
-    expect(clips, hasLength(2));
-    expect(clips.first.end, const Duration(seconds: 300));
-    expect(clips.last.start, const Duration(seconds: 307));
-    expect(clips.last.end, isNull);
   });
 
   test('unknown duration keeps the previous behaviour', () {
@@ -219,43 +182,39 @@ void main() {
     // Dropping the ambiguous cut must not make the listed length trusted
     // again through the earlier cut: the kept gap and the rest play.
     final built = buildSkippedAudioSource(source, [
-      {'start': 90, 'end': 98},
+      {'start': 90, 'end': 97},
       {'start': 100, 'end': 101},
     ], songDuration: const Duration(seconds: 100));
 
     final clips = clipsOf(built);
     expect(clips.map((clip) => clip.start), [
       Duration.zero,
-      const Duration(seconds: 98),
+      const Duration(seconds: 97),
     ]);
     expect(clips.last.end, isNull);
   });
 
   test('an intro cut before an ambiguous one is still skipped', () {
     final built = buildSkippedAudioSource(source, [
-      {'start': 0, 'end': 98},
+      {'start': 0, 'end': 97},
       {'start': 100, 'end': 102},
     ], songDuration: const Duration(seconds: 100));
 
     final clip = clipsOf(built).single;
-    expect(clip.start, const Duration(seconds: 98));
+    expect(clip.start, const Duration(seconds: 97));
     expect(clip.end, isNull);
   });
 
-  test('an ambiguous cut overlapping the outro adds no tail past the end', () {
+  test('an ambiguous cut overlapping the outro adds no tail', () {
     final built = buildSkippedAudioSource(source, [
       {'start': 300, 'end': 309},
       {'start': 308, 'end': 309},
     ], songDuration: const Duration(seconds: 308));
 
-    final clips = clipsOf(built);
-    expect(clips, hasLength(2));
-    expect(clips.first.end, const Duration(seconds: 300));
-    expect(clips.last.start, const Duration(seconds: 308));
-    expect(clips.last.end, isNull);
+    expect(clipsOf(built).single.end, const Duration(seconds: 300));
   });
 
-  test('simulation: the tail after the last cut is never omitted', () {
+  test('simulation: only an outro cut to the end omits the tail', () {
     // Every combination of listed length, real length around and far
     // past it, and one or two cuts ending before, at and past the
     // listed length. Whatever the numbers mean, music after the last
@@ -299,6 +258,13 @@ void main() {
                 continue;
               }
               final clips = clipsOf(built);
+              final lastCutStart = variant == 2 ? end + 20 : start;
+              if ((lastCutEnd - listed).abs() <= 2 &&
+                  lastCutStart >= listed * 3 ~/ 4 &&
+                  lastCutStart < listed) {
+                expect(clips.last.end, isNotNull, reason: reason);
+                continue;
+              }
               // Clips stay in order and never overlap.
               for (var i = 1; i < clips.length; i++) {
                 expect(

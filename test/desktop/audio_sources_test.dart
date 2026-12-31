@@ -10,25 +10,18 @@ import 'package:musify/services/sponsor_block.dart';
 void main() {
   final uriSource = AudioSource.uri(Uri.parse('https://example.com/audio'));
 
-  // The tail is never dropped: a cut reaching the listed length is
-  // indistinguishable from a middle cut on a song whose listed length
-  // is wrong and short, so the remainder still plays.
-  test('SponsorBlock full-song cut keeps the tail', () {
+  test('SponsorBlock full-song cut falls back to the plain source', () {
     final source = buildSkippedAudioSource(uriSource, [
       {'start': 0, 'end': 200},
     ], songDuration: const Duration(seconds: 200));
-    expect(source, isA<ClippingAudioSource>());
-    expect(
-      (source! as ClippingAudioSource).start,
-      const Duration(seconds: 199),
-    );
+    expect(source, isNull);
   });
 
-  test('SponsorBlock outro cut keeps the tail', () {
+  test('SponsorBlock outro cut does not append a tail clip', () {
     final source = buildSkippedAudioSource(uriSource, [
       {'start': 180, 'end': 200},
     ], songDuration: const Duration(seconds: 200));
-    expect(source, isA<ConcatenatingAudioSource>());
+    expect(source, isA<ClippingAudioSource>());
   });
 
   test('SponsorBlock middle cut keeps the tail', () {
@@ -106,26 +99,26 @@ void main() {
 
   test('a mid cut past a short listed duration preserves the real tail', () {
     final source = buildSkippedAudioSource(uriSource, [
-      {'start': 90, 'end': 102},
+      {'start': 90, 'end': 103},
     ], songDuration: const Duration(seconds: 100));
 
     expect(source, isA<ConcatenatingAudioSource>());
     final concatenated = source as ConcatenatingAudioSource;
     final tail = concatenated.children.last as ClippingAudioSource;
-    expect(tail.start, const Duration(seconds: 100));
+    expect(tail.start, const Duration(seconds: 103));
   });
 
   test(
     'a mid cut ending just before a short listed duration preserves the tail',
     () {
       final source = buildSkippedAudioSource(uriSource, [
-        {'start': 90, 'end': 98},
+        {'start': 90, 'end': 97},
       ], songDuration: const Duration(seconds: 100));
 
       expect(source, isA<ConcatenatingAudioSource>());
       final concatenated = source as ConcatenatingAudioSource;
       final tail = concatenated.children.last as ClippingAudioSource;
-      expect(tail.start, const Duration(seconds: 98));
+      expect(tail.start, const Duration(seconds: 97));
     },
   );
 

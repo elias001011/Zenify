@@ -123,18 +123,28 @@ AudioSource? buildSkippedAudioSource(
     if (end > lastEnd) lastEnd = end;
   }
 
+  // An outro cut to the end: the moment left over is not worth a clip.
+  final reachesListedEnd =
+      listedSeconds != null &&
+      (lastEnd - listedSeconds).abs() <= 2 &&
+      (mergedSegments.last['start'] == 0 ||
+          mergedSegments.last['start']! >= (listedSeconds * 3) ~/ 4);
+
   if (listedSeconds != null &&
       lastEnd >= listedSeconds &&
       lastEnd - listedSeconds <= 2) {
     lastEnd = lastEnd == listedSeconds ? listedSeconds - 1 : listedSeconds;
   }
-  children.add(
-    ClippingAudioSource(
-      child: source,
-      start: Duration(seconds: lastEnd),
-      tag: source.tag,
-    ),
-  );
+  if (!reachesListedEnd) {
+    children.add(
+      ClippingAudioSource(
+        child: source,
+        start: Duration(seconds: lastEnd),
+        tag: source.tag,
+      ),
+    );
+  }
+  if (children.isEmpty) return null;
   if (children.length == 1) return children.first;
   // ignore: deprecated_member_use
   return ConcatenatingAudioSource(children: children);
