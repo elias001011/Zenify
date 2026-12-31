@@ -63,12 +63,12 @@ void main() {
   );
 
   test(
-    'MediaArtworkCache reports errors via onError while returning null',
+    'DesktopMediaArtwork reports errors via onError while returning null',
     () async {
       final directory = await Directory.systemTemp.createTemp('zenify_artwork');
       addTearDown(() => directory.delete(recursive: true));
       Object? reportedError;
-      final cache = MediaArtworkCache(
+      final cache = DesktopMediaArtwork(
         cacheDirectory: () async => directory,
         read: (_) async => throw const HttpException('500'),
         onError: (error, _) => reportedError = error,

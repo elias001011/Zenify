@@ -217,7 +217,7 @@ class _TimeMachinePageState extends State<TimeMachinePage> {
       title: monthTitle,
       shareText: context.l10n!.shareRecapText(monthTitle),
       fileName: 'zenify-$monthKey-recap.png',
-      cards: ListeningRecapCards(
+      cards: ListeningRecapCard(
         periodLabel: periodLabel,
         minutes: monthDisplayMinutes(monthStats),
         songs: previewSongs,
@@ -243,7 +243,7 @@ class _TimeMachinePageState extends State<TimeMachinePage> {
       title: '${context.l10n!.annualRecap} $year',
       shareText: context.l10n!.shareRecapText(year),
       fileName: 'zenify-$year-recap.png',
-      cards: ListeningRecapCards(
+      cards: ListeningRecapCard(
         periodLabel: year,
         minutes: listeningStatsDisplayMinutes(
           totalSeconds,

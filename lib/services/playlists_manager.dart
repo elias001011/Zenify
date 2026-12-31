@@ -858,10 +858,10 @@ bool _storePlaylistSongs(Map playlist, List<dynamic> playlistSongs) {
   playlist['list'] = playlistSongs;
   try {
     if (playlist['source'] == 'user-created') {
-      final stored = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
-      if (stored == null) return false;
-      stored.playlist['list'] = playlistSongs;
-      unawaited(_saveCustomPlaylist(stored.folderIndex != null));
+      final found = _findCustomPlaylist(playlist['ytid']?.toString() ?? '');
+      if (found == null) return false;
+      found.playlist['list'] = playlistSongs;
+      unawaited(_saveCustomPlaylist(found.folderIndex != null));
     } else {
       final playlistId = playlist['ytid']?.toString();
 

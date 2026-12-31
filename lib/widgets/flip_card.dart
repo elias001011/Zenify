@@ -43,7 +43,7 @@ class FlipCard extends StatefulWidget {
 
 class _FlipCardState extends State<FlipCard>
     with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
+  late final _animationController = AnimationController(
     // Slower than the rest of the app on purpose: the flip is a show.
     duration: const Duration(milliseconds: 640),
     vsync: this,
@@ -55,8 +55,8 @@ class _FlipCardState extends State<FlipCard>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (_reduceMotion && _controller.isAnimating) {
-      _controller.value = widget.flipped ? 1 : 0;
+    if (_reduceMotion && _animationController.isAnimating) {
+      _animationController.value = widget.flipped ? 1 : 0;
     }
   }
 
@@ -65,24 +65,26 @@ class _FlipCardState extends State<FlipCard>
     super.didUpdateWidget(oldWidget);
     if (widget.flipped == oldWidget.flipped) return;
     if (_reduceMotion) {
-      _controller.value = widget.flipped ? 1 : 0;
+      _animationController.value = widget.flipped ? 1 : 0;
     } else {
-      widget.flipped ? _controller.forward() : _controller.reverse();
+      widget.flipped
+          ? _animationController.forward()
+          : _animationController.reverse();
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _animationController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: _controller,
+      animation: _animationController,
       builder: (context, child) {
-        final angle = _controller.value * math.pi;
+        final angle = _animationController.value * math.pi;
         // Only the side in view is built.
         return Transform(
           alignment: Alignment.center,

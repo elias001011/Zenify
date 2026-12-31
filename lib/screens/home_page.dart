@@ -340,7 +340,7 @@ class _HomePageState extends State<HomePage> {
                   title: context.l10n!.timeMachine,
                   icon: FluentIcons.data_trending_24_filled,
                 ),
-                ListeningRecapCards(
+                ListeningRecapCard(
                   periodLabel: periodLabel,
                   minutes: displayMinutes,
                   songs: previewSongs,

@@ -181,11 +181,11 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
 
   void _onVerticalDragEnd(DragEndDetails details) {
     if ((details.primaryVelocity ?? 0) < _swipeUpVelocity) {
-      _navigateToNowPlaying();
+      _openNowPlaying();
     }
   }
 
-  void _navigateToNowPlaying() {
+  void _openNowPlaying() {
     if (OpenOverflowMenu.close()) return;
     Navigator.of(context).push(buildNowPlayingRoute());
   }
@@ -207,7 +207,7 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
         onVerticalDragEnd: _onVerticalDragEnd,
-        onTap: _navigateToNowPlaying,
+        onTap: _openNowPlaying,
         child: SizedBox(
           height: MiniPlayer.playerHeight,
           child: ClipRRect(
@@ -218,14 +218,14 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
                   ? _wideBody(context)
                   : Row(
                       children: [
-                        _ArtworkWidget(metadata: metadata),
+                        _Artwork(metadata: metadata),
                         Expanded(child: _metadata(context)),
                         _controls(
-                          _ControlsWidget(
+                          _Controls(
                             colorScheme: colorScheme,
                             playbackState: widget.playbackState,
                             hasNext: widget.hasNext,
-                            duration: metadata.duration,
+                            fallbackDuration: metadata.duration,
                             live: metadata.extras?['isLive'] == true,
                           ),
                         ),
@@ -252,7 +252,7 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
         FadeTransition(opacity: animation, child: child),
     child: KeyedSubtree(
       key: ValueKey(widget.metadata.id),
-      child: _MetadataWidget(
+      child: _Metadata(
         title: widget.metadata.title,
         artist: widget.metadata.artist,
         colorScheme: widget.colorScheme,
@@ -327,7 +327,7 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
           Expanded(
             child: Row(
               children: [
-                _ArtworkWidget(metadata: widget.metadata),
+                _Artwork(metadata: widget.metadata),
                 Expanded(child: _metadata(context)),
               ],
             ),
@@ -354,8 +354,8 @@ class _MiniPlayerBodyState extends State<_MiniPlayerBody> {
   );
 }
 
-class _ArtworkWidget extends StatelessWidget {
-  const _ArtworkWidget({required this.metadata});
+class _Artwork extends StatelessWidget {
+  const _Artwork({required this.metadata});
   final MediaItem metadata;
 
   @override
@@ -387,8 +387,8 @@ class _ArtworkWidget extends StatelessWidget {
   }
 }
 
-class _MetadataWidget extends StatelessWidget {
-  const _MetadataWidget({
+class _Metadata extends StatelessWidget {
+  const _Metadata({
     required this.title,
     required this.artist,
     required this.colorScheme,
@@ -442,19 +442,19 @@ class _MetadataWidget extends StatelessWidget {
   }
 }
 
-class _ControlsWidget extends StatelessWidget {
-  const _ControlsWidget({
+class _Controls extends StatelessWidget {
+  const _Controls({
     required this.colorScheme,
     required this.playbackState,
     required this.hasNext,
-    required this.duration,
+    required this.fallbackDuration,
     required this.live,
   });
 
   final ColorScheme colorScheme;
   final PlaybackState playbackState;
   final bool hasNext;
-  final Duration? duration;
+  final Duration? fallbackDuration;
 
   /// A radio station has no length: no ring to fill around the play button.
   final bool live;
@@ -474,10 +474,10 @@ class _ControlsWidget extends StatelessWidget {
           // The ring that follows the song, as on phones, wherever the mini
           // player is compact. The wide one has room for the transport row, and
           // a ring around its play button would be too big.
-          _CircularPlayButton(
+          _PlayButton(
             colorScheme: colorScheme,
             playbackState: playbackState,
-            duration: duration,
+            fallbackDuration: fallbackDuration,
             live: live,
           ),
           if (hasNext) ...[
@@ -500,11 +500,11 @@ class _ControlsWidget extends StatelessWidget {
   }
 }
 
-class _CircularPlayButton extends StatelessWidget {
-  const _CircularPlayButton({
+class _PlayButton extends StatelessWidget {
+  const _PlayButton({
     required this.colorScheme,
     required this.playbackState,
-    required this.duration,
+    required this.fallbackDuration,
     required this.live,
   });
 
@@ -512,7 +512,7 @@ class _CircularPlayButton extends StatelessWidget {
   final PlaybackState playbackState;
 
   /// The song's known length, until the player reports its own.
-  final Duration? duration;
+  final Duration? fallbackDuration;
   final bool live;
 
   @override
@@ -538,7 +538,7 @@ class _CircularPlayButton extends StatelessWidget {
                   final total =
                       position != null && position.duration > Duration.zero
                       ? position.duration
-                      : (duration ?? Duration.zero);
+                      : (fallbackDuration ?? Duration.zero);
                   return CustomPaint(
                     size: const Size(48, 48),
                     painter: _WavyProgressPainter(

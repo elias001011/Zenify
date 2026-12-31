@@ -115,7 +115,7 @@ class _SearchPageState extends State<SearchPage> {
     text: widget.initialQuery ?? '',
   );
   final FocusNode _inputNode = FocusNode();
-  final ValueNotifier<bool> _fetchingSongs = ValueNotifier(false);
+  final ValueNotifier<bool> _loading = ValueNotifier(false);
   int maxSongsInList = 15;
   List<dynamic> _songsSearchResult = [];
   List<Map<String, dynamic>> _artistsSearchResult = [];
@@ -128,10 +128,10 @@ class _SearchPageState extends State<SearchPage> {
   SearchMix? _mix;
   bool _hasSubmittedSearch = false;
   bool _editingQuery = false;
-  List<String> _suggestionsList = [];
+  List<String> _suggestions = [];
   Timer? _debounce;
-  int _latestSuggestionRequest = 0;
-  int _latestSearchRequest = 0;
+  int _suggestionRequestId = 0;
+  int _searchRequestId = 0;
 
   @override
   void initState() {
@@ -155,7 +155,7 @@ class _SearchPageState extends State<SearchPage> {
     final query = widget.initialQuery;
     if (query == null || query.trim().isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_submitSearch(query));
+      if (mounted) unawaited(_submit(query));
     });
   }
 
@@ -172,11 +172,11 @@ class _SearchPageState extends State<SearchPage> {
   void _onOfflineChanged() {
     if (!offlineMode.value) return;
     _debounce?.cancel();
-    _latestSuggestionRequest++;
-    _suggestionsList = [];
+    _suggestionRequestId++;
+    _suggestions = [];
     if (_editingQuery) {
-      _latestSearchRequest++;
-      _fetchingSongs.value = false;
+      _searchRequestId++;
+      _loading.value = false;
       setState(() {});
       return;
     }
@@ -204,7 +204,7 @@ class _SearchPageState extends State<SearchPage> {
       _updateSearchMix(
         query,
         videoId: videoId,
-        allowQueryMix: videoId == null && !_fetchingSongs.value,
+        allowQueryMix: videoId == null && !_loading.value,
       );
     });
   }
@@ -212,17 +212,17 @@ class _SearchPageState extends State<SearchPage> {
   void _onQueryChanged(String query) {
     // debounce suggestions to avoid rapid API calls
     _debounce?.cancel();
-    final requestId = ++_latestSuggestionRequest;
+    final requestId = ++_suggestionRequestId;
 
     if (query.trim().isEmpty) {
       unawaited(search());
       return;
     }
-    _latestSearchRequest++;
-    _fetchingSongs.value = false;
+    _searchRequestId++;
+    _loading.value = false;
     setState(() {
       _editingQuery = true;
-      _suggestionsList = [];
+      _suggestions = [];
     });
     // Suggestions come from YouTube.
     if (offlineMode.value) return;
@@ -232,12 +232,12 @@ class _SearchPageState extends State<SearchPage> {
         final searchSuggestions = await getSearchSuggestions(query);
 
         if (!mounted ||
-            requestId != _latestSuggestionRequest ||
+            requestId != _suggestionRequestId ||
             _searchBar.text != query) {
           return;
         }
 
-        _suggestionsList = List<String>.from(searchSuggestions);
+        _suggestions = List<String>.from(searchSuggestions);
         if (mounted) setState(() {});
       } catch (e, stackTrace) {
         logger.log(
@@ -249,7 +249,7 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  Future<void> _submitSearch([String? query]) async {
+  Future<void> _submit([String? query]) async {
     // Picking a recent search or a suggestion closes the keyboard at
     // once; it must not cover the results while the search runs.
     _inputNode.unfocus();
@@ -260,9 +260,9 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
 
-    _latestSuggestionRequest++;
+    _suggestionRequestId++;
     _debounce?.cancel();
-    _suggestionsList = [];
+    _suggestions = [];
     _editingQuery = false;
     await search();
   }
@@ -272,18 +272,18 @@ class _SearchPageState extends State<SearchPage> {
     offlineMode.removeListener(_onOfflineChanged);
     moodsEnabled.removeListener(_onMoodsChanged);
     searchFocusRequest.removeListener(_focusOnRequest);
-    _latestSearchRequest++;
-    _latestSuggestionRequest++;
+    _searchRequestId++;
+    _suggestionRequestId++;
     _searchBar.dispose();
     _inputNode.dispose();
-    _fetchingSongs.dispose();
+    _loading.dispose();
     _debounce?.cancel();
     super.dispose();
   }
 
   Future<void> search() async {
     final query = _searchBar.text.trim();
-    final requestId = ++_latestSearchRequest;
+    final requestId = ++_searchRequestId;
     final videoId = youtubeVideoIdFromUrl(query);
 
     if (query.isEmpty) {
@@ -296,13 +296,13 @@ class _SearchPageState extends State<SearchPage> {
       _mix = null;
       _hasSubmittedSearch = false;
       _editingQuery = false;
-      _suggestionsList = [];
-      _fetchingSongs.value = false;
+      _suggestions = [];
+      _loading.value = false;
       if (mounted) setState(() {});
       return;
     }
     _hasSubmittedSearch = true;
-    _fetchingSongs.value = true;
+    _loading.value = true;
 
     final offline = offlineMode.value;
     _libraryResult = videoId == null
@@ -372,7 +372,7 @@ class _SearchPageState extends State<SearchPage> {
 
     // Offline, the library is all there is to search.
     if (offline) {
-      _fetchingSongs.value = false;
+      _loading.value = false;
       if (mounted) setState(() {});
       return;
     }
@@ -392,7 +392,7 @@ class _SearchPageState extends State<SearchPage> {
           0,
           videoId,
         ).timeout(const Duration(seconds: 15));
-        if (!mounted || requestId != _latestSearchRequest) return;
+        if (!mounted || requestId != _searchRequestId) return;
         setState(() {
           _songsSearchResult = libraryFirst(_libraryResult.songs, [
             song,
@@ -433,7 +433,7 @@ class _SearchPageState extends State<SearchPage> {
       ]);
 
       final [songs, artists] = await top;
-      if (!mounted || requestId != _latestSearchRequest) return;
+      if (!mounted || requestId != _searchRequestId) return;
       if (failed) warnFailed();
       setState(() {
         _songsSearchResult = libraryFirst(
@@ -448,7 +448,7 @@ class _SearchPageState extends State<SearchPage> {
       });
 
       final [albums, playlists] = await rest;
-      if (!mounted || requestId != _latestSearchRequest) return;
+      if (!mounted || requestId != _searchRequestId) return;
       if (failed) warnFailed();
       setState(() {
         _albumsSearchResult = libraryFirst(_libraryAlbums(true), albums);
@@ -461,10 +461,10 @@ class _SearchPageState extends State<SearchPage> {
         error: e,
         stackTrace: stackTrace,
       );
-      if (mounted && requestId == _latestSearchRequest) warnFailed();
+      if (mounted && requestId == _searchRequestId) warnFailed();
     } finally {
-      if (mounted && requestId == _latestSearchRequest) {
-        _fetchingSongs.value = false;
+      if (mounted && requestId == _searchRequestId) {
+        _loading.value = false;
         if (mounted) setState(() {});
       }
     }
@@ -527,8 +527,8 @@ class _SearchPageState extends State<SearchPage> {
   ) async {
     bool stillSearching() =>
         mounted &&
-        requestId == _latestSearchRequest &&
-        _fetchingSongs.value &&
+        requestId == _searchRequestId &&
+        _loading.value &&
         !offlineMode.value;
 
     final songs = await fetchSongsList(query, rethrowErrors: true);
@@ -562,9 +562,9 @@ class _SearchPageState extends State<SearchPage> {
         controller: _searchBar,
         focusNode: _inputNode,
         autofocus: widget.autofocus,
-        loading: _fetchingSongs,
+        loading: _loading,
         onChanged: _onQueryChanged,
-        onSubmitted: (_) => unawaited(_submitSearch()),
+        onSubmitted: (_) => unawaited(_submit()),
       ),
       body: SingleChildScrollView(
         // A little air between the island and the first list.
@@ -600,7 +600,7 @@ class _SearchPageState extends State<SearchPage> {
       final recent = (_editingQuery ? matches.take(5) : matches).toSet();
       final choices = [
         ...recent,
-        ..._suggestionsList.where((query) => !recent.contains(query)),
+        ..._suggestions.where((query) => !recent.contains(query)),
       ];
       if (choices.isEmpty) return const SizedBox.shrink();
       return MusicListSurface(
@@ -614,7 +614,7 @@ class _SearchPageState extends State<SearchPage> {
                     ? FluentIcons.history_24_regular
                     : FluentIcons.search_24_regular,
                 borderRadius: getItemBorderRadius(index, choices.length),
-                onTap: () => _submitSearch(query),
+                onTap: () => _submit(query),
                 onLongPress: recent.contains(query)
                     ? () => _removeRecentSearch(context, query)
                     : null,
@@ -786,16 +786,16 @@ class _SearchPageState extends State<SearchPage> {
       final albumsCount = _albumsSearchResult.length;
 
       for (var index = 0; index < albumsCount; index++) {
-        final playlist = _albumsSearchResult[index];
+        final album = _albumsSearchResult[index];
         final borderRadius = getItemBorderRadius(index, albumsCount);
 
         rows.add(
           PlaylistBar(
-            key: listItemKey('search_album', index, playlist),
-            playlist['title'],
-            playlistId: playlist['ytid'],
-            playlistArtwork: playlist['image'],
-            playlistData: _inLibrary(playlist) ? playlist : null,
+            key: listItemKey('search_album', index, album),
+            album['title'],
+            playlistId: album['ytid'],
+            playlistArtwork: album['image'],
+            playlistData: _inLibrary(album) ? album : null,
             cubeIcon: FluentIcons.cd_16_filled,
             isAlbum: true,
             borderRadius: borderRadius,
@@ -879,7 +879,7 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
 
-    if (widgets.isEmpty && _mix == null && !_fetchingSongs.value) {
+    if (widgets.isEmpty && _mix == null && !_loading.value) {
       return Padding(
         key: const ValueKey('noResults'),
         padding: const EdgeInsets.symmetric(vertical: 24),

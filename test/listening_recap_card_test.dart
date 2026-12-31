@@ -69,7 +69,7 @@ void main() {
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Column(
                     children: [
-                      ListeningRecapCards(
+                      ListeningRecapCard(
                         periodLabel: 'December 2026',
                         minutes: 3,
                         songs: const [],

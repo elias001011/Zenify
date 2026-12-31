@@ -35,8 +35,8 @@ const recapActionPadding = EdgeInsets.fromLTRB(4, 6, 4, 0);
 
 /// A listening period in cards: minutes and the top artist side by side,
 /// then the top songs.
-class ListeningRecapCards extends StatelessWidget {
-  const ListeningRecapCards({
+class ListeningRecapCard extends StatelessWidget {
+  const ListeningRecapCard({
     required this.periodLabel,
     required this.minutes,
     required this.songs,
@@ -120,7 +120,7 @@ class ListeningRecapCards extends StatelessWidget {
   }
 }
 
-/// "See all" under [ListeningRecapCards], outside what a shared recap shows.
+/// "See all" under [ListeningRecapCard], outside what a shared recap shows.
 class RecapSeeAllButton extends StatelessWidget {
   const RecapSeeAllButton({required this.onPressed, super.key});
 

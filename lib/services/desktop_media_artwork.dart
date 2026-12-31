@@ -61,9 +61,9 @@ class MediaArtworkState {
   }
 }
 
-/// Caches covers for system media controls.
-class MediaArtworkCache {
-  MediaArtworkCache({
+/// Supplies square, square covers to MPRIS and SMTC without stretching them.
+class DesktopMediaArtwork {
+  DesktopMediaArtwork({
     Future<Directory> Function()? cacheDirectory,
     Future<List<int>> Function(Uri)? read,
     this.allowNetwork,
@@ -135,7 +135,7 @@ class MediaArtworkCache {
         if (bytes.length > maxSourceBytes) {
           throw const FormatException('Artwork exceeds the size limit');
         }
-        final png = await _thumbnail(bytes);
+        final png = await _square(bytes);
         final staging = await directory.createTemp('.pending-');
         final temporary = File('${staging.path}/$key.png');
         try {
@@ -251,14 +251,14 @@ class MediaArtworkCache {
     return bytes.takeBytes();
   }
 
-  Future<Uint8List> _thumbnail(List<int> bytes) async {
+  Future<Uint8List> _square(List<int> bytes) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(
       bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
     );
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     ui.Image? image;
-    ui.Image? cropped;
+    ui.Image? square;
     ui.Picture? picture;
     try {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
@@ -297,11 +297,11 @@ class MediaArtworkCache {
         ui.Paint()..filterQuality = ui.FilterQuality.high,
       );
       picture = recorder.endRecording();
-      cropped = await picture.toImage(_maxSide, _maxSide);
-      final png = await cropped.toByteData(format: ui.ImageByteFormat.png);
+      square = await picture.toImage(_maxSide, _maxSide);
+      final png = await square.toByteData(format: ui.ImageByteFormat.png);
       return png!.buffer.asUint8List();
     } finally {
-      cropped?.dispose();
+      square?.dispose();
       picture?.dispose();
       image?.dispose();
       codec?.dispose();

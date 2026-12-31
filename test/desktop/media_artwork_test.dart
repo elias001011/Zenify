@@ -42,7 +42,7 @@ void main() {
     () async {
       for (final size in [(300, 100), (100, 300)]) {
         final bytes = await _stripedImage(size.$1, size.$2);
-        final cache = MediaArtworkCache(
+        final cache = DesktopMediaArtwork(
           cacheDirectory: () async => directory,
           read: (_) async => bytes,
         );
@@ -72,7 +72,7 @@ void main() {
       var reads = 0;
       final bytes = await _stripedImage(300, 100);
       final source = Uri.parse('https://example.com/cover.png');
-      final cache = MediaArtworkCache(
+      final cache = DesktopMediaArtwork(
         cacheDirectory: () async => directory,
         read: (_) async {
           reads++;
@@ -85,7 +85,7 @@ void main() {
       ]);
       expect(results.first, results.last);
       expect(reads, 1);
-      final nextSession = MediaArtworkCache(
+      final nextSession = DesktopMediaArtwork(
         cacheDirectory: () async => directory,
         read: (_) async {
           throw StateError('Must use the cached square');
@@ -96,7 +96,7 @@ void main() {
   );
 
   test('missing artwork does not fail playback metadata', () async {
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async {
         throw const HttpException('404');
@@ -115,7 +115,7 @@ void main() {
       final bytes = await _stripedImage(200, 100);
       var online = false;
       var requests = 0;
-      final cache = MediaArtworkCache(
+      final cache = DesktopMediaArtwork(
         cacheDirectory: () async => directory,
         allowNetwork: () => online,
         read: (_) async {
@@ -138,13 +138,13 @@ void main() {
     'local artwork is accepted at the byte limit and rejected above it',
     () async {
       final png = await _stripedImage(30, 10);
-      final bytes = Uint8List(MediaArtworkCache.maxSourceBytes + 1)
+      final bytes = Uint8List(DesktopMediaArtwork.maxSourceBytes + 1)
         ..setRange(0, png.length, png);
       final source = File('${directory.path}/cover.png');
-      final cache = MediaArtworkCache(cacheDirectory: () async => directory);
+      final cache = DesktopMediaArtwork(cacheDirectory: () async => directory);
 
       await source.writeAsBytes(
-        bytes.sublist(0, MediaArtworkCache.maxSourceBytes),
+        bytes.sublist(0, DesktopMediaArtwork.maxSourceBytes),
       );
       expect(await cache.resolve(source.uri), isNotNull);
 
@@ -162,7 +162,7 @@ void main() {
     server.listen((request) async {
       requests++;
       final oversized = request.uri.path != '/valid';
-      final length = MediaArtworkCache.maxSourceBytes + (oversized ? 1 : 0);
+      final length = DesktopMediaArtwork.maxSourceBytes + (oversized ? 1 : 0);
       if (request.uri.path == '/declared') {
         request.response.contentLength = length;
       }
@@ -175,7 +175,7 @@ void main() {
       }
     });
 
-    final cache = MediaArtworkCache(cacheDirectory: () async => directory);
+    final cache = DesktopMediaArtwork(cacheDirectory: () async => directory);
     final base = 'http://127.0.0.1:${server.port}';
     await HttpOverrides.runZoned(() async {
       expect(await cache.resolve(Uri.parse('$base/valid')), isNotNull);
@@ -187,9 +187,9 @@ void main() {
 
   test('injected artwork readers cannot bypass the byte limit', () async {
     final png = await _stripedImage(30, 10);
-    final bytes = Uint8List(MediaArtworkCache.maxSourceBytes + 1)
+    final bytes = Uint8List(DesktopMediaArtwork.maxSourceBytes + 1)
       ..setRange(0, png.length, png);
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -198,7 +198,7 @@ void main() {
 
   test('artwork with excessive dimensions is rejected', () async {
     final bytes = await _stripedImage(16385, 1);
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -208,7 +208,7 @@ void main() {
   test('very tall and wide artwork remains center-cropped', () async {
     for (final size in [(20, 4096), (4096, 20)]) {
       final bytes = await _stripedImage(size.$1, size.$2);
-      final cache = MediaArtworkCache(
+      final cache = DesktopMediaArtwork(
         cacheDirectory: () async => directory,
         read: (_) async => bytes,
       );
@@ -231,7 +231,7 @@ void main() {
     var reads = 0;
     final bytes = await _stripedImage(300, 100);
     final source = Uri.parse('https://example.com/retry.png');
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async {
         if (++reads == 1) throw const HttpException('Temporary failure');
@@ -249,7 +249,7 @@ void main() {
     var reads = 0;
     final bytes = await _stripedImage(300, 100);
     final source = Uri.parse('https://example.com/removed.png');
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async {
         reads++;
@@ -265,7 +265,7 @@ void main() {
 
   test('pruning bounds file count and preserves current covers', () async {
     final bytes = await _stripedImage(300, 100);
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -283,7 +283,7 @@ void main() {
         .list()
         .where((f) => f.path.endsWith('.png'))
         .toList();
-    expect(files.length, MediaArtworkCache.maxCacheEntries);
+    expect(files.length, DesktopMediaArtwork.maxCacheEntries);
     expect(await File.fromUri(first).exists(), true);
     expect(await File.fromUri(second!).exists(), true);
     expect(await unrelated.readAsString(), 'keep');
@@ -300,7 +300,7 @@ void main() {
       await file.close();
     }
     final bytes = await _stripedImage(300, 100);
-    final cache = MediaArtworkCache(
+    final cache = DesktopMediaArtwork(
       cacheDirectory: () async => directory,
       read: (_) async => bytes,
     );
@@ -311,7 +311,7 @@ void main() {
     await for (final file in folder.list()) {
       total += (await file.stat()).size;
     }
-    expect(total, lessThanOrEqualTo(MediaArtworkCache.maxCacheBytes));
+    expect(total, lessThanOrEqualTo(DesktopMediaArtwork.maxCacheBytes));
     expect(await File.fromUri(result!).exists(), true);
   });
 
@@ -321,7 +321,7 @@ void main() {
     final results = await Future.wait(
       List.generate(
         32,
-        (_) => MediaArtworkCache(
+        (_) => DesktopMediaArtwork(
           cacheDirectory: () async => directory,
           read: (_) async => bytes,
         ).resolve(source),

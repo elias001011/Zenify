@@ -160,9 +160,9 @@ class OfflinePlaylistService {
   /// Marks [playlist] offline when all of its songs are available locally.
   void checkAndAutoMarkOffline(Map playlist) {
     if (playlist['playlistSongsIncomplete'] == true) return;
-    final list = playlist['list'];
-    if (list != null && list is! List) {
-      logger.log('Invalid song list for playlist ${playlist['ytid']}');
+    final pList = playlist['pList'];
+    if (pList != null && pList is! List) {
+      logger.log('Invalid song pList for playlist ${playlist['ytid']}');
       return;
     }
     _autoMarkPlaylists([playlist]);

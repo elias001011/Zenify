@@ -731,7 +731,7 @@ Future<String?> initialisation() async {
 
 Future<void> initializeWindowsMediaControls() async {
   if (defaultTargetPlatform != TargetPlatform.windows) return;
-  final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
+  final artwork = DesktopMediaArtwork(allowNetwork: () => !offlineMode.value);
   final controls = WindowsMediaControls(
     canGoNext: () => audioHandler.canSkipToNext,
     canGoPrevious: () => audioHandler.canSkipToPrevious,
@@ -762,7 +762,7 @@ Future<void> initializeWindowsMediaControls() async {
 Future<void> initializeLinuxMediaControls() async {
   if (defaultTargetPlatform != TargetPlatform.linux) return;
 
-  final artwork = MediaArtworkCache(allowNetwork: () => !offlineMode.value);
+  final artwork = DesktopMediaArtwork(allowNetwork: () => !offlineMode.value);
   final controls = LinuxMediaControls(
     handler: audioHandler,
     skipToNext: () => audioHandler.skipToNext(
