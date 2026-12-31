@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart' show audioHandler;
@@ -66,18 +67,15 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('Play'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 130));
-    expect(
-      tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
-      isFalse,
-    );
+    final play = find.byIcon(FluentIcons.play_24_filled);
+    expect(play, findsOneWidget);
+    // Not shifted: the glyph already centres its triangle, as in Musify.
+    expect(tester.getCenter(play), tester.getCenter(find.byType(IconButton)));
     await tester.tap(find.byTooltip('Play'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 130));
     expect(find.byTooltip('Pause'), findsOneWidget);
-    expect(
-      tester.widget<PlayPauseIcon>(find.byType(PlayPauseIcon)).playing,
-      isTrue,
-    );
+    expect(find.byIcon(FluentIcons.pause_24_filled), findsOneWidget);
     handler.pauseAcknowledged.complete();
     await tester.pumpWidget(const SizedBox());
   });

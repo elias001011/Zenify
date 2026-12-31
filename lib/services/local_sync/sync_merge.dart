@@ -604,8 +604,6 @@ class SyncDocument {
       final metadata = _portableMap(item)..remove('list');
       result[_key('customPlaylists', '', id)] = metadata;
       result[_key('playlistLocation', '', id)] = folder;
-      // One song record per song, but the order keeps every copy: a
-      // playlist may hold the same song twice, in two places.
       final ids = <String>[];
       final seen = <String>{};
       for (final song in item['list']) {

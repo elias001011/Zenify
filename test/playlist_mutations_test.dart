@@ -487,7 +487,7 @@ void main() {
     ]);
   });
 
-  test('playlist folder lifecycle moves and restores playlists', () {
+  test('playlist folder lifecycle moves and restores playlists', () async {
     expect(createPlaylistFolder('  Rock  '), 'Added successfully');
     final folder = userPlaylistFolders.value.single;
     final folderId = folder['id'] as String;
@@ -507,6 +507,8 @@ void main() {
     };
     userCustomPlaylists.value = [custom];
 
+    // The id is the creation time in milliseconds.
+    await Future<void>.delayed(const Duration(milliseconds: 2));
     expect(createPlaylistFolder('Jazz'), 'Added successfully');
 
     expect(renamePlaylistFolder(folderId, 'Jazz'), 'Folder already exists');

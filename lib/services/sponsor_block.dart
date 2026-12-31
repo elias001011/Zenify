@@ -23,33 +23,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
-import 'package:musify/services/local_files_service.dart';
 import 'package:musify/services/proxy_manager.dart';
 
-List<Map<String, int>> _mergeSkipSegments(List<Map<String, int>> segments) {
-  final sorted = [...segments]
-    ..sort((a, b) => a['start']!.compareTo(b['start']!));
-  final merged = <Map<String, int>>[];
-  for (final segment in sorted) {
-    if (segment['end']! <= segment['start']!) continue;
-    if (merged.isNotEmpty && segment['start']! <= merged.last['end']!) {
-      merged.last['end'] = merged.last['end']! > segment['end']!
-          ? merged.last['end']!
-          : segment['end']!;
-    } else {
-      merged.add({...segment});
-    }
-  }
-  return merged;
-}
-
 /// Fetches segments, throwing if the request fails.
-Future<List<Map<String, int>>> fetchSponsorBlockSegments(
-  String id, {
-  int timeoutSeconds = 10,
-}) async {
-  // A local file's id is never sent out, so it has no segments to fetch.
-  if (isLocalSongId(id)) return [];
+Future<List<Map<String, int>>> fetchSponsorBlockSegments(String id) async {
   final res = await ProxyManager().getProxiedResponse(
     Uri(
       scheme: 'https',
@@ -68,7 +45,6 @@ Future<List<Map<String, int>>> fetchSponsorBlockSegments(
         'actionType': 'skip',
       },
     ),
-    timeoutSeconds: timeoutSeconds,
   );
   // 404 is how the API answers "this video has no segments", so it is a real
   // empty result and safe to remember. Any other non-200 is a failure, and
@@ -79,7 +55,7 @@ Future<List<Map<String, int>>> fetchSponsorBlockSegments(
   }
 
   final data = jsonDecode(res.body) as List;
-  return _mergeSkipSegments([
+  return normalizeSponsorBlockSegments([
     for (final obj in data)
       {
         'start': (obj['segment'].first as num).floor(),
@@ -117,28 +93,21 @@ AudioSource? buildSkippedAudioSource(
   List<Map<String, int>> segments, {
   Duration? songDuration,
 }) {
-  final sortedSegments = [
-    for (final segment in segments)
-      if ((segment['end'] ?? 0) > (segment['start'] ?? 0))
-        <String, int>{
-          'start': segment['start'] ?? 0,
-          'end': segment['end'] ?? 0,
-        },
-  ]..sort((a, b) => a['start']!.compareTo(b['start']!));
-  final children = <AudioSource>[];
-  // A stored length can be wrong and short, so it never drops what
-  // comes after a middle cut: the tail always enters.
   final listedSeconds = songDuration?.inSeconds;
-  final cuts = [
-    for (final segment in sortedSegments)
+  // A cut right at a listed length can be the end of a wrong, short one: it
+  // plays, and the rest of the song always comes after the last cut.
+  final mergedSegments = [
+    for (final segment in normalizeSponsorBlockSegments(segments))
       if (listedSeconds == null ||
-          (segment['start'] ?? 0) < listedSeconds ||
-          (segment['end'] ?? 0) > listedSeconds + 2)
+          segment['start']! < listedSeconds ||
+          segment['end']! > listedSeconds + 2)
         segment,
   ];
-  if (cuts.isEmpty) return null;
+  if (mergedSegments.isEmpty) return null;
+
+  final children = <AudioSource>[];
   var lastEnd = 0;
-  for (final segment in cuts) {
+  for (final segment in mergedSegments) {
     final start = segment['start'] ?? 0;
     final end = segment['end'] ?? 0;
     if (start > lastEnd) {
@@ -153,16 +122,16 @@ AudioSource? buildSkippedAudioSource(
     }
     if (end > lastEnd) lastEnd = end;
   }
-  final tailStart =
-      listedSeconds != null &&
-          lastEnd >= listedSeconds &&
-          lastEnd - listedSeconds <= 2
-      ? (lastEnd == listedSeconds ? listedSeconds - 1 : listedSeconds)
-      : lastEnd;
+
+  if (listedSeconds != null &&
+      lastEnd >= listedSeconds &&
+      lastEnd - listedSeconds <= 2) {
+    lastEnd = lastEnd == listedSeconds ? listedSeconds - 1 : listedSeconds;
+  }
   children.add(
     ClippingAudioSource(
       child: source,
-      start: Duration(seconds: tailStart),
+      start: Duration(seconds: lastEnd),
       tag: source.tag,
     ),
   );

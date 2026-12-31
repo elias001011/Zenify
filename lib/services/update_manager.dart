@@ -236,7 +236,9 @@ bool isLatestVersionHigher(String appVersion, String latestVersion) {
 
 Future<String> getCPUArchitecture() async {
   final info = await Process.run('uname', ['-m']);
-  return info.stdout.toString().trim();
+  final cpu = info.stdout.toString().replaceAll('\n', '');
+
+  return cpu;
 }
 
 /// Release asset names that fit this install, best first.

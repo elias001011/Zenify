@@ -121,7 +121,7 @@ class AboutPage extends StatelessWidget {
               context.l10n!.aboutSourceCode,
               FluentIcons.code_24_regular,
               description: 'github.com/$appRepository',
-              borderRadius: commonCustomBarRadius,
+              borderRadius: commonCustomBarRadiusFirst,
               onTap: () =>
                   launchURL(Uri.parse('https://github.com/$appRepository')),
             ),
@@ -129,7 +129,7 @@ class AboutPage extends StatelessWidget {
               context.l10n!.aboutDiscussions,
               FluentIcons.chat_24_regular,
               description: 'github.com/$appRepository/discussions',
-              borderRadius: commonCustomBarRadius,
+              borderRadius: commonCustomBarRadiusLast,
               onTap: () => launchURL(
                 Uri.parse('https://github.com/$appRepository/discussions'),
               ),

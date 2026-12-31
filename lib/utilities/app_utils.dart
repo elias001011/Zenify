@@ -124,8 +124,7 @@ String formatMonthPeriodLabel(
       : '${label[0].toUpperCase()}${label.substring(1)}';
 }
 
-/// The stream [quality] picks, or the current setting when none is given:
-/// a resolution that started before a quality change keeps its own.
+/// The stream [quality] picks, so a mid-flight quality change keeps its own.
 AudioOnlyStreamInfo? selectAudioOnlyStreamForQuality(
   List<AudioOnlyStreamInfo> availableSources, {
   String? quality,

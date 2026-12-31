@@ -429,7 +429,7 @@ void main() {
             reason:
                 'Playback must fit the viewport without scrolling the controls',
           );
-          final play = tester.getCenter(find.byType(PlayPauseIcon).last);
+          final play = tester.getCenter(find.byType(PlaybackIconSwitcher).last);
           for (final icon in [
             FluentIcons.previous_24_filled,
             FluentIcons.next_24_filled,
@@ -450,7 +450,7 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
           expect(
-            tester.getCenter(find.byType(PlayPauseIcon).last).dy,
+            tester.getCenter(find.byType(PlaybackIconSwitcher).last).dy,
             closeTo(play.dy, 0.1),
           );
           // The volume is a button among the actions, like in every layout;

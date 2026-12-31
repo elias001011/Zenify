@@ -208,7 +208,7 @@ Future<List<dynamic>> getUserPlaylists() async {
     }
   });
 
-  return Future.wait(futures);
+  return (await Future.wait(futures)).toList();
 }
 
 Future<String> addUserPlaylist(String input, BuildContext context) async {
@@ -1061,12 +1061,8 @@ String createPlaylistFolder(String folderName, [BuildContext? context]) {
     return context?.l10n?.folderAlreadyExists ?? 'Folder already exists';
   }
 
-  var folderId = DateTime.now().microsecondsSinceEpoch;
-  while (userPlaylistFolders.value.any((f) => f['id'] == '$folderId')) {
-    folderId++;
-  }
   final newFolder = {
-    'id': '$folderId',
+    'id': DateTime.now().millisecondsSinceEpoch.toString(),
     'name': folderName.trim(),
     'playlists': <Map>[],
     'createdAt': DateTime.now().millisecondsSinceEpoch,

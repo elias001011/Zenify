@@ -314,47 +314,52 @@ class _HomePageState extends State<HomePage> {
 
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 12),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-          // The gradient sits on a solid surface: see-through, the page
-          // glow cut across the top-left corner on wide screens.
-          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
             gradient: LinearGradient(
+              // Opaque, so the page glow doesn't cut across the corner.
               colors: [
-                colorScheme.primaryContainer.withAlpha(80),
-                colorScheme.secondaryContainer.withAlpha(60),
+                Color.alphaBlend(
+                  colorScheme.primaryContainer.withAlpha(80),
+                  colorScheme.surface,
+                ),
+                Color.alphaBlend(
+                  colorScheme.secondaryContainer.withAlpha(60),
+                  colorScheme.surface,
+                ),
               ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
           ),
-          child: Column(
-            children: [
-              SectionHeader(
-                title: context.l10n!.timeMachine,
-                icon: FluentIcons.data_trending_24_filled,
-              ),
-              ListeningRecapCards(
-                periodLabel: periodLabel,
-                minutes: displayMinutes,
-                songs: previewSongs,
-                onSongTap: (index) => _playRecapSongs(previewSongs, index),
-                topArtist: listeningStatsService
-                    .monthTopArtists(currentMonthKey)
-                    .firstOrNull,
-                onMinutesTap: () =>
-                    context.push(NavigationManager.timeMachinePath),
-                onArtistTap: () =>
-                    context.push(NavigationManager.topArtistsPath),
-              ),
-              RecapSeeAllButton(
-                onPressed: () =>
-                    context.push(NavigationManager.timeMachinePath),
-              ),
-              const WrappedButton(),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            child: Column(
+              children: [
+                SectionHeader(
+                  title: context.l10n!.timeMachine,
+                  icon: FluentIcons.data_trending_24_filled,
+                ),
+                ListeningRecapCards(
+                  periodLabel: periodLabel,
+                  minutes: displayMinutes,
+                  songs: previewSongs,
+                  onSongTap: (index) => _playRecapSongs(previewSongs, index),
+                  topArtist: listeningStatsService
+                      .monthTopArtists(currentMonthKey)
+                      .firstOrNull,
+                  onMinutesTap: () =>
+                      context.push(NavigationManager.timeMachinePath),
+                  onArtistTap: () =>
+                      context.push(NavigationManager.topArtistsPath),
+                ),
+                RecapSeeAllButton(
+                  onPressed: () =>
+                      context.push(NavigationManager.timeMachinePath),
+                ),
+                const WrappedButton(),
+              ],
+            ),
           ),
         );
       },

@@ -331,6 +331,7 @@ void reloadSettingsFromStorage() {
     defaultValue: false,
   );
   useProxy.value = settings.get('useProxy', defaultValue: false);
+  showLocalFiles.value = _readShowLocalFiles(settings);
   audioQualitySetting.value = settings.get(
     'audioQuality',
     defaultValue: 'high',
@@ -344,7 +345,6 @@ void reloadSettingsFromStorage() {
       settings.get('bufferWholeSong', defaultValue: false) == true;
   preloadNextSongs.value =
       settings.get('preloadNextSongs', defaultValue: true) == true;
-  showLocalFiles.value = _readShowLocalFiles(settings);
   interfaceScale.value = _readInterfaceScale();
   startMaximized.value = settings.get('startMaximized', defaultValue: false);
   customTitleBar.value = settings.get('customTitleBar', defaultValue: true);

@@ -377,7 +377,6 @@
   "searchNoResults": "No results found",
   "searchFailed": "The search failed. Check your connection and try again.",
   "searchHistoryMsg": "Search history cleared",
-  "seeAll": "See all",
   "selectDuration": "Select duration",
   "setTimer": "Set timer",
   "settingChangedMsg": "Settings updated successfully",
@@ -404,17 +403,6 @@
   "zenifyConnectPairOnOtherDevice": "Check code {code} and confirm on the other device.",
   "@zenifyConnectPairOnOtherDevice": {
     "placeholders": {
-      "code": {
-        "type": "String"
-      }
-    }
-  },
-  "zenifyConnectConfirmCode": "Does {device} show the same pairing code, {code}?",
-  "@zenifyConnectConfirmCode": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      },
       "code": {
         "type": "String"
       }

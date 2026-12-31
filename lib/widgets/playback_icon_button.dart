@@ -87,46 +87,6 @@ class PlaybackIconSwitcher extends StatelessWidget {
   }
 }
 
-/// The play/pause icon: the Fluent filled glyphs (the 24 set, or
-/// the heavier 16 set with [compact], as the mini player uses). The play
-/// glyph's painted bounds sit right of centre
-/// while the pause bars' are centred, so the triangle alone is shifted
-/// left by that measured amount (0.059 of the box in the 24 set, 0.094 in
-/// the 16) and both states centre in the button, gaps and all.
-class PlayPauseIcon extends StatelessWidget {
-  const PlayPauseIcon({
-    super.key,
-    required this.playing,
-    required this.size,
-    required this.color,
-    this.compact = false,
-  });
-
-  /// True shows the pause bars, false the play triangle.
-  final bool playing;
-  final double size;
-  final Color color;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = Icon(
-      playing
-          ? (compact
-                ? FluentIcons.pause_16_filled
-                : FluentIcons.pause_24_filled)
-          : (compact ? FluentIcons.play_16_filled : FluentIcons.play_24_filled),
-      color: color,
-      size: size,
-    );
-    if (playing) return icon;
-    return Transform.translate(
-      offset: Offset(-size * (compact ? 0.094 : 0.059), 0),
-      child: icon,
-    );
-  }
-}
-
 class PlaybackIconButton extends StatefulWidget {
   const PlaybackIconButton({
     super.key,
@@ -187,10 +147,12 @@ class _PlaybackIconButtonState extends State<PlaybackIconButton> {
           onPressed = () => audioHandler.playAgain();
           semanticLabel = context.l10n!.replay;
         } else {
-          iconWidget = PlayPauseIcon(
-            playing: isPlaying,
-            size: iconSize,
+          iconWidget = Icon(
+            isPlaying
+                ? FluentIcons.pause_24_filled
+                : FluentIcons.play_24_filled,
             color: iconColor,
+            size: iconSize,
           );
           onPressed = isPlaying ? audioHandler.pause : audioHandler.play;
           semanticLabel = isPlaying ? context.l10n!.pause : context.l10n!.play;

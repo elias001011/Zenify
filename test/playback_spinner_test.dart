@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:musify/main.dart' show audioHandler;
@@ -32,7 +33,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    final pause = find.byType(PlayPauseIcon);
+    final pause = find.byIcon(FluentIcons.pause_24_filled);
     expect(pause, findsOneWidget);
 
     // A skip to a song that is offline, already prepared or quick to load:

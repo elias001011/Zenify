@@ -679,9 +679,9 @@ class _WideLayoutState extends State<_WideLayout>
         Expanded(
           child: LayoutBuilder(
             builder: (context, c) {
-              // Scale the artwork + controls stage proportionally on large
-              // desktop monitors while keeping shorter windows compact.
-              final maxStageWidth = (c.maxHeight * 0.62).clamp(380.0, 480.0);
+              // As wide as the square artwork that fits above the controls
+              // (297 tall with the title), so both keep the same edges.
+              final maxStageWidth = (c.maxHeight - 297).clamp(380.0, 480.0);
               final width = min<double>(maxStageWidth, c.maxWidth * 0.44 - 32);
               final playback = Center(
                 child: SizedBox(

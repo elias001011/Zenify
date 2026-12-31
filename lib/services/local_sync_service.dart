@@ -461,9 +461,7 @@ class LocalSyncService {
     if (_backgroundWanted) await triggerSilentSync();
   }
 
-  /// The watch on the library and the timers that keep devices in step. Only
-  /// while local sync is turned on. [startupSync] adds the sync after the start,
-  /// for callers that do not sync themselves.
+  /// Only while local sync is on.
   Future<void> _startBackgroundWork({bool startupSync = false}) async {
     await rebindStorageListeners();
     _periodicTimer?.cancel();
@@ -525,11 +523,10 @@ class LocalSyncService {
           await LibraryMergeService.forgetBaseline();
           baselineForgotten = true;
         } catch (e, stackTrace) {
-          // The marker stays pending, so sync stays stopped and a
-          // later pageOpened/setEnabled/startup retries the
-          // reconciliation. Letting the error escape here would leave
-          // the caller with an unhandled failure on top of a restore
-          // that already happened.
+          // The marker stays pending, so sync stays stopped and a later
+          // setEnabled/startup retries the reconciliation. Letting the
+          // error escape here would leave the caller with an unhandled
+          // failure on top of a restore that already happened.
           logger.log(
             'Local sync could not forget the baseline after a restore',
             error: e,
@@ -1651,8 +1648,7 @@ class LocalSyncService {
     }
   }
 
-  /// Resuming fires on every desktop window focus, so it syncs at most every
-  /// 10 minutes, and not at all while local sync is off or a restore is open.
+  /// Syncs on resume at most every 10 minutes, and never while sync is off.
   Future<void> syncOnResume() async {
     if (!localSyncEnabled.value ||
         _storageRestoreInProgress ||

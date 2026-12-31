@@ -296,23 +296,6 @@ String? getCachedArtistImageSync({
   return _visitedArtistNameImageIndex(box)[normalizedName];
 }
 
-/// Looks up an artist's cached avatar URL without touching the network:
-/// checks a verified [artistId] in the profile cache and [likedArtists] first;
-/// when no [artistId] is known, checks the song-specific credit cache,
-/// [likedArtists], and visited artist profiles in Hive whose title uniquely
-/// matches [name].
-Future<String?> getCachedArtistImage({
-  required String name,
-  String? artistId,
-  String? sourceSongId,
-  Iterable<Map> likedArtists = const [],
-}) async => getCachedArtistImageSync(
-  name: name,
-  artistId: artistId,
-  sourceSongId: sourceSongId,
-  likedArtists: likedArtists,
-);
-
 /// Entry point for artist profile: page info, top songs, releases, and suggestions.
 Future<Map<String, dynamic>?> getArtistProfile(
   String artistId, {

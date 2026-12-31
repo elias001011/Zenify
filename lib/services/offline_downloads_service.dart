@@ -40,8 +40,6 @@ ValueNotifier<List> userOfflineSongs = ValueNotifier<List>(
   Hive.box('userNoBackup').get('offlineSongs', defaultValue: []),
 );
 
-// Offline ids are only the stored strings: a numeric id never matches the
-// string form of a download, nor the other way round.
 final _cachedOfflineSongIds = createSongIdCache(
   userOfflineSongs,
   requireStringId: true,
@@ -76,11 +74,11 @@ bool isSongAlreadyOffline(songIdToCheck) {
 
 bool isPlaylistFullyOffline(List songs) {
   if (songs.isEmpty) return false;
-  final offlineIds = _cachedOfflineSongIds();
+  final offlineSongIds = _cachedOfflineSongIds();
   return songs.every((song) {
     if (song is! Map) return false;
     final id = song['ytid'];
-    return id is String && offlineIds.contains(id);
+    return id is String && offlineSongIds.contains(id);
   });
 }
 
@@ -484,8 +482,6 @@ Future<int> _removeSongsFromOffline(Iterable<String> songIds) async {
           }),
     ]);
 
-    // The entries are saved before their files go: an interruption in
-    // between leaves unlisted files, not listed songs without their audio.
     try {
       userOfflineSongs.value = List.from(userOfflineSongs.value)
         ..removeWhere((song) => song is Map && wanted.contains(song['ytid']));
@@ -925,10 +921,6 @@ final _onlineSkipSegmentsInFlight = <String, Future<List<Map<String, int>>>>{};
 const _onlineSkipSegmentsTtl = Duration(hours: 6);
 const _maxOnlineSkipSegments = 100;
 
-/// The play waits on this lookup, so it gives up sooner than the offline
-/// preparation, which retries in the background and keeps the longer wait.
-const _onlineSkipSegmentsTimeoutSeconds = 3;
-
 /// The SponsorBlock segments of a song about to stream. Off means off:
 /// nothing is fetched and nothing remembered is served. A downloaded
 /// song answers from its stored segments, a song already looked up this
@@ -949,10 +941,7 @@ Future<List<Map<String, int>>> getSkipSegments(String id) async {
 
   final lookup = () async {
     try {
-      final segments = await fetchSponsorBlockSegments(
-        id,
-        timeoutSeconds: _onlineSkipSegmentsTimeoutSeconds,
-      );
+      final segments = await fetchSponsorBlockSegments(id);
       // Turned off while this was in flight: the song plays unskipped
       // and the answer is not kept for a later play either.
       if (!sponsorBlockSupport.value) return <Map<String, int>>[];
