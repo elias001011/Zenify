@@ -153,8 +153,8 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, -200));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
-    await tester.pump(const Duration(milliseconds: 45));
-    // Halfway through the 150 ms fade a decelerating curve is well past
+    await tester.pump(const Duration(milliseconds: 80));
+    // Halfway through the 220 ms fade a decelerating curve is well past
     // half strength; a linear one would sit at 0.5.
     final opacity = tester.widget<Opacity>(
       find.ancestor(

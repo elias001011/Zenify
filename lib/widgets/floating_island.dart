@@ -45,6 +45,11 @@ const double _fieldWidth = 480;
 const _growDuration = Duration(milliseconds: 170);
 const _shrinkDuration = Duration(milliseconds: 140);
 
+/// The island fading in or out, and its title fading into an empty one.
+/// A touch slower than [Motion.short]: at 150 ms the fade was over before
+/// it could be noticed.
+const _fadeDuration = Duration(milliseconds: 220);
+
 /// The one island over the pages of [child], as the dock is one: the page in
 /// front fills it, and it changes shape between pages instead of each page
 /// bringing its own. An [IslandScaffold] with no host above it (outside the
@@ -121,7 +126,7 @@ class _IslandHostState extends State<IslandHost> {
             // switcher's: coming back mid-fade crossfades with the copy
             // on its way out instead of dropping it.
             child: AnimatedSwitcher(
-              duration: Motion.short,
+              duration: _fadeDuration,
               transitionBuilder: (child, animation) =>
                   FadeTransition(opacity: animation, child: child),
               // The layer anchors the island at the physical top left,
@@ -984,7 +989,7 @@ class _IslandTitleState extends State<_IslandTitle> {
       if (from == 1) return child;
       return TweenAnimationBuilder<double>(
         tween: Tween(begin: from, end: 1),
-        duration: Motion.short,
+        duration: _fadeDuration,
         curve: Motion.curve,
         // Once faded in, the plain title again: no tween left running
         // over a title that only changes its words.

@@ -631,7 +631,7 @@ void main() {
     expect(find.byType(SearchPage), findsNothing);
     await tester.pump(const Duration(milliseconds: 60));
     expect(opacities().single, lessThan(fading));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 170));
     expect(island, findsNothing, reason: 'gone at the end of the fade');
     await tester.pumpAndSettle();
 
