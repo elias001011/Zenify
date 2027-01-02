@@ -232,7 +232,7 @@
   "importSpotifyPlaylist": "Import playlist from Spotify",
   "importSpotifyPlaylistInstructions": "Export your Spotify playlist as CSV at chosic.com/spotify-playlist-exporter/, then choose the file or paste its contents below. Zenify will search YouTube for each song.",
   "importSpotifyPlaylistTitle": "Import playlist",
-  "importModeUrl": "Link (Beta)",
+  "importModeUrl": "Link",
   "importModeCsv": "CSV",
   "importUrlInstructions": "Paste a public playlist or album link from Spotify, YouTube, Deezer, Apple Music, or SoundCloud.",
   "importUrlLabel": "Playlist or album link",

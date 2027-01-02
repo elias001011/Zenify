@@ -38,7 +38,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(localizedApp(page));
-    await tester.tap(find.text('Link (Beta)'));
+    await tester.tap(find.text('Link'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(
       find.byType(TextField).first,

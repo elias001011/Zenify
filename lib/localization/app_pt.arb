@@ -222,7 +222,7 @@
   "importSpotifyPlaylist": "Importar playlist do Spotify",
   "importSpotifyPlaylistInstructions": "Exporte a sua playlist do Spotify como CSV em chosic.com/spotify-playlist-exporter/, então escolha o arquivo ou cole o seu conteúdo abaixo. O Zenify procurará no YouTube cada música.",
   "importSpotifyPlaylistTitle": "Importar playlist",
-  "importModeUrl": "Link (Beta)",
+  "importModeUrl": "Link",
   "importModeCsv": "CSV",
   "importUrlInstructions": "Cole o link de uma playlist ou álbum público do Spotify, YouTube, Deezer, Apple Music ou SoundCloud.",
   "importUrlLabel": "Link da playlist ou álbum",

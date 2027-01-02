@@ -107,9 +107,9 @@ your choice, volume control and packages for each system.
 
 ![Zenify desktop player playing music with synced lyrics beside the cover](assets/screenshots/desktop-player-lyrics.webp)
 
-| Import by link (Beta) | Search Mix |
+| Import by link | Search Mix |
 |---|---|
-| ![Import playlist screen with Link Beta selected and the supported services listed](assets/screenshots/desktop-import.webp) | ![Search for an artist with a personalized Mix above its results](assets/screenshots/desktop-search.webp) |
+| ![Import playlist screen with Link selected and the supported services listed](assets/screenshots/desktop-import.webp) | ![Search for an artist with a personalized Mix above its results](assets/screenshots/desktop-search.webp) |
 
 ![Zenify Home with Moods, Made for you playlists, and recommendations](assets/screenshots/desktop-home.webp)
 
@@ -353,7 +353,7 @@ startup checks.
 Other things the app does:
 
 - **CSV import** reads the file you select or the text you paste and searches
-  for matching tracks on YouTube. **Link import (beta)** fetches public playlists
+  for matching tracks on YouTube. **Link import** fetches public playlists
   from Spotify, YouTube, Deezer, Apple Music or SoundCloud on demand, then
   searches for tracks that need matching. A partial import asks whether to continue.
 - **Lyrics translation** sends the displayed lyrics and target language to Google Translate
